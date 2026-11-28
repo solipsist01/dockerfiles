@@ -50,7 +50,11 @@ const float TRACK_V[7] = {0, -30.68f, -11.73f, -7.23f, 7.99f, 12.94f, 30.37f};
 
 // Openingen in een perron (trappen, roltrappen, lift)
 const float STAIR_U0 = -10.2f, STAIR_U1 = -0.6f, STAIR_W = 2.6f, STAIR_OFF = 3.1f, STAIR_HOLE_U0 = -8.2f;
-const float ESC_U1 = 15.6f, ESC_HOLE_U0 = 6.5f, ESC_HALF = 1.75f;  // roltrappen: bovenste kam op ESC_U1
+const float ESC_U1 = 15.6f, ESC_HOLE_U0 = 6.5f;  // roltrappen: bovenste kam op ESC_U1
+// per perron een opening: brede vaste trap in het midden, aan weerszijden een roltrap (zoals sinds de verbouwing 2018)
+const float MAIN_STAIR_W = 4.4f, MAIN_STAIR_STEPS = 28, ESC_GAP = 0.14f;
+const float ESC_OFF = MAIN_STAIR_W / 2 + ESC_GAP + 0.82f;      // hart roltrap t.o.v. het hart van de trap (Escalators::HALF_W)
+const float ESC_HALF = ESC_OFF + 0.82f + 0.06f;                  // halve breedte van de opening
 const float LIFT_U0 = -14.6f, LIFT_U1 = -12.2f;
 
 struct Rect { float u0, u1, v0, v1; };
@@ -477,17 +481,25 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
 
     // ================= PASSAGE =================
     Rect pass{PASSAGE_U0, PASSAGE_U1, PASSAGE_V0, PASSAGE_V1};
-    s.flat(pass, F + 0.005f, FLOOR_STONE, EX_PLAIN, true);
+    s.flat(pass, F + 0.005f, Vec3(0.40f, 0.41f, 0.42f), EX_STONEFLOOR, true);
     // vloerlijnen (natuursteen-banen)
-    for (float u = PASSAGE_U0 + 3; u < PASSAGE_U1; u += 6)
-        s.flat({u - 0.05f, u + 0.05f, PASSAGE_V0, PASSAGE_V1}, F + 0.012f, FLOOR_STONE * 0.8f, EX_PLAIN, true);
+    // lichte strook langs de wanden en witte geleidelijnen (ribbels) naar de trappen
+    for (float u : {PASSAGE_U0, PASSAGE_U1 - 1.2f}) s.flat({u, u + 1.2f, PASSAGE_V0, PASSAGE_V1}, F + 0.007f, Vec3(0.80f, 0.79f, 0.76f), EX_TILEFLOOR, true);
+    auto guide = [&](float u0, float u1, float v0, float v1) {  // ribbeltegels: drie witte ribbels
+        bool alongV = (v1 - v0) > (u1 - u0);
+        for (int r = -1; r <= 1; r++) {
+            float o = r * 0.07f;
+            Rect g = alongV ? Rect{(u0 + u1) / 2 + o - 0.02f, (u0 + u1) / 2 + o + 0.02f, v0, v1} : Rect{u0, u1, (v0 + v1) / 2 + o - 0.02f, (v0 + v1) / 2 + o + 0.02f};
+            s.flat(g, F + 0.011f, Vec3(0.93f, 0.93f, 0.91f), EX_PLAIN, false);
+        }
+    };
+    guide(-0.2f, 0.2f, PASSAGE_V0 + 1, PASSAGE_V1 - 1);
+    for (const Island& is : ISLANDS) guide(0.2f, 7.0f, (is.v0 + is.v1) / 2 - 0.2f, (is.v0 + is.v1) / 2 + 0.2f);
 
     // gaten in plafond/perrons per eiland
     std::vector<Rect> holes;
     for (const Island& is : ISLANDS) {
         float c = (is.v0 + is.v1) / 2;
-        holes.push_back({STAIR_HOLE_U0, STAIR_U1, c - STAIR_OFF - STAIR_W / 2, c - STAIR_OFF + STAIR_W / 2});
-        holes.push_back({STAIR_HOLE_U0, STAIR_U1, c + STAIR_OFF - STAIR_W / 2, c + STAIR_OFF + STAIR_W / 2});
         holes.push_back({ESC_HOLE_U0, ESC_U1, c - ESC_HALF, c + ESC_HALF});
         holes.push_back({LIFT_U0, LIFT_U1, c - 1.2f, c + 1.2f});
     }
@@ -495,8 +507,12 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     for (const Rect& r : subtract(pass, holes)) {
         s.flat(r, C - 0.02f, CEILING_LIGHT * 0.95f, EX_LIGHT, false);
     }
-    for (float v = PASSAGE_V0 + 4; v < PASSAGE_V1; v += 4)
-        for (const Rect& r : subtract({PASSAGE_U0, PASSAGE_U1, v - 0.04f, v + 0.04f}, holes)) s.flat(r, C - 0.03f, Vec3(0.5f, 0.5f, 0.5f), EX_PLAIN, false);
+    // diepe witte balken over de volle breedte (zoals het plafond van de tunnel uit 2018), om de 2,4 m
+    for (float v = PASSAGE_V0 + 2.4f; v < PASSAGE_V1 - 0.5f; v += 2.4f)
+        for (const Rect& r : subtract({PASSAGE_U0, PASSAGE_U1, v - 0.18f, v + 0.18f}, holes)) {
+            s.box(r.u0, r.u1, r.v0, r.v1, C - 0.42f, C - 0.02f, Vec3(0.95f, 0.95f, 0.94f), EX_INDOOR);
+            s.flat({r.u0, r.u1, r.v0 + 0.02f, r.v1 - 0.02f}, C - 0.425f, Vec3(0.78f, 0.78f, 0.77f), EX_INDOOR, false);
+        }
 
     // spoordek tussen de eilanden (boven het plafond)
     std::vector<Rect> deck;
@@ -552,7 +568,10 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     for (float v : {-9.5f, 10.5f, -33.0f, -45.0f, 35.0f})
         for (float u : {-11.0f, -2.0f, 7.0f, 16.0f}) {
             Vec3 c = s.P(u, v, F);
-            s.op.tube(c, c + Vec3(0, C - F, 0), 0.4f, 16, WALL_PANEL, EX_PLAIN);
+            s.op.tube(c, c + Vec3(0, C - F - 0.45f, 0), 0.4f, 20, Vec3(0.83f, 0.82f, 0.78f), EX_PLAIN);
+            s.op.tube(c + Vec3(0, C - F - 0.45f, 0), c + Vec3(0, C - F - 0.42f, 0), 0.42f, 20, Vec3(0.55f, 0.28f, 0.16f), EX_PLAIN);  // roestbruine kraag
+            s.op.tube(c + Vec3(0, C - F - 0.42f, 0), c + Vec3(0, C - F, 0), 0.4f, 20, Vec3(0.83f, 0.82f, 0.78f), EX_PLAIN);
+            s.op.tube(c, c + Vec3(0, 0.12f, 0), 0.47f, 20, Vec3(0.75f, 0.74f, 0.70f), EX_PLAIN);  // voet
             s.addBoxCollision(u - 0.4f, u + 0.4f, v - 0.4f, v + 0.4f, F, C);
         }
 
@@ -562,34 +581,49 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         const Island& is = ISLANDS[k];
         float c = (is.v0 + is.v1) / 2;
         std::string label = "Spoor " + std::to_string(is.trackS) + " | " + std::to_string(is.trackN);
-        // -- trappen --
-        for (float vs : {c - STAIR_OFF, c + STAIR_OFF}) {
-            float va = vs - STAIR_W / 2, vb = vs + STAIR_W / 2;
-            float run = (STAIR_U1 - STAIR_U0) / STEPS, rise = (P - F) / STEPS;
-            for (int st = 0; st < STEPS; st++) {
-                float u0 = STAIR_U0 + st * run;
-                s.box(u0, u0 + run + 0.01f, va, vb, F + st * rise, F + (st + 1) * rise, st % 2 ? STAIR_STEP : STAIR_STEP * 0.92f);
-                s.box(u0 + run - 0.06f, u0 + run, va, vb, F + (st + 1) * rise, F + (st + 1) * rise + 0.005f, NS_YELLOW * 0.9f);  // trapneus
+        // -- brede vaste trap in het midden van de opening (natuursteen, donkere antisliplijn op elke trede) --
+        {
+            const int N = (int)MAIN_STAIR_STEPS;
+            const float rise = (P - F) / N, run = 0.29f;
+            const float ut = ESC_U1, ub = ut - N * run;  // bovenste trede bij de kam van de roltrappen
+            const float va = c - MAIN_STAIR_W / 2, vb = c + MAIN_STAIR_W / 2;
+            const Vec3 STONE(0.70f, 0.70f, 0.68f);
+            for (int st = 0; st < N; st++) {
+                float u0 = ub + st * run, y1 = F + (st + 1) * rise;
+                s.box(u0, u0 + run + 0.005f, va, vb, y1 - rise - 0.02f, y1, st % 2 ? STONE : STONE * 0.96f);
+                s.box(u0 + 0.02f, u0 + 0.07f, va + 0.05f, vb - 0.05f, y1, y1 + 0.003f, Vec3(0.22f, 0.22f, 0.23f));  // antisliplijn
             }
-            Vec3 cc = s.P((STAIR_U0 + STAIR_U1) / 2, vs, 0);
-            col.addFloor({cc.x, cc.z, s.U.x, s.U.z, (STAIR_U1 - STAIR_U0) / 2, STAIR_W / 2, F, P, 0});
-            // glazen balustrades + leuning, schuin langs de trap (als reeks blokken)
-            for (float side : {va - 0.06f, vb + 0.06f}) {
-                for (int seg = 0; seg < 8; seg++) {
-                    float ua = STAIR_U0 + (STAIR_U1 - STAIR_U0) * seg / 8, ub = STAIR_U0 + (STAIR_U1 - STAIR_U0) * (seg + 1) / 8;
-                    float ya = F + (P - F) * seg / 8, yb = F + (P - F) * (seg + 1) / 8;
-                    s.glassBox(ua, ub, side - 0.03f, side + 0.03f, std::min(ya, yb), std::max(ya, yb) + 1.0f, false);
-                    s.addBoxCollision(ua, ub, side - 0.05f, side + 0.05f, F, std::max(ya, yb) + 1.0f);
+            // onderkant (schuin, wit gestuct) zodat de trap van onderen niet hol is
+            Vec3 a0 = s.P(ub, va, F - 0.25f), a1 = s.P(ut, va, P - 0.3f), b0 = s.P(ub, vb, F - 0.25f), b1 = s.P(ut, vb, P - 0.3f);
+            s.op.quad(a0, b0, b1, a1, Vec3(0, -1, 0), WALL_PANEL, EX_PLAIN);
+            Vec3 cc = s.P((ub + ut) / 2, c, 0);
+            col.addFloor({cc.x, cc.z, s.U.x, s.U.z, (ut - ub) / 2, MAIN_STAIR_W / 2, F, P, 0});
+            // glazen balustrade met rvs leuning tussen trap en roltrappen
+            for (float side : {va - 0.05f, vb + 0.05f}) {
+                const int SEG = 10;
+                for (int seg = 0; seg < SEG; seg++) {
+                    float ua = ub + (ut - ub) * seg / SEG, ue = ub + (ut - ub) * (seg + 1) / SEG;
+                    float ya = F + (P - F) * seg / SEG, ye = F + (P - F) * (seg + 1) / SEG;
+                    Vec3 g0 = s.P(ua, side, ya), g1 = s.P(ue, side, ye);
+                    s.gl.quad(g0, g1, g1 + Vec3(0, 0.95f, 0), g0 + Vec3(0, 0.95f, 0), s.V, GLASS_TINT, EX_GLASS);
+                    s.addBoxCollision(ua, ue, side - 0.04f, side + 0.04f, F, std::max(ya, ye) + 1.0f);
                 }
-                Vec3 a = s.P(STAIR_U0, side, F + 1.0f), b2 = s.P(STAIR_U1, side, P + 1.0f);
-                s.op.tube(a, b2, 0.03f, 6, STEEL_GREY, EX_PLAIN);
+                Vec3 h0 = s.P(ub - 0.3f, side, F + 0.95f), h1 = s.P(ub, side, F + 0.95f), h2 = s.P(ut, side, P + 0.95f), h3 = s.P(ut + 0.3f, side, P + 0.95f);
+                s.op.tube(h0, h1, 0.025f, 8, STEEL_GREY * 1.6f, EX_PLAIN);
+                s.op.tube(h1, h2, 0.025f, 8, STEEL_GREY * 1.6f, EX_PLAIN);
+                s.op.tube(h2, h3, 0.025f, 8, STEEL_GREY * 1.6f, EX_PLAIN);
             }
-            // dicht onder de trap (berging)
-            s.box(-6.7f, STAIR_U1, va, vb, F, F + 2.0f, WALL_PANEL, EX_PLAIN, true);
+            // middenleuning
+            s.op.tube(s.P(ub - 0.3f, c, F + 0.9f), s.P(ub, c, F + 0.9f), 0.025f, 8, STEEL_GREY * 1.6f, EX_PLAIN);
+            s.op.tube(s.P(ub, c, F + 0.9f), s.P(ut, c, P + 0.9f), 0.025f, 8, STEEL_GREY * 1.6f, EX_PLAIN);
+            for (float u = ub; u <= ut + 0.01f; u += (ut - ub) / 4) {
+                float y = F + (P - F) * (u - ub) / (ut - ub);
+                s.op.tube(s.P(u, c, y), s.P(u, c, y + 0.9f), 0.02f, 6, STEEL_GREY * 1.6f, EX_PLAIN);
+            }
         }
-        // -- roltrappen (links omhoog, rechts omlaag): echte roltrappen met bewegende treden (escalator.cpp) --
+        // -- roltrappen aan weerszijden (zuid omhoog, noord omlaag) --
         for (int dir = -1; dir <= 1; dir += 2) {
-            float ve = c + dir * 0.86f;
+            float ve = c + dir * ESC_OFF;
             float L = Escalators::length(P - F);
             EscalatorDef d;
             d.base = s.P(ESC_U1 - L, ve, F);
@@ -628,7 +662,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         for (const Rect& h : holes)
             if (h.v0 >= is.v0 - 0.01f && h.v1 <= is.v1 + 0.01f) myHoles.push_back(h);
         for (const Rect& r : subtract(top, myHoles)) {
-            s.flat(r, P, PLATFORM_TOP, EX_PLAIN, true);
+            s.flat(r, P, Vec3(0.36f, 0.36f, 0.37f), EX_PAVER, true);
             s.floorCollision(r, P);
         }
         // witte randstreep en geleidelijn
@@ -637,7 +671,8 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
             float a = std::min(e + in * 0.05f, e + in * 0.15f), b2 = std::max(e + in * 0.05f, e + in * 0.15f);
             s.flat({is.u0, is.u1, a, b2}, P + 0.006f, WHITE_LINE, EX_PLAIN, true);
             float ga = std::min(e + in * 0.8f, e + in * 1.1f), gb = std::max(e + in * 0.8f, e + in * 1.1f);
-            s.flat({is.u0 + 2, is.u1 - 2, ga, gb}, P + 0.004f, Vec3(0.45f, 0.45f, 0.45f), EX_PLAIN, true);
+            s.flat({is.u0 + 2, is.u1 - 2, ga, gb}, P + 0.004f, Vec3(0.78f, 0.78f, 0.76f), EX_PLAIN, true);  // geleidelijn (ribbeltegels)
+            for (float gq : {ga + 0.07f, ga + 0.15f, ga + 0.23f}) s.flat({is.u0 + 2, is.u1 - 2, gq - 0.015f, gq + 0.015f}, P + 0.007f, Vec3(0.92f, 0.92f, 0.90f), EX_PLAIN, false);
         }
         // zijkanten: boven de passage tot het plafond, elders tot onder het ballastbed
         s.box(is.u0, is.u1, is.v0 - 0.02f, is.v0, R - 0.6f, P, CONCRETE);
@@ -658,21 +693,61 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
             s.box(h.u0 - 0.06f, h.u1, h.v0 - 0.08f, h.v0 + 0.02f, P + 1.08f, P + 1.13f, STEEL_GREY);
             s.box(h.u0 - 0.06f, h.u1, h.v1 - 0.02f, h.v1 + 0.08f, P + 1.08f, P + 1.13f, STEEL_GREY);
         }
-        // overkapping (behalve onder het grote stationsdak)
+        // overkapping (behalve onder het grote stationsdak): zwartgrijze stalen kolommen, vakwerkliggers langs het perron,
+        // spanten om de 4 m, dichte dakvlakken aan de zijkanten en een verhoogde glazen nok in het midden
         const float CH = P + 4.2f;
         float hw = (is.v1 - is.v0) / 2 - 0.4f;
+        auto canopy = [&](float ua, float ub, Vec3 steel, bool columns) {
+            const float y0 = CH, ridge = CH + 1.1f, gw = 1.6f;  // goot / nok, halve breedte glasstrook
+            // vakwerkliggers (Bailey-achtig: onder- en bovenrand met diagonalen) aan weerszijden van de glasstrook
+            for (float vg : {c - gw, c + gw}) {
+                Vec3 a0 = s.P(ua, vg, ridge - 0.9f), a1 = s.P(ub, vg, ridge - 0.9f);
+                s.op.tube(a0, a1, 0.07f, 6, steel, EX_PLAIN);
+                s.op.tube(a0 + Vec3(0, 0.9f, 0), a1 + Vec3(0, 0.9f, 0), 0.07f, 6, steel, EX_PLAIN);
+                for (float u = ua; u < ub - 0.01f; u += 1.5f) {
+                    float u2 = std::min(ub, u + 1.5f);
+                    s.op.tube(s.P(u, vg, ridge - 0.9f), s.P(u2, vg, ridge), 0.035f, 4, steel, EX_PLAIN);
+                    s.op.tube(s.P(u, vg, ridge), s.P(u2, vg, ridge - 0.9f), 0.035f, 4, steel, EX_PLAIN);
+                    s.op.tube(s.P(u, vg, ridge - 0.9f), s.P(u, vg, ridge), 0.035f, 4, steel, EX_PLAIN);
+                }
+            }
+            // spanten (dwars) en dakvlakken
+            for (float u = ua; u <= ub + 0.01f; u += 4.0f) {
+                for (float sd : {-1.0f, 1.0f}) {
+                    s.op.tube(s.P(u, c + sd * gw, ridge - 0.9f), s.P(u, c + sd * hw, y0), 0.06f, 6, steel, EX_PLAIN);
+                    s.op.tube(s.P(u, c + sd * gw, ridge - 0.25f), s.P(u, c + sd * hw, y0 + 0.25f), 0.04f, 6, steel, EX_PLAIN);
+                    for (float t : {0.25f, 0.5f, 0.75f}) {  // verbindingsstaafjes
+                        float vv = c + sd * (gw + (hw - gw) * t), yy = ridge - 0.9f + (y0 - ridge + 0.9f) * t;
+                        s.op.tube(s.P(u, vv, yy), s.P(u, vv, yy + 0.25f + (0.65f) * (1 - t) * 0), 0.025f, 4, steel, EX_PLAIN);
+                    }
+                }
+                s.op.tube(s.P(u, c - gw, ridge), s.P(u, c + gw, ridge), 0.05f, 6, steel, EX_PLAIN);
+            }
+            for (float sd : {-1.0f, 1.0f}) {
+                Vec3 p0 = s.P(ua, c + sd * gw, ridge - 0.6f), p1 = s.P(ub, c + sd * gw, ridge - 0.6f), p2 = s.P(ub, c + sd * hw, y0 + 0.3f), p3 = s.P(ua, c + sd * hw, y0 + 0.3f);
+                s.op.quad(p0, p1, p2, p3, Vec3(0, 1, 0), Vec3(0.42f, 0.43f, 0.45f), EX_PLAIN);
+                s.box(ua, ub, sd < 0 ? c - hw - 0.15f : c + hw, sd < 0 ? c - hw : c + hw + 0.15f, y0 + 0.1f, y0 + 0.45f, steel);  // goot
+            }
+            // glazen nok
+            s.gl.quad(s.P(ua, c - gw, ridge + 0.05f), s.P(ub, c - gw, ridge + 0.05f), s.P(ub, c, ridge + 0.55f), s.P(ua, c, ridge + 0.55f), Vec3(0, 1, 0), GLASS_TINT, EX_GLASS);
+            s.gl.quad(s.P(ua, c, ridge + 0.55f), s.P(ub, c, ridge + 0.55f), s.P(ub, c + gw, ridge + 0.05f), s.P(ua, c + gw, ridge + 0.05f), Vec3(0, 1, 0), GLASS_TINT, EX_GLASS);
+            // verlichting onder de liggers
+            s.lightBox(ua + 1, ub - 1, c - gw - 0.1f, c - gw + 0.1f, ridge - 1.0f, ridge - 0.95f);
+            s.lightBox(ua + 1, ub - 1, c + gw - 0.1f, c + gw + 0.1f, ridge - 1.0f, ridge - 0.95f);
+            if (!columns) return;
+            for (float u = ua + 4; u < ub - 2; u += 16.0f)
+                for (float sd : {-1.0f, 1.0f}) {
+                    Vec3 base = s.P(u, c + sd * gw, P);
+                    s.op.orientedBox(base + Vec3(0, (ridge - 0.9f - P) / 2, 0), {0.3f, ridge - 0.9f - P, 0.22f}, std::atan2(s.U.x, s.U.z), Vec3(0.10f, 0.11f, 0.12f), EX_PLAIN);
+                    s.addBoxCollision(u - 0.15f, u + 0.15f, c + sd * gw - 0.11f, c + sd * gw + 0.11f, P, ridge);
+                }
+        };
         for (auto seg : {std::make_pair(is.u0 + 6.0f, -6.0f), std::make_pair(31.0f, is.u1 - 40.0f)}) {
             if (seg.second <= seg.first) continue;
-            s.box(seg.first, seg.second, c - hw, c + hw, CH, CH + 0.35f, Vec3(0.35f, 0.36f, 0.38f));
-            s.flat({seg.first, seg.second, c - hw, c + hw}, CH - 0.005f, Vec3(0.80f, 0.80f, 0.78f), EX_PLAIN, false);
-            s.lightBox(seg.first + 1, seg.second - 1, c - hw + 0.6f, c - hw + 0.8f, CH - 0.06f, CH - 0.01f);
-            s.lightBox(seg.first + 1, seg.second - 1, c + hw - 0.8f, c + hw - 0.6f, CH - 0.06f, CH - 0.01f);
-            for (float u = seg.first + 4; u < seg.second - 2; u += 16.0f) {
-                Vec3 base = s.P(u, c, P);
-                s.op.tube(base, base + Vec3(0, CH - P, 0), 0.18f, 10, Vec3(0.30f, 0.32f, 0.34f), EX_PLAIN);
-                s.addBoxCollision(u - 0.2f, u + 0.2f, c - 0.2f, c + 0.2f, P, CH);
-            }
+            canopy(seg.first, seg.second, Vec3(0.16f, 0.17f, 0.19f), true);
         }
+        // onder het grote stationsdak: de rode Baileybrug-liggers (gerestaureerd), aan het dak opgehangen
+        canopy(-5.0f, 29.5f, Vec3(0.62f, 0.14f, 0.10f), false);
         // banken, stationsnaam- en spoornummerborden
         for (float u = is.u0 + 20; u < is.u1 - 20; u += 40) {
             if (u > -20 && u < 20) continue;  // niet bij de trappen
@@ -730,11 +805,13 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         for (float v = roof.v0 + 3; v < roof.v1; v += 6) s.lightBox(roof.u0 + 1, roof.u1 - 1, v, v + 0.3f, RY - 0.05f, RY - 0.01f);
         for (int k = 0; k < 3; k++) {
             float c = (ISLANDS[k].v0 + ISLANDS[k].v1) / 2;
-            for (float u : {-3.0f, 18.0f, 27.5f}) {  // niet tussen de roltrappen (kop tot u 16,9)
-                Vec3 base = s.P(u, c, P);
-                s.op.tube(base, base + Vec3(0, RY - P, 0), 0.3f, 12, Vec3(0.85f, 0.85f, 0.85f), EX_PLAIN);
-                s.addBoxCollision(u - 0.3f, u + 0.3f, c - 0.3f, c + 0.3f, P, RY);
-            }
+            for (float u : {-3.0f, 21.5f, 28.0f})  // niet in de trapopening (koppen roltrappen tot u 16,9)
+                for (float sd : {-1.0f, 1.0f}) {  // zwarte stalen kolommen aan weerszijden van de glazen nok
+                    float vc = c + sd * 1.6f;
+                    Vec3 base = s.P(u, vc, P);
+                    s.op.orientedBox(base + Vec3(0, (RY - P) / 2, 0), {0.34f, RY - P, 0.26f}, std::atan2(s.U.x, s.U.z), Vec3(0.10f, 0.11f, 0.12f), EX_PLAIN);
+                    s.addBoxCollision(u - 0.17f, u + 0.17f, vc - 0.13f, vc + 0.13f, P, RY);
+                }
         }
     }
 

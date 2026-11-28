@@ -209,6 +209,32 @@ void main() {
             base = mix(base, base * 0.82, joints(q, vec2(0.08)) * (1.0 - smoothstep(0.2, 0.6, fw)));
             oColor = vec4(mix(base * (0.80 + 0.15 * uAmb), uFog, fog), 1.0);  // binnen: kunstlicht, geen zon
             return;
+        } else if (vE < -8250.0 && vE > -8350.0) {
+            // natuursteen (passage Eindhoven Centraal): stroken van 40 cm langs de passage, platen van wisselende lengte,
+            // per plaat een eigen grijstint met fijne korrel; de stroken lopen dwars op de sporen (looprichting)
+            vec2 p = vec2(vW.x * 0.21303 + vW.z * 0.97705, vW.x * 0.97705 - vW.z * 0.21303);
+            float row = floor(p.y / 0.4);
+            float off = hash12(vec2(row, 3.7)) * 2.0;
+            float len = 0.6 + 0.6 * hash12(vec2(row, 9.1));
+            float colx = floor((p.x + off) / len);
+            vec2 q = vec2((p.x + off) / len, p.y / 0.4);
+            float fw = max(fwidth(q.x), fwidth(q.y));
+            float tone = hash12(vec2(colx, row));
+            base = vC * (0.88 + 0.18 * tone) * (0.95 + 0.10 * vnoise(vW.xz * 23.0));
+            base = mix(base, base * 0.55, joints(q, vec2(0.006 / len, 0.006 / 0.4) * 2.0) * (1.0 - smoothstep(0.1, 0.5, fw)));
+            vec3 rr = reflect(-v, n);
+            float gloss = pow(max(dot(rr, vec3(0.0, 1.0, 0.0)), 0.0), 6.0) * 0.06;
+            oColor = vec4(mix(base * (0.80 + 0.15 * uAmb) + gloss, uFog, fog), 1.0);
+            return;
+        } else if (vE < -7550.0 && vE > -7650.0) {
+            // klinkers 21 x 10,5 cm in halfsteens verband (perrons), langs de sporen gericht
+            vec2 p = vec2(vW.x * 0.97705 - vW.z * 0.21303, vW.x * 0.21303 + vW.z * 0.97705);
+            float row = floor(p.y / 0.105);
+            vec2 q = vec2(p.x / 0.21 + 0.5 * mod(row, 2.0), p.y / 0.105);
+            float fw = max(fwidth(q.x), fwidth(q.y));
+            float var = (hash12(floor(q)) - 0.5) * 0.18 * (1.0 - smoothstep(0.3, 1.0, fw));
+            base = vC * (1.0 + var) * (0.92 + 0.14 * vnoise(vW.xz * 31.0));
+            base = mix(base, base * 0.6, joints(q, vec2(0.05, 0.1)) * (1.0 - smoothstep(0.15, 0.6, fw)));
         } else if (vE < -8400.0 && vE > -8600.0) {
             // tegelvloer 60 x 60 cm (natuursteen/beton), vC = basiskleur
             vec2 q = vW.xz / 0.6;
