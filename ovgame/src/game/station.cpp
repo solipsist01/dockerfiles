@@ -457,7 +457,6 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
 void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     SB s(col, atlas);
     const float F = STATION_FLOOR;
-    const float C = 19.3f;  // plafond passage (onderkant spoordek)
 
     // Spoorhoogte bij het station meten
     float rsum = 0;
@@ -472,6 +471,9 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     const float P = R + 0.80f;
     platformY = P;
     const float DECK = R - 0.45f;
+    // plafond passage: net onder het spoordek (het spoordek volgt de spoorhoogte; een vast plafond kwam erboven te
+    // liggen, waardoor het beton van het dek als een donker dak onder het lichtplafond hing)
+    const float C = std::min(19.3f, DECK - 0.08f);
 
     // ================= PASSAGE =================
     Rect pass{PASSAGE_U0, PASSAGE_U1, PASSAGE_V0, PASSAGE_V1};
