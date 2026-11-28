@@ -88,7 +88,8 @@ public:
     std::vector<BusBay> bays;
     std::vector<RailLine> rails;
     std::vector<OsmPlatform> platforms;
-    void levelStationTracks();  // spoor langs perrons vlak (na het inlezen van sporen en perrons)
+    void levelStationTracks();
+    void alignStationTracks();  // spoor langs perrons recht, 1,65 m uit de perronrand  // spoor langs perrons vlak (na het inlezen van sporen en perrons)
     std::vector<HallRing> halls;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;

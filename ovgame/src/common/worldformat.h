@@ -215,6 +215,14 @@ constexpr const char* STATION_PAND = "NL.IMBAG.Pand.0772100000294834";
 // Passage onder de sporen (lokaal): u en v grenzen
 constexpr float PASSAGE_U0 = -17.0f, PASSAGE_U1 = 22.0f, PASSAGE_V0 = -62.0f, PASSAGE_V1 = 48.0f;
 // Gebied waar het terrein vlak wordt gemaakt (passage + winkels aan beide zijden)
+// eilandperrons Eindhoven Centraal (stationsassenstelsel): v-grenzen, u-grenzen (gedeeld door station.cpp en het
+// rechtleggen van het spoor in world.cpp)
+struct EhvIsland { float v0, v1, u0, u1; int trackS, trackN; };
+constexpr EhvIsland EHV_ISLANDS[3] = {
+    {-29.03f, -13.38f, -124.0f, 304.0f, 1, 2},
+    {-5.58f, 6.34f, -51.0f, 304.0f, 3, 4},
+    {14.59f, 28.72f, -115.0f, 305.0f, 5, 6},
+};
 constexpr float STATION_FLAT_U0 = -25.0f, STATION_FLAT_U1 = 30.5f;
 
 // ---------- Station Eindhoven Strijp-S ----------

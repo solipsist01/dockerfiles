@@ -619,6 +619,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
         platforms.push_back(std::move(p));
     }
     levelStationTracks();
+    alignStationTracks();
     uint32_t nh = 0;
     readT(f, nh);
     for (uint32_t i = 0; i < nh; i++) {
@@ -1041,6 +1042,151 @@ void World::levelStationTracks() {
         printf("  perrons met >10 cm verschil: was %d, nu %d van %d; steilste nieuwe helling %.1f%%\n", b0, b1, np, steep * 100);
     }
     printf("Spoor in stations vlak: %d stations, %d spoorpunten verlegd\n", groups, moved);
+}
+
+// Spoor langs perrons recht en op 1,65 m van de perronrand (de kaart heeft knikjes en afwijkingen tot een meter, waardoor
+// treinen over de perronrand staken). Voorbij de perronkop loopt de verschuiving over 60 m langs het spoornet terug.
+void World::alignStationTracks() {
+    struct Edge { float ax, az, bx, bz, nx, nz, len, level, dmin, dmax; };
+    std::vector<Edge> edges;
+    auto addPoly = [&](const std::vector<std::pair<float, float>>& pts, float level, float dmin, float dmax) {
+        if (pts.size() < 3) return;
+        // omloop: normaal naar buiten
+        float area = 0;
+        for (size_t k = 0, j = pts.size() - 1; k < pts.size(); j = k++) area += pts[j].first * pts[k].second - pts[k].first * pts[j].second;
+        for (size_t k = 0, j = pts.size() - 1; k < pts.size(); j = k++) {
+            float ax = pts[j].first, az = pts[j].second, bx = pts[k].first, bz = pts[k].second;
+            float len = std::hypot(bx - ax, bz - az);
+            if (len < 25.0f || len > 600.0f) continue;  // alleen de lange zijden (perronranden)
+            float nx = (bz - az) / len, nz = -(bx - ax) / len;
+            if (area < 0) { nx = -nx; nz = -nz; }
+            edges.push_back({ax, az, bx, bz, nx, nz, len, level, dmin, dmax});
+        }
+    };
+    for (const OsmPlatform& p : platforms) addPoly(p.pts, p.height - 0.80f, 0.9f, 2.8f);
+    for (const EhvIsland& is : EHV_ISLANDS) {
+        std::vector<std::pair<float, float>> q;
+        for (auto uv : {std::make_pair(is.u0, is.v0), std::make_pair(is.u1, is.v0), std::make_pair(is.u1, is.v1), std::make_pair(is.u0, is.v1)}) {
+            float x, z;
+            stationToGame(uv.first, uv.second, x, z);
+            q.push_back({x, z});
+        }
+        float yy = 0; int n = 0;
+        for (auto& r : rails) for (auto& p : r.pts) { float u, v; gameToStation(p.x, p.z, u, v); if (std::fabs(u) < 40 && std::fabs(v) < 35) { yy += p.y; n++; } }
+        addPoly(q, n ? yy / n : 19.6f, -3.0f, 5.0f);  // eigen rechte perrons: alles langs de rand recht (evenwijdig spoor)
+    }
+    // index van de randen per cel van 50 m
+    const float C = 50.0f;
+    auto key = [&](float x, float z) { return ((int64_t)(int)std::floor(x / C) << 32) ^ (int64_t)(uint32_t)(int)std::floor(z / C); };
+    std::unordered_map<int64_t, std::vector<int>> grid;
+    for (size_t e = 0; e < edges.size(); e++) {
+        const Edge& E = edges[e];
+        float x0 = std::min(E.ax, E.bx) - 4, x1 = std::max(E.ax, E.bx) + 4, z0 = std::min(E.az, E.bz) - 4, z1 = std::max(E.az, E.bz) + 4;
+        for (float x = std::floor(x0 / C) * C; x <= x1; x += C)
+            for (float z = std::floor(z0 / C) * C; z <= z1; z += C) grid[key(x + 1, z + 1)].push_back((int)e);
+    }
+    // knopen van het net (gedeelde OSM-knopen en lijneinden op dezelfde plek)
+    std::vector<int> base(rails.size() + 1, 0);
+    for (size_t l = 0; l < rails.size(); l++) base[l + 1] = base[l] + (int)rails[l].pts.size();
+    const int N = base[rails.size()];
+    std::vector<RailPoint*> P(N);
+    for (size_t l = 0; l < rails.size(); l++)
+        for (size_t k = 0; k < rails[l].pts.size(); k++) P[base[l] + k] = &rails[l].pts[k];
+    std::vector<int> id(N);
+    {
+        std::unordered_map<int64_t, int> byNode, byPos;
+        for (int q = 0; q < N; q++) {
+            id[q] = q;
+            if (P[q]->node) id[q] = byNode.emplace(P[q]->node, q).first->second;
+        }
+        for (size_t l = 0; l < rails.size(); l++)
+            for (int q : {base[l], base[l + 1] - 1}) {
+                if (q < base[l]) continue;
+                int64_t k = ((int64_t)std::lround(P[q]->x * 2) << 32) ^ (int64_t)(uint32_t)std::lround(P[q]->z * 2);
+                auto r = byPos.emplace(k, id[q]);
+                if (!r.second && id[q] != r.first->second && id[id[q]] == id[q]) id[id[q]] = r.first->second;
+            }
+        for (int q = 0; q < N; q++) while (id[q] != id[id[q]]) id[q] = id[id[q]];
+    }
+    std::vector<std::vector<std::pair<int, float>>> nb(N);
+    for (size_t l = 0; l < rails.size(); l++)
+        for (int q = base[l]; q + 1 < base[l + 1]; q++) {
+            if (id[q] == id[q + 1]) continue;
+            float len = std::hypot(P[q + 1]->x - P[q]->x, P[q + 1]->z - P[q]->z);
+            nb[id[q]].push_back({id[q + 1], len});
+            nb[id[q + 1]].push_back({id[q], len});
+        }
+    // ankers: spoorpunten naast een perronrand (0,9 - 2,8 m, binnen de lengte van de rand, zelfde hoogte)
+    std::vector<float> dx(N, 0), dz(N, 0), sd(N, 1e9f);
+    typedef std::pair<float, int> QE;
+    std::priority_queue<QE, std::vector<QE>, std::greater<QE>> pq;
+    int anchors = 0;
+    float maxMove = 0;
+    for (int q = 0; q < N; q++) {
+        int n = id[q];
+        if (sd[n] == 0) continue;
+        const RailPoint& p = *P[q];
+        // richting van het spoor hier (voor het verre bereik: alleen evenwijdig spoor, geen wisselstraten)
+        int ql = (int)(std::upper_bound(base.begin(), base.end(), q) - base.begin()) - 1;
+        int qa = std::max(base[ql], q - 1), qb = std::min(base[ql + 1] - 1, q + 1);
+        float ddx = P[qb]->x - P[qa]->x, ddz = P[qb]->z - P[qa]->z, dl = std::hypot(ddx, ddz);
+        auto it = grid.find(key(p.x, p.z));
+        if (it == grid.end()) continue;
+        float best = 1e9f, bx = 0, bz = 0;
+        for (int e : it->second) {
+            const Edge& E = edges[e];
+            if (std::fabs(p.y - E.level) > 1.0f) continue;
+            float tx = (E.bx - E.ax) / E.len, tz = (E.bz - E.az) / E.len;
+            float t = (p.x - E.ax) * tx + (p.z - E.az) * tz;
+            if (t < 0.5f || t > E.len - 0.5f) continue;
+            float d = (p.x - E.ax) * E.nx + (p.z - E.az) * E.nz;  // afstand naar buiten
+            if (d < E.dmin || d > E.dmax) continue;
+            if ((d > 2.8f || d < 0.2f) && (dl < 0.1f || std::fabs((ddx * tz - ddz * tx) / dl) > 0.06f)) continue;
+            if (std::fabs(d - 1.65f) < best) { best = std::fabs(d - 1.65f); bx = E.nx * (1.65f - d); bz = E.nz * (1.65f - d); }
+        }
+        if (best > 1e8f) continue;
+        dx[n] = bx; dz[n] = bz; sd[n] = 0;
+        pq.push({0, n});
+        anchors++;
+        maxMove = std::max(maxMove, std::hypot(bx, bz));
+    }
+    // vanaf de ankers langs het net uitlopen (60 m), met de verschuiving van het dichtstbijzijnde anker
+    const float FADE = 60.0f;
+    std::vector<int> src(N, -1);
+    for (int n = 0; n < N; n++) if (sd[n] == 0) src[n] = n;
+    while (!pq.empty()) {
+        QE e = pq.top();
+        pq.pop();
+        if (e.first > sd[e.second]) continue;
+        for (auto& m : nb[e.second]) {
+            float d = e.first + m.second;
+            if (d < sd[m.first] && d < FADE) { sd[m.first] = d; src[m.first] = src[e.second]; pq.push({d, m.first}); }
+        }
+    }
+    int moved = 0;
+    for (int q = 0; q < N; q++) {
+        int n = id[q];
+        if (src[n] < 0) continue;
+        float t = sd[n] / FADE, w = sd[n] == 0 ? 1.0f : 1 - t * t * (3 - 2 * t);
+        float mx = (sd[n] == 0 ? dx[n] : dx[src[n]]) * w, mz = (sd[n] == 0 ? dz[n] : dz[src[n]]) * w;
+        if (std::fabs(mx) + std::fabs(mz) > 0.01f) moved++;
+        P[q]->x += mx;
+        P[q]->z += mz;
+    }
+    if (getenv("OV_RAILCHECK")) {
+        static const float TV[7] = {0, -30.68f, -11.73f, -7.23f, 7.99f, 12.94f, 30.37f};
+        for (int t = 1; t <= 6; t++) {
+            printf("  spoor %d:", t);
+            for (auto& r : rails)
+                for (auto& p : r.pts) {
+                    float u, v;
+                    gameToStation(p.x, p.z, u, v);
+                    if (u > -160 && u < 330 && std::fabs(v - TV[t]) < 1.3f) printf(" %.0f:%.2f", u, v - TV[t]);
+                }
+            printf("\n");
+        }
+    }
+    printf("Spoor langs perrons recht: %zu perronranden, %d ankers, %d punten verschoven (max %.2f m)\n", edges.size(), anchors, moved, maxMove);
 }
 
 void World::shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const {

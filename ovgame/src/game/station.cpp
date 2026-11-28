@@ -39,12 +39,8 @@ const Vec3 NS_BLUE(0.0f, 0.13f, 0.43f);
 const Vec3 NS_YELLOW(1.0f, 0.78f, 0.0f);
 
 // Eilandperrons van Eindhoven Centraal (lokaal): v-grenzen uit OSM-sporen (+/- 1,65 m), u-grenzen uit OSM-perrons
-struct Island { float v0, v1, u0, u1; int trackS, trackN; };
-const Island ISLANDS[3] = {
-    {-29.03f, -13.38f, -124.0f, 304.0f, 1, 2},
-    {-5.58f, 6.34f, -51.0f, 304.0f, 3, 4},
-    {14.59f, 28.72f, -115.0f, 305.0f, 5, 6},
-};
+typedef EhvIsland Island;
+const auto& ISLANDS = EHV_ISLANDS;  // worldformat.h (ook gebruikt om het spoor recht te leggen)
 // Sporen (hartlijn, lokaal v)
 const float TRACK_V[7] = {0, -30.68f, -11.73f, -7.23f, 7.99f, 12.94f, 30.37f};
 
