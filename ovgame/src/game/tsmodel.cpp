@@ -570,7 +570,10 @@ void RollingStock::applyTsSeats() {
             si.lz = cs < 0 ? -t.z : t.z;
             si.facing = wrapAngle(t.facing + (cs < 0 ? PI : 0.0f));
             // vloer zoals de game hem kent (lopen/zitten), op het niveau van de stoel
-            si.y = tsWalk ? t.y : floorAt3(i, si.lx, si.lz, t.y + 0.4f);
+            // vloer onder de stoel zoals in het TS-model (verhoogde 1e klas, boven de draaistellen); alleen als de game-vloer
+            // daar niet heel anders is (dan klopt de herkenning niet)
+            float fy = floorAt3(i, si.lx, si.lz, t.y + 0.4f);
+            si.y = tsWalk || std::fabs(t.y - fy) < 0.7f ? t.y : fy;
             seats.push_back(si);
         }
     }

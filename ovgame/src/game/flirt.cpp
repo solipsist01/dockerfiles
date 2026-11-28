@@ -41,14 +41,15 @@ const Vec3 LIGHTC(1.3f, 1.27f, 1.18f);
 const float HW = 1.41f;
 const float H = 4.12f;
 const float FLOOR_Y = 0.80f;      // lagevloer (gelijk met het perron)
-const float HIGH_Y = 1.18f;       // hogevloer boven de motordraaistellen
+const float HIGH_Y = 1.12f;       // hogevloer boven de motordraaistellen (TS-model)
 const float CEIL = 3.02f;         // plafond
 const float BODY_BOTTOM = 0.42f;
 const float DOOR_W = 1.30f;
 const float DOOR_TOP = 2.78f;
 const float NOSE = 2.4f;
 const float CAB = 3.3f;           // neus + cabine (tot de cabinewand)
-const float HF_LEN = 3.1f;        // hogevloer (1e klas) achter de cabine
+const float HF_LEN = 3.45f;       // hogevloer (1e klas) voor de cabinewand (TS-model: 2,1 .. 5,5 m)
+const float HF_RAMP = 0.35f;      // treden naar de hogevloer
 const float WALL = 0.08f;
 const float BAY = 1.70f;          // zitcoupé (twee rijen tegenover elkaar)
 const float GAP = 0.60f;
@@ -430,7 +431,8 @@ private:
         x = cs < 0 ? -lx : lx;
         z = cs < 0 ? -lz : lz;
     }
-    float hfStart(int car) const { return len[car] / 2 - CAB - HF_LEN; }  // begin hogevloer (canoniek, eindrijtuig)
+    // begin hogevloer (canoniek, eindrijtuig): voor de cabinewand (cab.wallZ: uit het TS-model als dat er is)
+    float hfStart(int car) const { (void)car; return cab.wallZ - HF_LEN; }
     void buildCar(int i, SignAtlas& atlas);
 };
 }  // namespace
@@ -472,7 +474,7 @@ FlirtStock::FlirtStock() {
     }
     // cabine (machinist in het midden), canoniek eindrijtuig
     cab.wallZ = LE / 2 - CAB;
-    cab.doorX = 0.45f;
+    cab.doorX = 0.0f;   // cabinedeur in het midden van de wand (zoals in het TS-model)
     cab.doorW = 0.70f;
     cab.floorY = 1.25f;
     cab.passFloor = HIGH_Y;
@@ -491,7 +493,7 @@ float FlirtStock::floorAt(int car, float lz) const {
     canon(car, 0, lz, x, z);
     float hf = hfStart(car);
     if (z > hf) return HIGH_Y;
-    if (z > hf - 0.6f) return FLOOR_Y + (HIGH_Y - FLOOR_Y) * (z - (hf - 0.6f)) / 0.6f;  // helling
+    if (z > hf - HF_RAMP) return FLOOR_Y + (HIGH_Y - FLOOR_Y) * (z - (hf - HF_RAMP)) / HF_RAMP;  // treden
     return FLOOR_Y;
 }
 
@@ -500,11 +502,11 @@ bool FlirtStock::walkable(int car, float lx, float lz) const {
     canon(car, lx, lz, x, z);
     float L = len[car];
     int cs = cabSign(car);
-    if (cs && z > L / 2 - CAB - 0.05f) return false;                 // cabine
+    if (cs && z > cab.wallZ - 0.05f) return false;                   // cabine
     if (std::fabs(z) > L / 2 - 0.35f) return std::fabs(x) < 0.68f;   // open doorloop
     for (float d : doorC_[car])
         if (std::fabs(z - d) < 1.05f) return std::fabs(x) < HW - 0.30f;  // deurportaal
-    if (cs && z > hfStart(car) - 0.6f) return x > -0.66f && x < 0.22f; // 1e klas (2+1)
+    if (cs && z > hfStart(car) - HF_RAMP) return x > -0.66f && x < 0.22f; // 1e klas (2+1)
     return std::fabs(x) < 0.30f;                                     // gangpad
 }
 
