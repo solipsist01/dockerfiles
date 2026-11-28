@@ -74,7 +74,8 @@ std::vector<Rect> subtract(const Rect& r, const std::vector<Rect>& holes) {
         float m = (a + b) / 2;
         std::vector<std::pair<float, float>> blocked;
         for (const Rect& h : holes)
-            if (m > h.u0 && m < h.u1) blocked.push_back({std::max(h.v0, r.v0), std::min(h.v1, r.v1)});
+            if (m > h.u0 && m < h.u1 && h.v1 > r.v0 && h.v0 < r.v1)  // alleen gaten die dit vlak echt raken
+                blocked.push_back({std::max(h.v0, r.v0), std::min(h.v1, r.v1)});
         std::sort(blocked.begin(), blocked.end());
         float v = r.v0;
         for (auto& bl : blocked) {
@@ -587,11 +588,14 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
             const float rise = (P - F) / N, run = 0.29f;
             const float ut = ESC_U1, ub = ut - N * run;  // bovenste trede bij de kam van de roltrappen
             const float va = c - MAIN_STAIR_W / 2, vb = c + MAIN_STAIR_W / 2;
-            const Vec3 STONE(0.70f, 0.70f, 0.68f);
+            // grijze natuursteen (zoals op de foto's): treden met korrel, donkerdere stootborden, donkere antislipneus
+            const Vec3 STONE(0.50f, 0.50f, 0.49f), RISER(0.36f, 0.36f, 0.36f), NOSE(0.16f, 0.16f, 0.17f);
             for (int st = 0; st < N; st++) {
                 float u0 = ub + st * run, y1 = F + (st + 1) * rise;
-                s.box(u0, u0 + run + 0.005f, va, vb, y1 - rise - 0.02f, y1, st % 2 ? STONE : STONE * 0.96f);
-                s.box(u0 + 0.02f, u0 + 0.07f, va + 0.05f, vb - 0.05f, y1, y1 + 0.003f, Vec3(0.22f, 0.22f, 0.23f));  // antisliplijn
+                s.box(u0 + 0.02f, u0 + run + 0.005f, va, vb, y1 - rise - 0.02f, y1, RISER);                      // trede (zijkanten)
+                s.flat({u0, u0 + run, va, vb}, y1 + 0.001f, STONE * (st % 2 ? 1.0f : 0.97f), EX_STONEFLOOR, false);  // loopvlak
+                s.box(u0, u0 + 0.02f, va, vb, y1 - rise, y1, RISER * 0.8f);                                       // stootbord
+                s.box(u0, u0 + 0.06f, va + 0.04f, vb - 0.04f, y1, y1 + 0.012f, NOSE);                               // antislipneus
             }
             // onderkant (schuin, wit gestuct) zodat de trap van onderen niet hol is
             Vec3 a0 = s.P(ub, va, F - 0.25f), a1 = s.P(ut, va, P - 0.3f), b0 = s.P(ub, vb, F - 0.25f), b1 = s.P(ut, vb, P - 0.3f);
