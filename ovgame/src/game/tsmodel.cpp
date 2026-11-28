@@ -158,7 +158,9 @@ bool TsModel::parse(const std::string& path) {
     Rd r{data.data(), data.data() + data.size()};
     char magic[4];
     r.bytes(magic, 4);
-    if (memcmp(magic, "OVTM", 4) || r.get<uint32_t>() != 1) return false;
+    if (memcmp(magic, "OVTM", 4)) return false;
+    uint32_t ver = r.get<uint32_t>();
+    if (ver < 1 || ver > 2) return false;
     uint32_t nt = r.get<uint32_t>();
     for (uint32_t i = 0; i < nt && r.ok; i++) {
         Tex t;
@@ -195,6 +197,7 @@ bool TsModel::parse(const std::string& path) {
             b.kind = r.get<uint8_t>();
             b.flags = r.get<uint8_t>();
             b.node = r.get<int32_t>();
+            b.rangeMin = ver >= 2 ? r.get<float>() : 0.0f;  // versie 2: detailniveaus (dichtbij / ver)
             b.range = r.get<float>();
             for (float& f : b.color) f = r.get<float>();
             uint32_t nv = r.get<uint32_t>();
@@ -407,13 +410,14 @@ bool TsModel::walkFloor(int car, float x, float z, float curY, float& y, float t
     int ix = (int)std::floor((x - g.x0) / g.cell), iz = (int)std::floor((z - g.z0) / g.cell);
     float h = g.nearest(ix, iz, curY, tol);
     if (h < 0) return false;
-    // treden gladstrijken: gemiddelde van dezelfde vloer in de cellen eromheen (voor/achter tot 15 cm)
+    // treden gladstrijken: gemiddelde van dezelfde vloer tot 25 cm voor en achter (een trap wordt zo een helling)
     float sum = 0, n = 0;
-    for (int dz = -1; dz <= 1; dz++)
+    for (int dz = -2; dz <= 2; dz++)
         for (int dx = -1; dx <= 1; dx++) {
-            float q = g.nearest(ix + dx, iz + dz, h, 0.33f);
+            float q = g.nearest(ix + dx, iz + dz, h, 0.45f);
             if (q < 0) continue;
-            float wgt = (dx == 0 && dz == 0) ? 2.0f : 1.0f;
+            float fz = (z - g.z0) / g.cell - (iz + dz + 0.5f);  // gewicht loopt mee met de plek in de cel: geen schokjes
+            float wgt = std::max(0.0f, 1.0f - std::fabs(fz) / 2.5f);
             sum += q * wgt;
             n += wgt;
         }
@@ -504,7 +508,7 @@ void TsModel::drawCar(const World& w, int ci, const Mat4& carM, const DrawState&
             if (!((b.flags & 2) && s.head) && !((b.flags & 4) && s.tail)) continue;
             glBlendFunc(GL_ONE, GL_ONE);
         }
-        if (dist > b.range * 1.5f + 30.0f) continue;
+        if (dist > b.range * 1.5f + 30.0f || (b.rangeMin > 0 && dist <= b.rangeMin * 1.5f + 30.0f)) continue;
         if (s.inside ? (b.flags & 8) : (b.flags & 16)) continue;
         if (b.node != lastNode) {
             Mat4 m = modelFor(b.node);

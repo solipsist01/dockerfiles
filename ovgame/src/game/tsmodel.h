@@ -37,14 +37,14 @@ public:
     // Loopvloer uit het model (walk.bin, tools/ts/walkgrid.py): per cel van 10 cm de vloeren waarop je kunt staan
     // (balkons, treden, beide dekken). Alleen als het model getekend wordt (anders de eigen looplogica).
     // y = vloer die het dichtst bij curY ligt (treden gladgestreken); false = hier geen vloer binnen een stap.
-    bool walkFloor(int car, float x, float z, float curY, float& y, float tol = 0.45f) const;
+    bool walkFloor(int car, float x, float z, float curY, float& y, float tol = 0.6f) const;
     bool hasWalk(int car) const { return state_ == 2 && car >= 0 && car < (int)walk_.size() && walk_[car].nx > 0; }
 
 private:
     struct Node { std::string name; int parent; Mat4 local; };
     struct Batch {
         int tex, kind, flags, node;
-        float range;
+        float rangeMin, range;
         float color[4];
         GLsizei first, count;
     };

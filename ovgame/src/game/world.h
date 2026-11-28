@@ -8,6 +8,7 @@
 #include <list>
 #include <string>
 #include <unordered_map>
+#include <set>
 #include <vector>
 #include "../common/worldformat.h"
 #include "../engine/renderer.h"
@@ -85,6 +86,7 @@ public:
     std::vector<BusBay> bays;
     std::vector<RailLine> rails;
     std::vector<OsmPlatform> platforms;
+    void levelStationTracks();  // spoor langs perrons vlak (na het inlezen van sporen en perrons)
     std::vector<HallRing> halls;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
@@ -152,6 +154,11 @@ private:
     struct HeightTile { int n = 0; std::vector<float> h; };
     mutable std::unordered_map<int, HeightTile> heights_;
     mutable std::list<int> lru_;
+    // plekken waar het spoor verlegd is (om de ~2 m): nieuwe hoogte en verschil; per tegel (RD / TILE)
+    struct TrackShift { float x, z, y, dy; };
+    std::unordered_map<int64_t, std::vector<TrackShift>> trackShift_;
+    std::set<int> levelSkip_;
+    void shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const;  // terrein mee met het verlegde spoor
     mutable std::mutex heightMx_;  // heightAt mag uit meerdere threads (spoornet en stations worden tegelijk opgebouwd)
     const HeightTile* heightTile(int tile) const;
 

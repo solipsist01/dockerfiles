@@ -47,6 +47,7 @@ private:
     static float profile(const Esc& e, float s);  // hoogte van de tredevloer op afstand s vanaf de onderste kam
     std::vector<Esc> list_;
     Mesh step_, stepLo_;  // trede: gedetailleerd (dichtbij) en eenvoudig (verder weg)
+    Mesh railMark_, railLogo_, arrow_;  // merkjes op de leuning en richtingspijl (bewegen)
     bool built_ = false;
     double time_ = 0;
 };

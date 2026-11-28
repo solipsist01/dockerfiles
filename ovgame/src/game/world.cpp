@@ -2,6 +2,10 @@
 #include "zwolle.h"
 #include "datastore.h"
 #include <algorithm>
+#include <unordered_map>
+#include <map>
+#include <queue>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -339,6 +343,8 @@ unsigned long __stdcall World::threadMain(void* p) {
                 r->n = n;
                 r->h.resize((size_t)n * n);
                 fread(r->h.data(), 4, r->h.size(), f);
+                const std::vector<float> h0 = w->trackShift_.empty() ? std::vector<float>() : r->h;  // terrein voor het verleggen
+                w->shiftTerrain(t.x, t.y, n, r->h);
                 uint32_t hb = 0;
                 readT(f, hb);
                 std::vector<uint8_t> holes(hb);
@@ -371,6 +377,24 @@ unsigned long __stdcall World::threadMain(void* p) {
                     }
                 }
                 r->ok = true;
+                // bestrating en andere lage vlakken (BGT) schuiven mee met het terrein onder verlegd spoor
+                if (!job.groundOnly && !h0.empty() && h0 != r->h) {
+                    const float sp = (float)TILE / (n - 1);
+                    auto at = [&](const std::vector<float>& H, float fx, float fy) {
+                        int i = (int)fx, j = (int)fy;
+                        float tx2 = fx - i, ty2 = fy - j;
+                        return (H[(size_t)j * n + i] * (1 - tx2) + H[(size_t)j * n + i + 1] * tx2) * (1 - ty2) +
+                               (H[(size_t)(j + 1) * n + i] * (1 - tx2) + H[(size_t)(j + 1) * n + i + 1] * tx2) * ty2;
+                    };
+                    for (int g = 0; g < 3; g++)
+                        for (auto& vv : r->mv[g])
+                            for (Vertex& vx : vv) {
+                                float fx = clampf((float)((rdX(vx.px) - t.x) / sp), 0, n - 1.001f);
+                                float fy = clampf((float)((t.y + TILE - rdY(vx.pz)) / sp), 0, n - 1.001f);
+                                float a = at(h0, fx, fy), b2 = at(r->h, fx, fy);
+                                if (a != b2 && vx.py - a < 0.6f && vx.py - a > -0.6f) vx.py += b2 - a;
+                            }
+                }
                 // station Zwolle: BGT-vlakken in de trapgaten en de oude (platte) kappen weglaten; de eigen tunnel en
                 // kappen staan in zwollestation.cpp
                 if (!job.groundOnly && t.detail && Zwolle::isNear(t.x + TILE / 2.0, t.y + TILE / 2.0, TILE)) {
@@ -568,6 +592,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
         for (auto& q : p.pts) { readT(f, q.first); readT(f, q.second); }
         platforms.push_back(std::move(p));
     }
+    levelStationTracks();
     uint32_t nh = 0;
     readT(f, nh);
     for (uint32_t i = 0; i < nh; i++) {
@@ -697,6 +722,327 @@ bool World::load(const std::string& dataDir, std::string& error) {
     return true;
 }
 
+// ---------- vlak spoor in stations ----------
+// De spoorhoogte komt uit de AHN; onder perronkappen en waar treinen stonden zitten daar sprongen in van decimeters tot
+// meters ("bergjes"). Per station (aangrenzende perrons op hetzelfde niveau) krijgt het spoor een vaste hoogte (de
+// mediaan): langs de perrons vlak, daarna in 135 m vloeiend terug. Sporen op een ander niveau blijven erbuiten.
+void World::levelStationTracks() {
+    struct Plat { std::vector<std::pair<float, float>> pts; float x0, x1, z0, z1, level; int group, osm; };
+    std::vector<Plat> pl;
+    auto addPlat = [&](const std::vector<std::pair<float, float>>& pts, int osm) {
+        Plat p{pts, 1e9f, -1e9f, 1e9f, -1e9f, 0, -1, osm};
+        for (auto& q : pts) { p.x0 = std::min(p.x0, q.first); p.x1 = std::max(p.x1, q.first); p.z0 = std::min(p.z0, q.second); p.z1 = std::max(p.z1, q.second); }
+        if (std::hypot(p.x1 - p.x0, p.z1 - p.z0) > 520.0f) return;  // laadperrons langs een emplacement (700 m, op een helling)
+        pl.push_back(std::move(p));
+    };
+    for (size_t k = 0; k < platforms.size(); k++)
+        if (platforms[k].pts.size() >= 3) addPlat(platforms[k].pts, (int)k);
+    {   // Eindhoven Centraal bouwt de game zelf (geen OSM-perrons in world.bin)
+        std::vector<std::pair<float, float>> q;
+        for (auto uv : {std::make_pair(-135.0f, -27.0f), std::make_pair(312.0f, -27.0f), std::make_pair(312.0f, 27.0f), std::make_pair(-135.0f, 27.0f)}) {
+            float x, z;
+            stationToGame(uv.first, uv.second, x, z);
+            q.push_back({x, z});
+        }
+        addPlat(q, -1);
+    }
+    auto dist = [](const Plat& p, float x, float z) {
+        bool in = false;
+        float best = 1e18f;
+        for (size_t k = 0, j = p.pts.size() - 1; k < p.pts.size(); j = k++) {
+            float ax = p.pts[j].first, az = p.pts[j].second, bx = p.pts[k].first, bz = p.pts[k].second;
+            if ((bz > z) != (az > z) && x < (ax - bx) * (z - bz) / (az - bz) + bx) in = !in;
+            float dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+            float t = l2 > 0 ? clampf(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0;
+            float ex = x - ax - dx * t, ez = z - az - dz * t;
+            best = std::min(best, ex * ex + ez * ez);
+        }
+        return in ? 0.0f : std::sqrt(best);
+    };
+    auto median = [](std::vector<float>& v) { std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); return v[v.size() / 2]; };
+    // punten per cel van 100 m
+    const float C = 100.0f;
+    auto key = [&](float x, float z) { return ((int64_t)(int)std::floor(x / C) << 32) ^ (int64_t)(uint32_t)(int)std::floor(z / C); };
+    std::unordered_map<int64_t, std::vector<std::pair<int, int>>> cells;
+    for (size_t l = 0; l < rails.size(); l++)
+        for (size_t k = 0; k < rails[l].pts.size(); k++) cells[key(rails[l].pts[k].x, rails[l].pts[k].z)].push_back({(int)l, (int)k});
+    auto around = [&](const Plat& p, float r, const std::function<void(int, int, float)>& fn) {
+        for (float cx = std::floor((p.x0 - r) / C) * C; cx <= p.x1 + r; cx += C)
+            for (float cz = std::floor((p.z0 - r) / C) * C; cz <= p.z1 + r; cz += C) {
+                auto it = cells.find(key(cx + 1, cz + 1));
+                if (it == cells.end()) continue;
+                for (auto& lk : it->second) {
+                    const RailPoint& q = rails[lk.first].pts[lk.second];
+                    if (q.x < p.x0 - r || q.x > p.x1 + r || q.z < p.z0 - r || q.z > p.z1 + r) continue;
+                    float d = dist(p, q.x, q.z);
+                    if (d <= r) fn(lk.first, lk.second, d);
+                }
+            }
+    };
+    // hoogte per perron: mediaan van het spoor ernaast
+    for (Plat& p : pl) {
+        std::vector<float> ys;
+        around(p, 5.0f, [&](int l, int k, float) { ys.push_back(rails[l].pts[k].y); });
+        p.level = ys.size() >= 4 ? median(ys) : 1e9f;
+    }
+    // aangrenzende perrons op hetzelfde niveau = een station
+    int groups = 0;
+    for (size_t a = 0; a < pl.size(); a++) {
+        if (pl[a].group >= 0 || pl[a].level > 1e8f) continue;
+        int g = groups++;
+        std::vector<size_t> todo{a};
+        pl[a].group = g;
+        while (!todo.empty()) {
+            size_t c = todo.back();
+            todo.pop_back();
+            for (size_t b = 0; b < pl.size(); b++) {
+                if (pl[b].group >= 0 || pl[b].level > 1e8f || std::fabs(pl[b].level - pl[a].level) > 0.6f) continue;
+                float gx = std::max({pl[c].x0 - pl[b].x1, pl[b].x0 - pl[c].x1, 0.0f}), gz = std::max({pl[c].z0 - pl[b].z1, pl[b].z0 - pl[c].z1, 0.0f});
+                if (std::hypot(gx, gz) < 40.0f) { pl[b].group = g; todo.push_back(b); }
+            }
+        }
+    }
+    std::vector<float> level(groups, 0);
+    for (int g = 0; g < groups; g++) {
+        std::vector<float> ys;
+        for (Plat& p : pl)
+            if (p.group == g) around(p, 5.0f, [&](int l, int k, float) { if (std::fabs(rails[l].pts[k].y - p.level) < 1.0f) ys.push_back(rails[l].pts[k].y); });
+        level[g] = ys.empty() ? 1e9f : median(ys);
+    }
+    // knooppunten met sporen boven elkaar (Duivendrecht, Sloterdijk): niet aankomen, daar lopen niveaus door elkaar
+    {
+        std::vector<char> skip(groups, 0);
+        for (Plat& p : pl)
+            for (Plat& q : pl) {
+                if (p.group < 0 || q.group < 0 || p.group == q.group || level[p.group] > 1e8f || level[q.group] > 1e8f) continue;
+                float gx = std::max({p.x0 - q.x1, q.x0 - p.x1, 0.0f}), gz = std::max({p.z0 - q.z1, q.z0 - p.z1, 0.0f});
+                if (std::hypot(gx, gz) < 150.0f && std::fabs(level[p.group] - level[q.group]) > 2.5f) skip[p.group] = skip[q.group] = 1;
+            }
+        // ook de overige groepen van zo'n knooppunt
+        for (int it = 0; it < 3; it++)
+            for (Plat& p : pl)
+                for (Plat& q : pl) {
+                    if (p.group < 0 || q.group < 0 || !skip[p.group] || skip[q.group]) continue;
+                    float gx = std::max({p.x0 - q.x1, q.x0 - p.x1, 0.0f}), gz = std::max({p.z0 - q.z1, q.z0 - p.z1, 0.0f});
+                    if (std::hypot(gx, gz) < 150.0f) skip[q.group] = 1;
+                }
+        for (int g = 0; g < groups; g++) if (skip[g] || levelSkip_.count(g)) level[g] = 1e9f;
+    }
+    // ankers: spoorpunten langs de perrons (tot 6 m) op het niveau van het station; de dichtstbijzijnde perrons tellen
+    const float FLAT = 6.0f, FADE = 160.0f;
+    std::vector<int> base(rails.size() + 1, 0);
+    for (size_t l = 0; l < rails.size(); l++) base[l + 1] = base[l] + (int)rails[l].pts.size();
+    const int N = base[rails.size()];
+    std::vector<std::vector<float>> old(rails.size());
+    std::vector<RailPoint*> P(N);
+    for (size_t l = 0; l < rails.size(); l++)
+        for (size_t k = 0; k < rails[l].pts.size(); k++) { old[l].push_back(rails[l].pts[k].y); P[base[l] + k] = &rails[l].pts[k]; }
+    // punten die dezelfde plek zijn (gedeelde knoop, of lijneinden op elkaar) = een knoop in het net
+    std::vector<int> id(N);
+    {
+        std::unordered_map<int64_t, int> byNode, byPos;
+        for (int q = 0; q < N; q++) {
+            id[q] = q;
+            if (P[q]->node) { auto r = byNode.emplace(P[q]->node, q); id[q] = r.first->second; }
+        }
+        for (size_t l = 0; l < rails.size(); l++)
+            for (int q : {base[l], base[l + 1] - 1}) {
+                if (q < base[l]) continue;
+                int64_t k = ((int64_t)std::lround(P[q]->x * 2) << 32) ^ (int64_t)(uint32_t)std::lround(P[q]->z * 2);
+                auto r = byPos.emplace(k, id[q]);
+                if (!r.second && std::fabs(P[r.first->second]->y - P[q]->y) < 1.5f) {
+                    int from = id[q], to = id[r.first->second];
+                    if (from != to && id[from] == from) id[from] = to;
+                }
+            }
+        for (int q = 0; q < N; q++) while (id[q] != id[id[q]]) id[q] = id[id[q]];
+    }
+    std::vector<float> oy(N, 0);   // oude hoogte per knoop
+    for (int q = N - 1; q >= 0; q--) oy[id[q]] = P[q]->y;
+    std::vector<std::vector<std::pair<int, float>>> nb(N);
+    for (size_t l = 0; l < rails.size(); l++)
+        for (int q = base[l]; q + 1 < base[l + 1]; q++) {
+            float len = std::hypot(P[q + 1]->x - P[q]->x, P[q + 1]->z - P[q]->z);
+            if (id[q] == id[q + 1]) continue;
+            nb[id[q]].push_back({id[q + 1], len});
+            nb[id[q + 1]].push_back({id[q], len});
+        }
+    std::vector<float> ad(N, 1e9f);   // afstand tot de perrons
+    std::vector<int> ag(N, -1);       // station waar het punt bij hoort
+    for (int g = 0; g < groups; g++) {
+        if (level[g] > 1e8f) continue;
+        std::map<int, float> dmin;
+        std::map<int, std::vector<float>> perLine;
+        for (Plat& p : pl)
+            if (p.group == g)
+                around(p, FLAT, [&](int l, int k, float d) {
+                    auto r = dmin.emplace(base[l] + k, d);
+                    if (!r.second) r.first->second = std::min(r.first->second, d);
+                    else perLine[l].push_back(std::fabs(old[l][k] - level[g]));
+                });
+        std::map<int, bool> member;
+        for (auto& e : perLine) member[e.first] = median(e.second) < 1.2f;
+        for (auto& e : dmin) {
+            int l = (int)(std::upper_bound(base.begin(), base.end(), e.first) - base.begin()) - 1;
+            if (!member[l]) continue;
+            int n = id[e.first];
+            if (e.second < ad[n]) { ad[n] = e.second; ag[n] = g; }
+        }
+    }
+    // langs het net vanaf de ankers: afstand over de rails en de hoogte van het dichtstbijzijnde station
+    std::vector<float> sd(N, 1e9f), ny = oy;
+    {
+        typedef std::pair<float, int> QE;
+        std::priority_queue<QE, std::vector<QE>, std::greater<QE>> pq;
+        for (int n = 0; n < N; n++)
+            if (ag[n] >= 0) { sd[n] = 0; ny[n] = level[ag[n]]; pq.push({0, n}); }
+        std::vector<int> sg = ag;
+        while (!pq.empty()) {
+            QE e = pq.top();
+            pq.pop();
+            if (e.first > sd[e.second]) continue;
+            for (auto& m : nb[e.second]) {
+                float d = e.first + m.second;
+                if (d < sd[m.first] && d < FADE) { sd[m.first] = d; sg[m.first] = sg[e.second]; pq.push({d, m.first}); }
+            }
+        }
+        for (int n = 0; n < N; n++) {
+            if (sg[n] < 0 || ag[n] >= 0) continue;
+            float t = sd[n] / FADE, w = 1 - t * t * (3 - 2 * t);
+            ny[n] = oy[n] + (level[sg[n]] - oy[n]) * w;
+        }
+        // waar twee stations met een andere hoogte op elkaar aansluiten, of een lijn steil wegloopt: gladstrijken tot
+        // hooguit 2,5% (alleen punten die verlegd zijn en niet langs een perron liggen)
+        for (int it = 0; it < 3000; it++) {
+            bool any = false;
+            for (int n = 0; n < N; n++) {
+                if (sg[n] < 0 || nb[n].empty()) continue;
+                bool steep = false;
+                float sum = 0, sw = 0;
+                for (auto& m : nb[n]) {
+                    float len = std::max(0.5f, m.second);
+                    if (std::fabs(ny[m.first] - ny[n]) / len > 0.025f) steep = true;
+                    sum += ny[m.first] / len;
+                    sw += 1 / len;
+                }
+                if (!steep) continue;
+                if (ag[n] >= 0) {
+                    // perronspoor blijft vlak, behalve als het anders niet past (wissels tussen perrons op een ander
+                    // niveau): eerst de punten die niet direct aan een perron liggen loslaten, pas daarna de rest
+                    if (it > 300 && (ad[n] > 2.3f || it > 900)) ag[n] = -1;
+                    else continue;
+                }
+                ny[n] += (sum / sw - ny[n]) * 0.7f;
+                any = true;
+            }
+            if (!any) break;
+        }
+    }
+    int moved = 0;
+    for (int q = 0; q < N; q++) {
+        float y = ny[id[q]];
+        if (std::fabs(y - P[q]->y) > 0.02f) moved++;
+        if (sd[id[q]] < 1e8f) P[q]->y = y;
+    }
+    // vangnet: een station waar het spoor langs een perron niet vlakker is geworden, blijft zoals het was
+    {
+        size_t before = levelSkip_.size();
+        for (Plat& p : pl) {
+            if (p.group < 0 || level[p.group] > 1e8f) continue;
+            float a0 = 1e9f, a1 = -1e9f, c0 = 1e9f, c1 = -1e9f;
+            std::map<int, std::vector<float>> pd;
+            around(p, 5.0f, [&](int l, int k, float) { pd[l].push_back(std::fabs(old[l][k] - level[p.group])); });
+            around(p, p.osm < 0 ? 5.0f : 2.6f, [&](int l, int k, float) {
+                if (median(pd[l]) > 1.2f) return;
+                a0 = std::min(a0, old[l][k]); a1 = std::max(a1, old[l][k]);
+                c0 = std::min(c0, rails[l].pts[k].y); c1 = std::max(c1, rails[l].pts[k].y);
+            });
+            if (c1 - c0 > 0.1f && c1 - c0 > (a1 - a0) * 0.3f) levelSkip_.insert(p.group);
+        }
+        if (levelSkip_.size() > before) {
+            for (size_t l = 0; l < rails.size(); l++)
+                for (size_t k = 0; k < rails[l].pts.size(); k++) rails[l].pts[k].y = old[l][k];
+            levelStationTracks();
+            return;
+        }
+    }
+    for (Plat& p : pl)
+        if (p.osm >= 0 && p.group >= 0 && level[p.group] < 1e8f) platforms[p.osm].height = level[p.group] + 0.80f;
+    // voor het terrein: verlegde stukken om de 2 m
+    for (size_t l = 0; l < rails.size(); l++) {
+        auto& pts = rails[l].pts;
+        for (size_t k = 0; k + 1 < pts.size(); k++) {
+            float d0 = pts[k].y - old[l][k], d1 = pts[k + 1].y - old[l][k + 1];
+            if (std::fabs(d0) < 0.02f && std::fabs(d1) < 0.02f) continue;
+            float len = std::hypot(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
+            int n = std::max(1, (int)(len / 2));
+            for (int q = 0; q <= n; q++) {
+                float t = (float)q / n;
+                TrackShift ts{pts[k].x + (pts[k + 1].x - pts[k].x) * t, pts[k].z + (pts[k + 1].z - pts[k].z) * t, pts[k].y + (pts[k + 1].y - pts[k].y) * t, d0 + (d1 - d0) * t};
+                // in elke tegel die het punt (met 10 m rand) raakt
+                int tx0 = (int)std::floor((rdX(ts.x) - 10) / TILE), tx1 = (int)std::floor((rdX(ts.x) + 10) / TILE);
+                int ty0 = (int)std::floor((rdY(ts.z) - 10) / TILE), ty1 = (int)std::floor((rdY(ts.z) + 10) / TILE);
+                for (int a = tx0; a <= tx1; a++)
+                    for (int b = ty0; b <= ty1; b++) trackShift_[((int64_t)(a * TILE) << 32) | (uint32_t)(b * TILE)].push_back(ts);
+            }
+        }
+    }
+    if (getenv("OV_RAILCHECK")) {  // test: hoogteverschil van het spoor naast elk perron, voor en na
+        int b0 = 0, b1 = 0, np = 0;
+        for (Plat& p : pl) {
+            if (p.group < 0 || level[p.group] > 1e8f) continue;
+            float a0 = 1e9f, a1 = -1e9f, c0 = 1e9f, c1 = -1e9f;
+            std::map<int, std::vector<float>> pd;
+            around(p, 5.0f, [&](int l, int k, float) { pd[l].push_back(std::fabs(old[l][k] - level[p.group])); });
+            around(p, 5.0f, [&](int l, int k, float) {
+                if (median(pd[l]) > 1.2f || dist(p, rails[l].pts[k].x, rails[l].pts[k].z) > (p.osm < 0 ? 5.0f : 2.6f)) return;
+                a0 = std::min(a0, old[l][k]); a1 = std::max(a1, old[l][k]);
+                c0 = std::min(c0, rails[l].pts[k].y); c1 = std::max(c1, rails[l].pts[k].y);
+            });
+            np++; b0 += a1 - a0 > 0.1f; b1 += c1 - c0 > 0.1f;
+            if (c1 - c0 > 0.1f || p.osm < 0) printf("  perron %d (%s) x %.0f z %.0f: was %.2f, nu %.2f (niveau %.2f)\n", p.osm, p.osm >= 0 ? platforms[p.osm].name.c_str() : "Eindhoven C", p.x0, p.z0, a1 - a0, c1 - c0, level[p.group]);
+        }
+        float steep = 0;
+        for (size_t l = 0; l < rails.size(); l++)
+            for (size_t k = 0; k + 1 < rails[l].pts.size(); k++) {
+                auto &a = rails[l].pts[k], &b = rails[l].pts[k + 1];
+                float len = std::hypot(b.x - a.x, b.z - a.z);
+                if (len > 1 && (a.y != old[l][k] || b.y != old[l][k + 1])) {
+                    float g1 = std::fabs(b.y - a.y) / len, g0 = std::fabs(old[l][k + 1] - old[l][k]) / len;
+                    if (g1 > g0 + 0.01f) { if (g1 > 0.04f) printf("  steil %.1f%% (was %.1f%%) bij x %.0f z %.0f\n", g1 * 100, g0 * 100, a.x, a.z); steep = std::max(steep, g1); }
+                }
+            }
+        printf("  perrons met >10 cm verschil: was %d, nu %d van %d; steilste nieuwe helling %.1f%%\n", b0, b1, np, steep * 100);
+    }
+    printf("Spoor in stations vlak: %d stations, %d spoorpunten verlegd\n", groups, moved);
+}
+
+void World::shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const {
+    auto it = trackShift_.find(((int64_t)tileX << 32) | (uint32_t)tileY);
+    if (it == trackShift_.end() || n < 2) return;
+    const float sp = (float)TILE / (n - 1), R = 9.0f;
+    std::vector<float> bd((size_t)n * n, 1e9f), by((size_t)n * n, 0), bs((size_t)n * n, 0);
+    for (const TrackShift& ts : it->second) {
+        float fx = (float)((rdX(ts.x) - tileX) / sp), fy = (float)((tileY + TILE - rdY(ts.z)) / sp);
+        int r = (int)(R / sp) + 1;
+        for (int j = std::max(0, (int)fy - r); j <= std::min(n - 1, (int)fy + r + 1); j++)
+            for (int i = std::max(0, (int)fx - r); i <= std::min(n - 1, (int)fx + r + 1); i++) {
+                float d = std::hypot(i - fx, j - fy) * sp;
+                size_t q = (size_t)j * n + i;
+                if (d < bd[q]) { bd[q] = d; by[q] = ts.y; bs[q] = ts.dy; }
+            }
+    }
+    for (size_t q = 0; q < h.size(); q++) {
+        if (bd[q] > R) continue;
+        float oldY = by[q] - bs[q];
+        if (h[q] < std::min(oldY, by[q]) - 2.0f || h[q] > std::max(oldY, by[q]) + 4.0f) continue;  // onderdoorgang, gebouwdek
+        float w = 1 - clampf((bd[q] - 5.5f) / (R - 5.5f), 0, 1);
+        float want = h[q] + bs[q];
+        if (bd[q] < 5.5f) want = clampf(want, by[q] - 0.8f, by[q] - 0.35f);  // niet door het ballastbed, geen kuil eronder
+        h[q] += (want - h[q]) * w;
+    }
+}
+
 // ---------- hoogte ----------
 const World::HeightTile* World::heightTile(int idx) const {
     auto it = heights_.find(idx);
@@ -721,6 +1067,7 @@ const World::HeightTile* World::heightTile(int idx) const {
             ht.n = n;
             ht.h.resize((size_t)n * n);
             if (fread(ht.h.data(), 4, ht.h.size(), f) != ht.h.size()) ht.n = 0;
+            else shiftTerrain(t.x, t.y, n, ht.h);
         }
         fclose(f);
     }
