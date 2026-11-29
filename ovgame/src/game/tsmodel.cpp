@@ -572,8 +572,8 @@ void RollingStock::applyTsSeats() {
             // vloer zoals de game hem kent (lopen/zitten), op het niveau van de stoel
             // vloer onder de stoel zoals in het TS-model (verhoogde 1e klas, boven de draaistellen); alleen als de game-vloer
             // daar niet heel anders is (dan klopt de herkenning niet)
-            float fy = floorAt3(i, si.lx, si.lz, t.y + 0.4f);
-            si.y = tsWalk || std::fabs(t.y - fy) < 0.7f ? t.y : fy;
+            si.y = t.y;      // vloer voor de stoel en bovenkant zitting: per stoel gemeten (tools/ts/tsmodel.py refine_seats)
+            si.top = t.top;
             seats.push_back(si);
         }
     }

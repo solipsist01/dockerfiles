@@ -2017,7 +2017,7 @@ int main(int argc, char** argv) {
                         SeatInfo si = player.vehicle->seat(player.seat);
                         CarPose cp = player.vehicle->carPose(si.car);
                         float fy = si.y >= 0 ? si.y : player.vehicle->floorHeight();
-                        pd.pos = player.vehicle->carToWorld(si.car, si.lx - std::sin(si.facing) * 0.10f, fy + player.vehicle->seatHeight() + 0.09f,
+                        pd.pos = player.vehicle->carToWorld(si.car, si.lx - std::sin(si.facing) * 0.10f, (si.top >= 0 ? si.top : fy + player.vehicle->seatHeight()) + 0.09f,
                                                             si.lz - std::cos(si.facing) * 0.10f);
                         pd.h = cp.h + si.facing;
                         pd.sitting = true;

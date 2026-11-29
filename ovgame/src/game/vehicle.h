@@ -15,6 +15,7 @@ struct SeatInfo {
     float lx, lz;     // zitplaats (midden van de zitting)
     float facing;     // kijkrichting t.o.v. de bak (0 = naar +z)
     float y = -1;     // vloerhoogte bij de stoel (dubbeldekker); -1 = floorHeight()
+    float top = -1;   // bovenkant zitting (gemeten in het TS-model); -1 = vloer + seatHeight()
 };
 
 // Iets in een voertuig dat je met het richtkruis kunt kiezen (E / klik): een stoel, een tussendeur, ...

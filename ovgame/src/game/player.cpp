@@ -148,7 +148,8 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
                 SeatInfo s = v->seat(i);
                 if (std::abs(s.car - car) > 1 || v->seatTaken(i)) continue;
                 float fy = s.y >= 0 ? s.y : v->floorHeight();
-                hs.push_back({Hotspot::SEAT, s.car, s.lx, fy + v->seatHeight() + 0.12f, s.lz, 0.30f, i, "E / klik: gaan zitten"});
+                float sy = s.top >= 0 ? s.top : fy + v->seatHeight();
+                hs.push_back({Hotspot::SEAT, s.car, s.lx, sy + 0.12f, s.lz, 0.30f, i, "E / klik: gaan zitten"});
             }
             v->hotspots(hs);
             Vec3 e = eye(), f = forward();
@@ -203,7 +204,8 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
             car = s.car;
             lx = s.lx;
             lz = s.lz;
-            pos = v->carToWorld(car, lx, (s.y >= 0 ? s.y : v->floorHeight()) + v->seatHeight() + sitEye - eyeH, lz);
+            float sy = s.top >= 0 ? s.top : (s.y >= 0 ? s.y : v->floorHeight()) + v->seatHeight();
+            pos = v->carToWorld(car, lx, sy + sitEye - eyeH, lz);
             vy_ = 0;
             return;
         }

@@ -435,7 +435,8 @@ void TrainPeople::collect(std::vector<PersonDraw>& out, const std::vector<Train*
             const SeatInfo& si = rs.seats[s];
             CarPose cp = t->carPose(si.car);
             float fy = si.y >= 0 ? si.y : rs.floorY;
-            Vec3 w = poseToWorld(cp, si.lx - std::sin(si.facing) * 0.10f, fy + 0.45f + 0.09f, si.lz - std::cos(si.facing) * 0.10f);
+            float seatY = si.top >= 0 ? si.top : fy + 0.45f;  // bovenkant zitting
+            Vec3 w = poseToWorld(cp, si.lx - std::sin(si.facing) * 0.10f, seatY + 0.09f, si.lz - std::cos(si.facing) * 0.10f);
             if (std::hypot(w.x - cam.x, w.z - cam.z) > 34 || std::fabs(w.y - cam.y) > 12) continue;
             PersonDraw d;
             d.look = t->seatLook[s];
