@@ -82,6 +82,11 @@ constexpr double ZWOLLE_PTS[][2] = {
     {188401, 490580}, {189187, 491199}, {189972, 491817}, {190664, 492366}, {191432, 493006}, {192268, 493553}, {193118, 494080},
     {193968, 494607}, {194819, 495133}, {195673, 495653}, {196526, 496174}, {197182, 496916}, {197662, 497793}, {198274, 498575},
     {198990, 499274}, {199714, 499962}, {200623, 500371}, {201483, 500857}, {201849, 501780}, {202485, 502335}, {202738, 502201}};
+// Zwolle -> Kampen (Kamperlijn, baanvak 015, OSM-spoor elke ~500 m): Zwolle Stadshagen, Kampen (SPR 8500, blauwnet)
+constexpr double KAMPEN_PTS[][2] = {{202684, 502250}, {202264, 502448}, {201891, 502822}, {201533, 503212}, {201167, 503581}, {200764, 503986},
+    {200322, 504415}, {199909, 504811}, {199525, 505158}, {199108, 505487}, {198667, 505790}, {198231, 506050}, {197756, 506292}, {197259, 506502},
+    {196753, 506679}, {196234, 506822}, {195682, 506966}, {194979, 507149}, {194446, 507289}, {193902, 507431}, {193392, 507563}, {192908, 507689},
+    {192301, 507848}, {191818, 507978}, {191329, 508097}, {191225, 508156}};
 // Voorbij Zwolle richting Meppel (IC's naar Groningen en Leeuwarden) en voorbij Amersfoort richting Apeldoorn (IC 1700)
 constexpr double ZW_NORTH_PTS[][2] = {{202738, 502201}, {203168, 501946}, {203595, 501686}, {204031, 501444}, {204526, 501408}, {205013, 501502}, {205416, 501796}, {205820, 502091}, {206199, 502413}, {206579, 502737}, {206971, 503048}, {207362, 503359}, {207753, 503671}};
 constexpr double AMF_EAST_PTS[][2] = {{154083, 462810}, {154496, 463051}, {154800, 463448}, {155103, 463846}, {155411, 464239}, {155726, 464627}, {156151, 464881}, {156646, 464905}, {157131, 464783}, {157615, 464657}, {158099, 464531}};
@@ -141,7 +146,7 @@ constexpr StationArea STATION_AREAS[] = {
     {"Utrecht Overvecht", 137050, 458040, 700}, {"Bilthoven", 142547, 460261, 750}, {"Den Dolder", 145065, 461346, 700},
     {"Amersfoort Centraal", 154095, 462805, 1000}, {"Amersfoort Schothorst", 156150, 465174, 700}, {"Amersfoort Vathorst", 158160, 467120, 700},
     {"Nijkerk", 162259, 470453, 750}, {"Putten", 167871, 475262, 700}, {"Ermelo", 170502, 479268, 700}, {"Harderwijk", 170891, 483349, 800},
-    {"Nunspeet", 182070, 487090, 750}, {"'t Harde", 189409, 491383, 700}, {"Wezep", 196814, 496373, 700}, {"Zwolle", 202756, 502218, 1100},
+    {"Nunspeet", 182070, 487090, 750}, {"'t Harde", 189409, 491383, 700}, {"Wezep", 196814, 496373, 700}, {"Zwolle", 202756, 502218, 1100}, {"Zwolle Stadshagen", 200050, 504680, 700}, {"Kampen", 191238, 508150, 900},
     {"Helmond Brandevoort", 170293, 385925, 700}, {"Helmond 't Hout", 171919, 386562, 700}, {"Helmond", 174073, 387433, 900},
     {"Helmond Brouwhuis", 176770, 386960, 700},
     {"Utrecht Zuilen", 134593, 457263, 700}, {"Maarssen", 130752, 460920, 700}, {"Breukelen", 127870, 464816, 750},
@@ -178,7 +183,8 @@ inline bool isDetailTile(int x0, int y0) {
         nearLine(AMF_EAST_PTS, OV_N(AMF_EAST_PTS), 600) || nearLine(HELMOND_PTS, OV_N(HELMOND_PTS), 600) ||
         nearLine(HELMOND_STUB_PTS, OV_N(HELMOND_STUB_PTS), 600) || nearLine(ALKMAAR_PTS, OV_N(ALKMAAR_PTS), 600) ||
         nearLine(UTO_PTS, OV_N(UTO_PTS), 600) || nearLine(BKW_PTS, OV_N(BKW_PTS), 600) || nearLine(HLM_PTS, OV_N(HLM_PTS), 600) ||
-        nearLine(HRN_PTS, OV_N(HRN_PTS), 600) || nearLine(BVW_PTS, OV_N(BVW_PTS), 600) || nearLine(AKN_PTS, OV_N(AKN_PTS), 600) || nearLine(DVZ_PTS, OV_N(DVZ_PTS), 600))
+        nearLine(HRN_PTS, OV_N(HRN_PTS), 600) || nearLine(BVW_PTS, OV_N(BVW_PTS), 600) || nearLine(AKN_PTS, OV_N(AKN_PTS), 600) || nearLine(DVZ_PTS, OV_N(DVZ_PTS), 600) ||
+        nearLine(KAMPEN_PTS, OV_N(KAMPEN_PTS), 600))
         return true;
 #undef OV_N
     return nearLine(ROUTE_PTS, sizeof(ROUTE_PTS) / sizeof(ROUTE_PTS[0]), 600) || nearLine(BRANCH_PTS, sizeof(BRANCH_PTS) / sizeof(BRANCH_PTS[0]), 600) ||
