@@ -200,7 +200,8 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     static const char* LINE_ZW[] = {"Utrecht Centraal", "Utrecht Overvecht", "Bilthoven", "Den Dolder", "Amersfoort Centraal",
                                      "Amersfoort Schothorst", "Amersfoort Vathorst", "Nijkerk", "Putten", "Ermelo", "Harderwijk", "Nunspeet",
                                      "'t Harde", "Wezep", "Zwolle"};
-    const bool zwLine = zwEnd(df.origin) || zwEnd(df.exit);
+    const bool kpLine = kpEnd(df.origin) || kpEnd(df.exit);  // Zwolle - Kampen
+    const bool zwLine = (zwEnd(df.origin) || zwEnd(df.exit)) && !kpLine;
     const char* const* LINE_ST = zwLine ? LINE_ZW : LINE_EU;
     const int NLS = zwLine ? (int)(sizeof(LINE_ZW) / sizeof(LINE_ZW[0])) : (int)(sizeof(LINE_EU) / sizeof(LINE_EU[0]));
     const End southEnd = north ? df.origin : df.exit, northEnd = north ? df.exit : df.origin;
@@ -217,7 +218,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     // eindstation van een kerende rit
     auto termName = [&](End e) {
         return e == DENBOSCH ? "'s-Hertogenbosch" : e == UTC ? "Utrecht Centraal" : e == ZWOLLE ? "Zwolle" : e == AKM ? "Alkmaar" :
-               e == BKL ? "Breukelen" : e == UITG ? "Uitgeest" : e == ASD ? "Amsterdam Centraal" : "";
+               e == BKL ? "Breukelen" : e == UITG ? "Uitgeest" : e == ASD ? "Amsterdam Centraal" : e == KPN ? "Kampen" : "";
     };
     const bool linked = isTerm(df.origin) && df.linkFrom >= 0;  // beginpunt = eindpunt van de aansluitende rit
     // uitlopers (de mist in): punten in de rijrichting "naar buiten"
@@ -700,6 +701,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     std::vector<std::pair<Vec3, float>> protect{{csStop, YARD_ZONE}, {dbC, 120.0f}, {boxC, 600.0f}, {utC, 1300.0f}};
     if (df.origin == TIEL || df.exit == TIEL) protect.push_back({gdmC, 700.0f});  // aftakking: de router kiest de wissels zelf
     if (zwLine) { protect.push_back({amfC, 1100.0f}); protect.push_back({zwC, 1100.0f}); }  // grote emplacementen
+    if (kpLine) protect.push_back({zwC, 1100.0f});
     // lijn naar Alkmaar: emplacementen en knooppunten (de router kiest daar de wissels zelf)
     std::vector<std::pair<Vec3, float>> akYards;
     if (akLine) {
@@ -853,6 +855,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     p.zones.clear();
     std::vector<Vec3> yards{csStop, dbC, utC};
     if (zwLine) { yards.push_back(amfC); yards.push_back(zwC); }
+    if (kpLine) yards.push_back(zwC);
     for (Vec3 c : yards) {
         float d = main.closest(c.x, c.z);
         float zone = c.x == utC.x && c.z == utC.z ? 1300.0f : YARD_ZONE;  // Utrecht: groot emplacement
@@ -1163,11 +1166,19 @@ void Traffic::prepare(SignAtlas& atlas) {
         // vanaf Sloterdijk de Haarlem-lijn niet)
         {"4800", "Hoorn", 3, 0, BVW, AKN, {{UTG, true, 70, 71, "4b"}, {CAS, true, -1, 75.5, "1"}, {HLO, true, -1, 81.5, "1"}, {AMR, true, 86, 91, "2"}}},  // 32
         {"4800", "Amsterdam Centraal", 3, 0, AKN, BVW, {{AMR, true, 29, 34, "4"}, {HLO, true, -1, 39.5, "2"}, {CAS, true, -1, 44.5, "2"}, {UTG, true, -1, 49.5, "4b"}}},  // 33
+        // ---- Zwolle - Kampen (Kamperlijn, GTFS november 2026: SPR 8500 van blauwnet, elk halfuur) ----
+        // Een trein pendelt: Zwolle :17 (spoor 12) - Zwolle Stadshagen :21 - Kampen :28, keert, Kampen :32 - Stadshagen :39 -
+        // Zwolle :43, keert en vertrekt :47. Enkelspoor; met een trein onderweg geen kruisingen nodig.
+        {"8500", "Kampen", 0, 0, ZWOLLE, KPN, {{"Zwolle", true, -1, 17, "12"}, {"Zwolle Stadshagen", true, -1, 21, "1"}, {"Kampen", true, 28, -1, "1"}}, 35, -30},  // 34
+        {"8500", "Zwolle", 0, 0, KPN, ZWOLLE, {{"Kampen", true, -1, 32, "1"}, {"Zwolle Stadshagen", true, -1, 39, "1"}, {"Zwolle", true, 43, -1, "12"}}, 34, 0},     // 35
     };
+    for (size_t k = 0; k < defs.size(); k++)  // controle op de vaste indexen hierboven (linkFrom)
+        if (std::string(defs[k].number) == "8500" && (int)k != (defs[k].exit == KPN ? 34 : 35)) printf("LET OP: SPR 8500 staat op index %zu\n", k);
     // namen (bestemmingsborden) en materieel: alles wat de treinen kunnen tonen is hier al bekend
     for (const char* n : {CS, ES, BE, BX, VU, DB, ZB, GM, CL, HC, HT, UL, UV, UT}) nameIndex(n);
     for (const char* n : {UO, BH, DD, AMF, AS, AV, NK, PT, EM, HD, NS, TH, WZ, ZL}) nameIndex(n);
     for (const char* n : {HBV, HTH, HM, HBW}) nameIndex(n);
+    for (const char* n : {"Zwolle Stadshagen", "Kampen"}) nameIndex(n);
     for (const char* n : LINE_AK) nameIndex(n);
     for (const Def& d : defs) nameIndex(d.dest);
     for (auto& sk : stock_) { sk->applyTsCab(); sk->build(atlas, names_); sk->applyTsSeats(); }
@@ -1218,7 +1229,8 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
         // lijn naar Alkmaar: "noord" = van Utrecht af (volgorde van de eindpunten langs de lijn)
         auto akOrder = [](End e) {
             switch (e) { case UTO: return 0; case BKL: return 2; case BKW: return 3; case DVZ: return 4; case ASD: return 5; case HLM: return 6;
-                         case HRN: return 7; case BVW: return 8; case UITG: return 9; case AKM: return 10; case AKN: return 11; default: return -1; }
+                         case HRN: return 7; case BVW: return 8; case UITG: return 9; case AKM: return 10; case AKN: return 11;
+                         case ZWOLLE: return 20; case KPN: return 21; default: return -1; }  // Kamperlijn: "noord" = richting Kampen
         };
         if (akEnd(d.origin) || akEnd(d.exit)) p->north = akOrder(d.exit) > akOrder(d.origin);
         else if (zwEnd(d.origin) || zwEnd(d.exit)) p->north = d.exit == ZWOLLE || d.exit == ZWN || d.exit == AMFE;  // richting Zwolle
@@ -1718,7 +1730,7 @@ std::string Traffic::trainsInfo() const {
 // de perrons, de sporen in de stations en de serietabel; TIMETABLE_VERSION ophogen als de routeberekening zelf verandert.
 namespace {
 const uint32_t TT_MAGIC = 0x3154544F;  // "OTT1"
-const uint32_t TIMETABLE_VERSION = 2;  // 2: DDZ (materieel 6) op de IC 3000
+const uint32_t TIMETABLE_VERSION = 3;  // 2: DDZ (materieel 6) op de IC 3000; 3: SPR 8500 Zwolle - Kampen
 struct Hasher {
     uint64_t h = 1469598103934665603ull;
     void bytes(const void* p, size_t n) {

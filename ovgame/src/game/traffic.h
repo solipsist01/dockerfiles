@@ -82,10 +82,11 @@ public:
     // de mist in voorbij Alkmaar (AKN), richting Bunnik (UTO), Woerden (BKW), Haarlem (HLM), Purmerend (HRN), Beverwijk (BVW)
     // en Amsterdam Zuid (DVZ).
     enum End { EAST, NORTH, TILBURG, DENBOSCH, UTN, UTW, TIEL, UTC, ZWOLLE, ZWN, AMFE, HELMOND,
-               AKM, AKN, UTO, BKW, BKL, HLM, HRN, BVW, UITG, ASD, DVZ };
-    static bool isTerm(End e) { return e == DENBOSCH || e == UTC || e == ZWOLLE || e == AKM || e == BKL || e == UITG || e == ASD; }  // keren op een perron (kopmaken)
+               AKM, AKN, UTO, BKW, BKL, HLM, HRN, BVW, UITG, ASD, DVZ, KPN };
+    static bool isTerm(End e) { return e == DENBOSCH || e == UTC || e == ZWOLLE || e == AKM || e == BKL || e == UITG || e == ASD || e == KPN; }  // keren op een perron (kopmaken)
     static bool akEnd(End e) { return e >= AKM; }
     static inline bool verbose = false;  // extra diagnose (rijstroken per 500 m) voor --dumprail/--trafficlog  // hoort bij de lijn naar Alkmaar
+    static bool kpEnd(End e) { return e == KPN; }  // Kamperlijn (Zwolle - Kampen): routebouw zoals de lijn naar Alkmaar
     static bool zwEnd(End e) { return e == UTC || e == ZWOLLE || e == ZWN || e == AMFE; }  // hoort bij de lijn naar Zwolle
     struct StopDef { const char* station; bool stop; double arr, dep; const char* track = nullptr; };  // track: echt spoor (bijv. "4b"), anders rechts rijden
     struct Def {
