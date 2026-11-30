@@ -41,6 +41,8 @@ public:
     // Alle punten verplicht: index van het eerste punt dat niet bereikbaar is (0 = alles bereikbaar). Zelfde uitkomst als
     // routeSmart op steeds langere beginstukken, maar in één doorloop.
     size_t firstUnreachable(const std::vector<Vec3>& pts, float dx, float dz) const;
+    // Richting van het spoor bij p, de kant op die het best bij 'toward' past (beginrichting na keren op een perron)
+    Vec3 trackDir(Vec3 p, Vec3 toward) const;
 
 private:
     std::vector<Mesh> meshes_;

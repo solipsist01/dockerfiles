@@ -569,6 +569,21 @@ bool Railways::routeVia(const std::vector<Vec3>& pts, float dx, float dz, TrackP
     return out.pts.size() >= 2;
 }
 
+Vec3 Railways::trackDir(Vec3 p, Vec3 toward) const {
+    int n = nearest(p.x, p.z, p.y);
+    if (n < 0) return toward;
+    float tl = std::hypot(toward.x, toward.z), best = -2;
+    Vec3 out = toward;
+    for (int m : graph_[n].nb) {
+        Vec3 d = graph_[m].p - graph_[n].p;
+        float l = std::hypot(d.x, d.z);
+        if (l < 1e-3f || tl < 1e-3f) continue;
+        float c = (d.x * toward.x + d.z * toward.z) / (l * tl);
+        if (c > best) { best = c; out = Vec3(d.x / l, 0, d.z / l); }
+    }
+    return out;
+}
+
 bool Railways::search(int start, float dx, float dz, int goal, std::vector<int>& nodes, float maxCost, bool* cut) const {
     if (cut) *cut = false;
     // Dijkstra over gerichte stappen (van -> naar); bochten > 35 graden zijn niet toegestaan (geen terugknikken bij wissels)
