@@ -107,7 +107,7 @@ void Buurt::build(const World& world, Collision& col, const std::string& dataDir
     std::unordered_map<int64_t, MeshBuilder> ext;  // buitenkant per cel van 60 m
     MeshBuilder gl;
     auto chunk = [&](Vec3 p) -> MeshBuilder& { return ext[ckey((int)std::floor(p.x / 60), (int)std::floor(p.z / 60))]; };
-    struct RawHouse { uint32_t seed; float g, dmin, dmax; int front; std::vector<Vec3> ring; std::vector<int> shared; std::vector<std::vector<Vec3>> walls, roofs; };
+    struct RawHouse { uint32_t seed; float g, dmin, dmax; int front; bool flat = false; std::vector<Vec3> ring; std::vector<int> shared; std::vector<std::vector<Vec3>> walls, roofs; };
     std::vector<RawHouse> raws;
     std::vector<std::pair<Vec3, uint32_t>> trees;
     std::vector<std::vector<std::pair<float, float>>> shrubs;
@@ -120,9 +120,10 @@ void Buurt::build(const World& world, Collision& col, const std::string& dataDir
         std::istringstream ls(line);
         std::string k;
         ls >> k;
-        if (k == "huis") {
+        if (k == "huis" || k == "flat") {
             raws.emplace_back();
             cur = &raws.back();
+            cur->flat = k == "flat";
             int n;
             ls >> cur->seed >> cur->g >> cur->dmin >> cur->dmax >> cur->front >> n;
         } else if (k == "ring" && cur) {
@@ -209,6 +210,336 @@ void Buurt::build(const World& world, Collision& col, const std::string& dataDir
             Vec3 m = P((u0 + u1) / 2, (v0 + v1) / 2, 0);
             col.addBox({m.x, m.z, inward.x, inward.z, (v1 - v0) / 2, (u1 - u0) / 2, g + y0, g + y1});
         };
+
+        // ================= appartementencomplex =================
+        // Woonlagen van 2,9 m (bovenkant gevel = dmin uit de data); gang over de lengte van het gebouw met aan beide kanten
+        // appartementen (eigen voordeur, woonkamer, keuken, slaapkamer); entreehal met brievenbussen vanaf de hoofdingang;
+        // trappenhuis met bordes per verdieping; ramen rondom per verdieping; boven de gevel de BAG-kap.
+        if (rh.flat) {
+            const float FH = 2.9f;
+            const int floors = std::max(1, (int)std::lround(H / FH));
+            const float HW = floors * FH;  // bovenkant gevel
+            // grondvlak in (u, v)
+            std::vector<std::pair<float, float>> ruv;
+            float uMin = 1e9f, uMax = -1e9f, vMax = 0;
+            for (const Vec3& p : rh.ring) {
+                float u = dot(p - Vec3(fa.x, p.y, fa.z), along), v = dot(p - Vec3(fa.x, p.y, fa.z), inward);
+                ruv.push_back({u, v});
+                uMin = std::min(uMin, u); uMax = std::max(uMax, u); vMax = std::max(vMax, v);
+            }
+            auto inside = [&](float u, float v) { return inPoly(ruv, u, v); };
+            // gang langs de lange as; (s, t) = (langs de gang, dwars)
+            bool alongU = (uMax - uMin) >= vMax;
+            float doorS = alongU ? std::clamp(W * 0.5f, 1.5f, W - 1.5f) : 0.0f;
+            auto UV = [&](float s0, float t0, float& u, float& v) { if (alongU) { u = s0; v = t0; } else { u = t0; v = s0; } };
+            auto bst = [&](MeshBuilder& mb, float s0, float s1, float t0, float t1, float y0, float y1, Vec3 cc, float ex = EX_PLAIN) {
+                float ua, va, ub, vb;
+                UV(s0, t0, ua, va); UV(s1, t1, ub, vb);
+                box(mb, std::min(ua, ub), std::max(ua, ub), std::min(va, vb), std::max(va, vb), y0, y1, cc, ex);
+            };
+            auto sst = [&](float s0, float s1, float t0, float t1, float y0, float y1) {
+                float ua, va, ub, vb;
+                UV(s0, t0, ua, va); UV(s1, t1, ub, vb);
+                solid(std::min(ua, ub), std::max(ua, ub), std::min(va, vb), std::max(va, vb), y0, y1);
+            };
+            auto inST = [&](float s0, float t0) { float u, v; UV(s0, t0, u, v); return inside(u, v); };
+            // gangas t = tc: midden van het gebouw (langs u: halve diepte; langs v: bij de deur)
+            float tc;
+            float doorU = alongU ? doorS : std::clamp((uMin + uMax) / 2, std::max(1.5f, uMin + 3.5f), std::min(W - 1.5f, uMax - 3.5f));
+            if (alongU) tc = std::max(4.0f, vMax / 2);
+            else tc = doorU;
+            const float CW = 0.9f;  // halve gangbreedte
+            // ganglengte: aaneengesloten stuk binnen het pand rond de deur/het trappenhuis
+            float sDoor = alongU ? doorS : 0.5f;
+            float sLo = sDoor, sHi = sDoor;
+            while (inST(sLo - 0.5f, tc) && inST(sLo - 0.5f, tc - CW) && inST(sLo - 0.5f, tc + CW) && sLo > -200) sLo -= 0.5f;
+            while (inST(sHi + 0.5f, tc) && inST(sHi + 0.5f, tc - CW) && inST(sHi + 0.5f, tc + CW) && sHi < 200) sHi += 0.5f;
+            sLo += 0.3f; sHi -= 0.3f;
+            // trappenhuis tegenover de hal (andere kant van de gang), 2,4 x 3,8 m
+            float cs0 = (alongU ? doorS : sLo + 1.5f) - 1.2f, cs1 = cs0 + 2.4f;
+            int cside = 1;
+            if (!(inST(cs0, tc + CW + 3.9f) && inST(cs1, tc + CW + 3.9f))) cside = -1;
+            float ct0 = tc + cside * CW, ct1 = ct0 + cside * 3.8f;  // ct0 aan de gang
+            // ---- gevels met ramen per woonlaag, hoofdingang (glazen dubbele deur) ----
+            for (int e = 0; e < n; e++) {
+                Vec3 a = rh.ring[e], b = rh.ring[(e + 1) % n];
+                Vec3 dir = b - a;
+                dir.y = 0;
+                float L = length(dir);
+                if (L < 0.05f) continue;
+                dir = dir * (1.0f / L);
+                Vec3 nIn(-dir.z, 0, dir.x);
+                if (dot(c - (a + b) * 0.5f, nIn) < 0) nIn = nIn * -1.0f;
+                float he = std::atan2(dir.x, dir.z);
+                struct Hole { float x0, x1, y0, y1; bool door; };
+                std::vector<Hole> holes;
+                float doorX = -1;
+                if (e == rh.front) {
+                    doorX = doorU;
+                    holes.push_back({doorX - 0.95f, doorX + 0.95f, 0.0f, 2.5f, true});
+                }
+                if (!rh.shared[e] && L > 1.8f) {
+                    int nw = std::max(1, (int)((L - 0.6f) / 2.6f));
+                    for (int f = 0; f < floors; f++)
+                        for (int k2 = 0; k2 < nw; k2++) {
+                            float x = L * (k2 + 0.5f) / nw, hw2 = std::min(0.75f, L / nw / 2 - 0.35f);
+                            if (hw2 < 0.3f) continue;
+                            if (f == 0 && doorX >= 0 && std::fabs(x - doorX) < hw2 + 1.3f) continue;
+                            holes.push_back({x - hw2, x + hw2, f * FH + 0.85f, f * FH + 2.25f, false});
+                        }
+                }
+                std::vector<float> cuts{0, L};
+                for (const Hole& h : holes) { cuts.push_back(std::clamp(h.x0, 0.0f, L)); cuts.push_back(std::clamp(h.x1, 0.0f, L)); }
+                std::sort(cuts.begin(), cuts.end());
+                auto wallBox = [&](MeshBuilder& mb, float x0, float x1, float y0, float y1, float t0, float t1, Vec3 cc, float ex) {
+                    Vec3 m = a + dir * ((x0 + x1) / 2) + nIn * ((t0 + t1) / 2) + Vec3(0, g + (y0 + y1) / 2 - a.y, 0);
+                    m.y = g + (y0 + y1) / 2;
+                    mb.orientedBox(m, {t1 - t0, y1 - y0, x1 - x0}, he, cc, ex);
+                };
+                for (size_t k = 0; k + 1 < cuts.size(); k++) {
+                    float x0 = cuts[k], x1 = cuts[k + 1];
+                    if (x1 - x0 < 0.01f) continue;
+                    float xm = (x0 + x1) / 2;
+                    std::vector<std::pair<float, float>> open;
+                    for (const Hole& h : holes) if (xm > h.x0 && xm < h.x1) open.push_back({h.y0, h.y1});
+                    std::sort(open.begin(), open.end());
+                    float y = 0;
+                    open.push_back({HW + 0.4f, HW + 0.4f});
+                    for (auto& o : open) {
+                        if (o.first > y + 0.005f) {
+                            wallBox(chunk(a), x0, x1, y, o.first, 0.0f, 0.15f, brick, EX_PLAIN);
+                            wallBox(ib, x0, x1, y, std::min(o.first, HW), 0.15f, 0.25f, PLASTER, EX_INDOOR);
+                        }
+                        y = std::max(y, o.second);
+                    }
+                }
+                for (const Hole& h : holes) {
+                    Vec3 m0 = a + dir * h.x0, m1 = a + dir * h.x1;
+                    m0.y = m1.y = g;
+                    if (h.door) {
+                        for (float x : {h.x0 - 0.08f, h.x1}) wallBox(chunk(a), x, x + 0.08f, 0, h.y1 + 0.08f, 0.0f, 0.25f, FRAMED, EX_PLAIN);
+                        wallBox(chunk(a), h.x0, h.x1, h.y1, h.y1 + 0.08f, 0.0f, 0.25f, FRAMED, EX_PLAIN);
+                        wallBox(chunk(a), h.x0 - 0.6f, h.x1 + 0.6f, h.y1 + 0.3f, h.y1 + 0.42f, -1.4f, 0.0f, FRAMED, EX_PLAIN);  // luifel
+                        wallBox(chunk(a), h.x0 - 0.3f, h.x1 + 0.3f, -0.05f, 0.03f, -1.2f, 0.0f, Vec3(0.5f, 0.5f, 0.5f), EX_PLAIN);
+                        // open schuifdeuren (glas opzij geschoven)
+                        for (float x : {h.x0 - 0.9f, h.x1 + 0.05f}) {
+                            Vec3 q0 = a + dir * x + nIn * 0.3f, q1 = a + dir * (x + 0.85f) + nIn * 0.3f;
+                            q0.y = q1.y = g;
+                            gl.quad(q0, q1, q1 + Vec3(0, 2.45f, 0), q0 + Vec3(0, 2.45f, 0), nIn * -1.0f, GLASSC, EX_GLASS);
+                        }
+                        continue;
+                    }
+                    wallBox(chunk(a), h.x0 - 0.06f, h.x0, h.y0 - 0.06f, h.y1 + 0.06f, 0.0f, 0.15f, frame, EX_PLAIN);
+                    wallBox(chunk(a), h.x1, h.x1 + 0.06f, h.y0 - 0.06f, h.y1 + 0.06f, 0.0f, 0.15f, frame, EX_PLAIN);
+                    wallBox(chunk(a), h.x0, h.x1, h.y1, h.y1 + 0.06f, 0.0f, 0.15f, frame, EX_PLAIN);
+                    wallBox(chunk(a), h.x0 - 0.05f, h.x1 + 0.05f, h.y0 - 0.06f, h.y0, -0.06f, 0.15f, Vec3(0.5f, 0.5f, 0.5f), EX_PLAIN);
+                    wallBox(ib, h.x0 - 0.05f, h.x1 + 0.05f, h.y0 - 0.03f, h.y0, 0.15f, 0.3f, PLASTER * 0.95f, EX_INDOOR);
+                    Vec3 g0 = m0 + nIn * 0.08f + Vec3(0, h.y0, 0), g1 = m1 + nIn * 0.08f + Vec3(0, h.y0, 0);
+                    gl.quad(g0, g1, g1 + Vec3(0, h.y1 - h.y0, 0), g0 + Vec3(0, h.y1 - h.y0, 0), nIn * -1.0f, GLASSC, EX_GLASS);
+                }
+                // botsing (deur open)
+                std::vector<std::pair<float, float>> solidX{{0, L}};
+                for (const Hole& h : holes)
+                    if (h.door) {
+                        std::vector<std::pair<float, float>> nx;
+                        for (auto& s2 : solidX) {
+                            if (h.x1 <= s2.first || h.x0 >= s2.second) { nx.push_back(s2); continue; }
+                            if (h.x0 > s2.first) nx.push_back({s2.first, h.x0});
+                            if (h.x1 < s2.second) nx.push_back({h.x1, s2.second});
+                        }
+                        solidX = nx;
+                    }
+                for (auto& s2 : solidX) {
+                    Vec3 m = a + dir * ((s2.first + s2.second) / 2) + nIn * 0.12f;
+                    col.addBox({m.x, m.z, dir.x, dir.z, (s2.second - s2.first) / 2, 0.14f, g, g + HW});
+                }
+            }
+            // ---- dak: platte afdekking op de gevel, daarboven de BAG-kap ----
+            floorPoly(chunk(rh.ring[0]), rh.ring, g + HW + 0.4f, Vec3(0.32f, 0.32f, 0.33f), EX_PLAIN, true);
+            for (const auto& w : rh.walls) polygon(chunk(rh.ring[0]), clipAbove(w, g + HW + 0.4f), brick, EX_PLAIN);
+            for (const auto& r : rh.roofs) polygon(chunk(rh.ring[0]), clipAbove(r, g + HW + 0.4f), roofc, EX_PLAIN);
+            // ---- vloeren per woonlaag (met trapgat), plafonds ----
+            std::vector<std::pair<float, float>> cp;
+            for (const Vec3& p : rh.ring) cp.push_back({p.x, p.z});
+            std::vector<Vec3> hole;
+            {
+                float u0, v0, u1, v1;
+                UV(cs0, std::min(ct0, ct1), u0, v0);
+                UV(cs1, std::max(ct0, ct1), u1, v1);
+                hole = {P(std::min(u0, u1), std::min(v0, v1), 0), P(std::max(u0, u1), std::min(v0, v1), 0), P(std::max(u0, u1), std::max(v0, v1), 0),
+                        P(std::min(u0, u1), std::max(v0, v1), 0)};
+            }
+            for (int f = 0; f < floors; f++) {
+                float y = g + f * FH;
+                floorPoly(ib, rh.ring, y + 0.02f, f == 0 ? Vec3(0.55f, 0.54f, 0.52f) : WOODF, EX_TILEFLOOR, true, f > 0 ? &hole : nullptr);
+                floorPoly(ib, rh.ring, y + FH - 0.25f, CEIL, EX_INDOOR, false, f + 1 < floors ? &hole : nullptr);
+                col.addPolyFloor(cp, y + 0.02f);
+                if (f > 0) {
+                    float um, vm;
+                    UV((cs0 + cs1) / 2, (ct0 + ct1) / 2, um, vm);
+                    Vec3 hc = P(um, vm, 0);
+                    float ha = alongU ? 1.9f : 1.2f, hb = alongU ? 1.2f : 1.9f;  // a = inward
+                    col.addCutout({hc.x, hc.z, inward.x, inward.z, ha, hb, y - 0.5f, y + 0.5f});
+                }
+            }
+            // ---- trappenhuis: twee steektrappen met een bordes per woonlaag ----
+            float tdir = (float)cside;
+            for (int f = 0; f + 1 < floors; f++) {
+                float y0 = f * FH, ym = y0 + FH / 2, y1 = y0 + FH;
+                const int N = 9;
+                for (int k = 0; k < N; k++) {
+                    float t0 = ct0 + tdir * (2.6f * k / N), t1 = ct0 + tdir * (2.6f * (k + 1) / N);
+                    bst(ib, cs0, cs0 + 1.1f, std::min(t0, t1), std::max(t0, t1), y0, y0 + (ym - y0) * (k + 1) / N, Vec3(0.62f, 0.62f, 0.60f));
+                    float r0 = ct0 + tdir * (2.6f - 2.6f * k / N), r1 = ct0 + tdir * (2.6f - 2.6f * (k + 1) / N);
+                    bst(ib, cs1 - 1.1f, cs1, std::min(r0, r1), std::max(r0, r1), ym - 0.12f, ym + (y1 - ym) * (k + 1) / N, Vec3(0.62f, 0.62f, 0.60f));
+                }
+                bst(ib, cs0, cs1, std::min(ct0 + tdir * 2.6f, ct1), std::max(ct0 + tdir * 2.6f, ct1), ym - 0.15f, ym, Vec3(0.58f, 0.58f, 0.56f));  // bordes
+                bst(ib, cs0 + 1.15f, cs1 - 1.15f, std::min(ct0, ct0 + tdir * 2.6f), std::max(ct0, ct0 + tdir * 2.6f), y0, y1 + 1.0f, PLASTER);  // spil
+                // botsing: hellingen (a-as = richting waarin het stijgt) en het bordes
+                auto ramp = [&](float sA, float sB, float tA, float tB, float yA, float yB) {
+                    float ua, va, ub, vb;
+                    UV((sA + sB) / 2, tA, ua, va);
+                    UV((sA + sB) / 2, tB, ub, vb);
+                    Vec3 pa = P(ua, va, 0), pb = P(ub, vb, 0);
+                    Vec3 d = pb - pa;
+                    float l = std::hypot(d.x, d.z);
+                    Vec3 m = (pa + pb) * 0.5f;
+                    col.addFloor({m.x, m.z, d.x / l, d.z / l, l / 2, (sB - sA) / 2, g + yA, g + yB, 0});
+                };
+                ramp(cs0, cs0 + 1.1f, ct0, ct0 + tdir * 2.6f, y0, ym);
+                ramp(cs1 - 1.1f, cs1, ct0 + tdir * 2.6f, ct0, ym, y1);
+                {
+                    float ua, va, ub, vb;
+                    UV(cs0, ct0 + tdir * 2.6f, ua, va);
+                    UV(cs1, ct1, ub, vb);
+                    Vec3 m = P((ua + ub) / 2, (va + vb) / 2, 0);
+                    float ha = std::fabs(vb - va) / 2, hb = std::fabs(ub - ua) / 2;
+                    col.addFloor({m.x, m.z, inward.x, inward.z, ha, hb, g + ym, g + ym, 0});
+                }
+                sst(cs0 + 1.15f, cs1 - 1.15f, std::min(ct0, ct0 + tdir * 2.6f), std::max(ct0, ct0 + tdir * 2.6f), y0, y1 + 1.0f);
+            }
+            // ---- per woonlaag: gangwanden, woningscheidingen, deuren, inrichting ----
+            const float sHallA = alongU ? doorS - 1.1f : -1e9f, sHallB = alongU ? doorS + 1.1f : -1e9f;
+            for (int f = 0; f < floors; f++) {
+                float y0 = f * FH, yc = y0 + FH - 0.25f;
+                // woningvakken langs de gang (breedte ~6,5 m), niet op de plek van hal en trappenhuis
+                std::vector<std::pair<float, float>> slots;
+                float sCur = sLo;
+                while (sCur + 3.5f < sHi) {
+                    float sNext = std::min(sHi, sCur + 6.5f);
+                    if (sHi - sNext < 3.5f) sNext = sHi;
+                    slots.push_back({sCur, sNext});
+                    sCur = sNext;
+                }
+                for (int side = -1; side <= 1; side += 2) {
+                    float tw = tc + side * CW;  // gangwand
+                    // vakken: wand met deuropeningen
+                    for (size_t si = 0; si < slots.size(); si++) {
+                        float sa = slots[si].first, sb = slots[si].second;
+                        bool blocked = (side == cside && sb > cs0 - 0.2f && sa < cs1 + 0.2f) || (f == 0 && side == -cside && alongU && sb > sHallA && sa < sHallB);
+                        float sd = (sa + sb) / 2 + (blocked ? 0 : -1.2f);
+                        // gangwand met deur (of opening naar trappenhuis/hal)
+                        if (side == cside && sb > cs0 - 0.2f && sa < cs1 + 0.2f) {
+                            if (cs0 > sa) bst(ib, sa, cs0, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc, PLASTER, EX_INDOOR);
+                            if (cs1 < sb) bst(ib, cs1, sb, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc, PLASTER, EX_INDOOR);
+                            if (cs0 > sa) sst(sa, cs0, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc);
+                            if (cs1 < sb) sst(cs1, sb, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc);
+                            continue;
+                        }
+                        float da = sd - 0.45f, db = sd + 0.45f;
+                        if (f == 0 && side == -cside && alongU && sb > sHallA && sa < sHallB) { da = sHallA; db = sHallB; }
+                        bst(ib, sa, da, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc, PLASTER, EX_INDOOR);
+                        bst(ib, db, sb, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc, PLASTER, EX_INDOOR);
+                        bst(ib, da, db, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0 + 2.15f, yc, PLASTER, EX_INDOOR);
+                        sst(sa, da, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc);
+                        sst(db, sb, std::min(tw, tw + side * 0.1f), std::max(tw, tw + side * 0.1f), y0, yc);
+                        bool hallSlot = f == 0 && side == -cside && alongU && sb > sHallA && sa < sHallB;
+                        if (!hallSlot) {
+                            // voordeur van de woning (open, naar binnen) met huisnummerbordje
+                            Vec3 doorC = Vec3(0, 0, 0);
+                            bst(ib, da - 0.05f, da, std::min(tw - side * 0.02f, tw + side * 0.12f), std::max(tw - side * 0.02f, tw + side * 0.12f), y0, y0 + 2.15f, FRAMEW);
+                            bst(ib, db, db + 0.05f, std::min(tw - side * 0.02f, tw + side * 0.12f), std::max(tw - side * 0.02f, tw + side * 0.12f), y0, y0 + 2.15f, FRAMEW);
+                            bst(ib, da, da + 0.05f, std::min(tw + side * 0.1f, tw + side * 0.95f), std::max(tw + side * 0.1f, tw + side * 0.95f), y0, y0 + 2.1f,
+                                std::array<Vec3, 3>{Vec3(0.20f, 0.25f, 0.35f), Vec3(0.55f, 0.45f, 0.35f), Vec3(0.85f, 0.85f, 0.82f)}[(S + si + f) % 3]);
+                            (void)doorC;
+                        }
+                        // woningscheidingen (tot de gevel)
+                        for (float sw : {sa, sb}) {
+                            if (sw <= sLo + 0.01f || sw >= sHi - 0.01f) continue;
+                            float tEnd = tw;
+                            while (inST(sw, tEnd + side * 0.5f) && std::fabs(tEnd - tc) < 60) tEnd += side * 0.5f;
+                            bst(ib, sw - 0.06f, sw + 0.06f, std::min(tw, tEnd), std::max(tw, tEnd), y0, yc, PLASTER, EX_INDOOR);
+                            sst(sw - 0.06f, sw + 0.06f, std::min(tw, tEnd), std::max(tw, tEnd), y0, yc);
+                        }
+                        if (hallSlot) {
+                            // entreehal: brievenbussen, deurmat
+                            float tm = tw + side * 1.0f;
+                            bst(ib, sHallA - 0.12f, sHallA, std::min(tw, 0.3f), std::max(tw, 0.3f), y0, yc, PLASTER, EX_INDOOR);
+                            bst(ib, sHallB, sHallB + 0.12f, std::min(tw, 0.3f), std::max(tw, 0.3f), y0, yc, PLASTER, EX_INDOOR);
+                            sst(sHallA - 0.12f, sHallA, std::min(tw, 0.3f), std::max(tw, 0.3f), y0, yc);
+                            sst(sHallB, sHallB + 0.12f, std::min(tw, 0.3f), std::max(tw, 0.3f), y0, yc);
+                            for (int r = 0; r < 3; r++)
+                                for (int q = 0; q < 4; q++)
+                                    bst(ib, sHallA, sHallA + 0.25f, std::min(tm, tm) + q * 0.32f * (-side) - 0.15f, std::min(tm, tm) + q * 0.32f * (-side) + 0.15f,
+                                        y0 + 1.0f + r * 0.32f, y0 + 1.28f + r * 0.32f, Vec3(0.45f, 0.47f, 0.50f));
+                            continue;
+                        }
+                        // inrichting van de woning: woonkamer aan de gevel, keukenblok bij de gang, bed in een hoek
+                        float tf = tw;
+                        while (inST((sa + sb) / 2, tf + side * 0.5f) && std::fabs(tf - tc) < 60) tf += side * 0.5f;
+                        float depth = std::fabs(tf - tw);
+                        if (depth < 3.0f || sb - sa < 3.4f) continue;
+                        auto T = [&](float d) { return tw + side * d; };  // diepte vanaf de gangwand
+                        auto bx = [&](float s0, float s1, float d0, float d1, float yy0, float yy1, Vec3 cc) {
+                            bst(ib, s0, s1, std::min(T(d0), T(d1)), std::max(T(d0), T(d1)), y0 + yy0, y0 + yy1, cc);
+                        };
+                        auto sx = [&](float s0, float s1, float d0, float d1, float yy1) { sst(s0, s1, std::min(T(d0), T(d1)), std::max(T(d0), T(d1)), y0, y0 + yy1); };
+                        uint32_t us = S + (uint32_t)(si * 31 + f * 7 + (side > 0 ? 3 : 0));
+                        Vec3 sofaC = std::array<Vec3, 4>{Vec3(0.25f, 0.27f, 0.30f), Vec3(0.45f, 0.38f, 0.30f), Vec3(0.20f, 0.30f, 0.35f), Vec3(0.55f, 0.52f, 0.48f)}[us % 4];
+                        // keukenblok langs de woningscheiding bij de gang
+                        bx(sb - 0.65f, sb - 0.08f, 0.3f, 2.6f, 0, 0.9f, Vec3(0.88f, 0.88f, 0.86f));
+                        bx(sb - 0.67f, sb - 0.08f, 0.28f, 2.62f, 0.9f, 0.94f, Vec3(0.18f, 0.18f, 0.19f));
+                        bx(sb - 0.55f, sb - 0.15f, 0.9f, 1.5f, 0.94f, 0.95f, BLACK);
+                        sx(sb - 0.65f, sb - 0.08f, 0.3f, 2.6f, 0.94f);
+                        // eettafel
+                        float ts = (sa + sb) / 2, td = std::min(depth - 2.6f, 2.4f);
+                        if (td > 1.4f) {
+                            bx(ts - 0.6f, ts + 0.6f, td - 0.4f, td + 0.4f, 0.72f, 0.76f, WOODF);
+                            bx(ts - 0.05f, ts + 0.05f, td - 0.05f, td + 0.05f, 0, 0.72f, WOODD);
+                            sx(ts - 0.6f, ts + 0.6f, td - 0.4f, td + 0.4f, 0.76f);
+                            for (int k = -1; k <= 1; k += 2) bx(ts - 0.2f, ts + 0.2f, td + k * 0.62f - 0.2f, td + k * 0.62f + 0.2f, 0.43f, 0.47f, WOODD);
+                        }
+                        // bank en tv aan de gevelkant
+                        float fd = depth - 0.3f;
+                        bx(sa + 0.25f, sa + 2.3f, fd - 0.9f, fd, 0, 0.42f, sofaC);
+                        bx(sa + 0.25f, sa + 2.3f, fd - 0.25f, fd, 0.42f, 0.85f, sofaC * 0.9f);
+                        sx(sa + 0.25f, sa + 2.3f, fd - 0.9f, fd, 0.85f);
+                        bx(sa + 0.6f, sa + 1.9f, fd - 2.2f, fd - 1.7f, 0.38f, 0.42f, WOODD);
+                        // bed in de andere hoek aan de gevel
+                        if (sb - sa > 5.0f) {
+                            bx(sb - 2.1f, sb - 0.3f, fd - 2.1f, fd, 0, 0.5f, WOODF);
+                            bx(sb - 2.05f, sb - 0.35f, fd - 2.05f, fd - 0.05f, 0.5f, 0.6f, Vec3(0.80f, 0.82f, 0.86f));
+                            sx(sb - 2.1f, sb - 0.3f, fd - 2.1f, fd, 0.6f);
+                        }
+                        // lamp
+                        bx(ts - 0.2f, ts + 0.2f, depth * 0.5f - 0.2f, depth * 0.5f + 0.2f, FH - 0.29f, FH - 0.26f, Vec3(1.0f, 0.92f, 0.75f));
+                    }
+                    // gangwand voorbij de vakken (begin en eind van de gang)
+                }
+                // gangverlichting
+                for (float sl = sLo + 1.5f; sl < sHi; sl += 4.0f) bst(ib, sl - 0.3f, sl + 0.3f, tc - 0.2f, tc + 0.2f, yc - 0.03f, yc, Vec3(1.0f, 0.95f, 0.85f), EX_LIGHT);
+            }
+            House h;
+            h.center = c;
+            float du, dv;
+            UV(alongU ? doorS : 0, alongU ? 0 : doorU, du, dv);
+            h.door = P(alongU ? doorS : doorU, -1.5f, g);
+            h.face = std::atan2(inward.x, inward.z);
+            h.interior = ib.upload();
+            h.interiorGlass = ig.upload();
+            houses_.push_back(std::move(h));
+            continue;
+        }
         // trap (langs de zijwand, beginnend achter de voordeur) en deur
         const float SW = 0.9f, SV0 = 1.0f, SV1 = std::min(4.6f, D - 2.0f);
         bool stairs = two && W >= 4.0f && D >= 6.5f && SV1 - SV0 > 3.0f;
