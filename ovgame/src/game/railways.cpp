@@ -54,9 +54,45 @@ const float GAUGE_HALF = 0.7175f;  // halve spoorwijdte (1435 mm)
 void Railways::build(const World& world) {
     MeshBuilder mb;
     std::map<int64_t, int> idMap;
-    for (const RailLine& r : world.rails) {
+    // ---- bruggen: raster met alle spoorpunten om sporen ernaast te vinden (geen borstwering/vakwerk tussen twee sporen) ----
+    struct BP { float x, y, z; int line; };
+    std::map<std::pair<int, int>, std::vector<BP>> bgrid;
+    auto bcell = [](float v) { return (int)std::floor(v / 12.0f); };
+    {
+        bool anyBridge = false;
+        for (const RailLine& r : world.rails) anyBridge |= r.bridge;
+        if (anyBridge)
+            for (size_t li = 0; li < world.rails.size(); li++)
+                for (const RailPoint& p : world.rails[li].pts) bgrid[{bcell(p.x), bcell(p.z)}].push_back({p.x, p.y, p.z, (int)li});
+    }
+    // is er een spoor naast p aan kant s (zijrichting sd), binnen 'maxLat' m en op ongeveer dezelfde hoogte?
+    auto sideTrack = [&](Vec3 p, Vec3 sd, float s, int self, float maxLat) {
+        Vec3 d(sd.z, 0, -sd.x);
+        int cx = bcell(p.x), cz = bcell(p.z);
+        for (int gx = cx - 1; gx <= cx + 1; gx++)
+            for (int gz = cz - 1; gz <= cz + 1; gz++) {
+                auto it = bgrid.find({gx, gz});
+                if (it == bgrid.end()) continue;
+                for (const BP& q : it->second) {
+                    if (q.line == self) continue;
+                    float ax = q.x - p.x, az = q.z - p.z;
+                    float al = ax * d.x + az * d.z, lt = (ax * sd.x + az * sd.z) * s;
+                    if (std::fabs(al) < 8 && lt > 1.5f && lt < maxLat && std::fabs(q.y - p.y) < 2.5f) return true;
+                }
+            }
+        return false;
+    };
+    const Vec3 CONCRETE(0.58f, 0.57f, 0.54f), STEELBR(0.36f, 0.43f, 0.46f);
+    const float DW = 3.3f;  // halve breedte van het brugdek per spoor (de mast van de bovenleiding staat op 3,1 m)
+    for (size_t li = 0; li < world.rails.size(); li++) {
+        const RailLine& r = world.rails[li];
         // ---- geometrie ----
         float along = 0;
+        float nextPier = 16.0f, nextPanel = 0;
+        bool havePanel = false;
+        Vec3 panelL, panelR;
+        bool panelSideL = true, panelSideR = true;
+        int panelIdx = 0;
         for (size_t k = 0; k + 1 < r.pts.size(); k++) {
             Vec3 a(r.pts[k].x, r.pts[k].y, r.pts[k].z), b(r.pts[k + 1].x, r.pts[k + 1].y, r.pts[k + 1].z);
             Vec3 d = b - a;
@@ -90,6 +126,75 @@ void Railways::build(const World& world) {
                             na, nb, nb, na, BALLAST * 0.9f, EX_PLAIN);
                 }
             }
+            // brug: betonnen dek met randbalk/borstwering, pijlers; grote rivierbruggen met een stalen vakwerk
+            if (r.bridge) {
+                Vec3 mid = (a + b) * 0.5f, sm = normalize(sa + sb);
+                const float top = -0.55f, bot = -1.9f;
+                Vec3 Ta(0, top, 0), Ba(0, bot, 0);
+                // dekplaat (onder het ballastbed) en onderkant
+                mb.quad(a - sa * DW + Ta, a + sa * DW + Ta, b + sb * DW + Ta, b - sb * DW + Ta, Vec3(0, 1, 0), CONCRETE * 0.8f, EX_PLAIN);
+                mb.quad(a - sa * DW + Ba, b - sb * DW + Ba, b + sb * DW + Ba, a + sa * DW + Ba, Vec3(0, -1, 0), CONCRETE * 0.75f, EX_PLAIN);
+                for (int s = -1; s <= 1; s += 2) {
+                    bool open = !sideTrack(mid, sm, (float)s, (int)li, 6.8f);
+                    Vec3 n = sm * (float)s;
+                    if (open) {
+                        // buitenkant van dek en randbalk, borstwering 0,9 m boven de ballast (niet bij een vakwerk)
+                        float ph = r.steel ? 0.1f : 0.9f;
+                        Vec3 oa = a + sa * (DW * s), ob = b + sb * (DW * s);
+                        Vec3 ia = a + sa * ((DW - 0.3f) * s), ib = b + sb * ((DW - 0.3f) * s);
+                        if (s > 0) mb.quad(oa + Ba, ob + Ba, ob + Vec3(0, ph, 0), oa + Vec3(0, ph, 0), n, CONCRETE, EX_PLAIN);
+                        else mb.quad(ob + Ba, oa + Ba, oa + Vec3(0, ph, 0), ob + Vec3(0, ph, 0), n, CONCRETE, EX_PLAIN);
+                        mb.quad(oa + Vec3(0, ph, 0), ob + Vec3(0, ph, 0), ib + Vec3(0, ph, 0), ia + Vec3(0, ph, 0), Vec3(0, 1, 0), CONCRETE * 1.05f, EX_PLAIN);
+                        if (s > 0) mb.quad(ia + Ta, ia + Vec3(0, ph, 0), ib + Vec3(0, ph, 0), ib + Ta, n * -1.0f, CONCRETE * 0.9f, EX_PLAIN);
+                        else mb.quad(ib + Ta, ib + Vec3(0, ph, 0), ia + Vec3(0, ph, 0), ia + Ta, n * -1.0f, CONCRETE * 0.9f, EX_PLAIN);
+                    }
+                    if (s < 0) panelSideL = open; else panelSideR = open;
+                }
+                // pijlers (om de ~32 m, bij een vakwerk ~60 m) tot in de grond of het water
+                float pierStep = r.steel ? 60.0f : 32.0f;
+                while (nextPier < along + len) {
+                    float t = (nextPier - along) / len;
+                    Vec3 m = a + (b - a) * t;
+                    float g = world.heightAt(m.x, m.z);
+                    float h = m.y + bot - g;
+                    if (h > 0.8f) {
+                        float hd = std::atan2(d.x, d.z);
+                        // pijler (smaller dan het dek) met een oplegbalk eronder
+                        mb.orientedBox(m + Vec3(0, bot - 0.3f, 0), {2 * DW - 0.4f, 0.6f, 1.6f}, hd, CONCRETE * 0.95f, EX_PLAIN);
+                        float ph = h - 0.6f + 1.5f;
+                        mb.orientedBox(Vec3(m.x, g - 1.5f + ph / 2, m.z), {2 * DW - 1.4f, ph, 1.1f}, hd, CONCRETE * 0.9f, EX_PLAIN);
+                    }
+                    nextPier += pierStep;
+                }
+                // stalen vakwerk: panelen van 10 m, 9 m hoog, onder- en bovenrand, stijlen, diagonalen en dwarsverbanden
+                if (r.steel) {
+                    const float H = 8.6f, TW = DW - 0.25f, beam = 0.22f;
+                    auto member = [&](Vec3 p, Vec3 q, float w) { mb.tube(p, q, w, 4, STEELBR, EX_PLAIN); };
+                    while (nextPanel <= along + len + 0.01f) {
+                        float t = clampf((nextPanel - along) / len, 0, 1);
+                        Vec3 m = a + (b - a) * t, sd = normalize(sa + (sb - sa) * t);
+                        Vec3 L = m - sd * TW + Vec3(0, -0.2f, 0), R = m + sd * TW + Vec3(0, -0.2f, 0), up(0, H, 0);
+                        if (havePanel) {
+                            if (panelSideL) {
+                                member(panelL, L, beam * 1.3f);
+                                member(panelL + up, L + up, beam * 1.3f);
+                                member(panelIdx % 2 ? panelL : panelL + up, panelIdx % 2 ? L + up : L, beam);
+                            }
+                            if (panelSideR) {
+                                member(panelR, R, beam * 1.3f);
+                                member(panelR + up, R + up, beam * 1.3f);
+                                member(panelIdx % 2 ? panelR : panelR + up, panelIdx % 2 ? R + up : R, beam);
+                            }
+                            member(panelL + up, R + up, beam * 0.6f);   // windverband boven (kruislings)
+                        }
+                        if (panelSideL) member(L, L + up, beam);
+                        if (panelSideR) member(R, R + up, beam);
+                        member(L + up, R + up, beam * 0.9f);              // dwarsdrager boven
+                        panelL = L; panelR = R; havePanel = true; panelIdx++;
+                        nextPanel += 10.0f;
+                    }
+                }
+            }
             // rails (kop 7 cm, 17 cm hoog boven de dwarsligger)
             for (int s = -1; s <= 1; s += 2) {
                 Vec3 ra = a + sa * (GAUGE_HALF * s), rb = b + sb * (GAUGE_HALF * s);
@@ -100,7 +205,7 @@ void Railways::build(const World& world) {
                 mb.quad(ra + wa, ra + wa + h, rb + wb + h, rb + wb, sa, RAILSIDE, EX_PLAIN);
             }
             // talud naar het maaiveld waar het spoor iets boven het terrein ligt (niet bij bruggen)
-            for (int s = -1; s <= 1; s += 2) {
+            for (int s = -1; s <= 1 && !r.bridge; s += 2) {
                 Vec3 ea = a + sa * (2.2f * s) - Vec3(0, 0.5f, 0), eb = b + sb * (2.2f * s) - Vec3(0, 0.5f, 0);
                 float ga = world.heightAt(ea.x + sa.x * s, ea.z + sa.z * s), gb = world.heightAt(eb.x + sb.x * s, eb.z + sb.z * s);
                 float da = ea.y - ga, db = eb.y - gb;
@@ -243,7 +348,8 @@ void Railways::buildCatenary(const World& world) {
                 }
                 nextHanger += r.tunnel ? 12.0f : 9.0f;
             }
-            // masten (niet in tunnels)
+            // masten (niet in tunnels; op een vakwerkbrug hangt de draagkabel aan de dwarsdragers)
+            if (r.steel) while (nextMast < along + len) nextMast += 55.0f;
             while (!r.tunnel && nextMast < along + len) {
                 Vec3 m = a + (b - a) * ((nextMast - along) / len);
                 lateral(m, d, (int)li, 16.0f, lats);

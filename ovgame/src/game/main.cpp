@@ -44,6 +44,8 @@
 #include "omroep.h"
 #include "character.h"
 #include "citybus.h"
+#include "taxi.h"
+#include "roads.h"
 #include "people.h"
 #include <mmsystem.h>
 #include "collision.h"
@@ -425,6 +427,12 @@ int main(int argc, char** argv) {
         GetLocalTime(&st);
         buses.build(world, atlas, dataDir, st.wDayOfWeek);  // dienstregeling van vandaag (ma-vr / za / zo)
     }
+    RoadDressing roads;
+    roads.build(world, dataDir);
+    printf("[tijd] wegen %.1f s\n", since());
+    Taxi::decks = &roads;
+    TaxiFleet taxis;
+    taxis.build(world, dataDir);
     Omroep omroep;                // treinomroep: station en trein (fragmenten uit audio/trein)
     Announcer announcer;          // bus: fragmenten uit audio/bus, op aanvraag van de server (DataStore)
     announcer.setDir("audio/bus");
@@ -1095,6 +1103,7 @@ int main(int argc, char** argv) {
         std::vector<Vehicle*> v;
         for (Train* t : traffic.trains()) v.push_back(t);
         for (CityBus* b : buses.buses()) v.push_back(b);
+        for (Taxi* t : taxis.taxis()) v.push_back(t);
         return v;
     };
     float worldDt = -1;  // multiplayer: tijdstap voor treinen en bussen (echte frametijd + bijsturen naar de serverklok)
@@ -1111,6 +1120,8 @@ int main(int argc, char** argv) {
         if (trainOk)
             tpeople.update(dt, traffic.trains(), traffic.clock(), player.pos, player.vehicle, player.car, player.lx, player.lz, collision, people.poolSize());
         buses.addCollision(collision, player.pos);
+        taxis.update(wdt);
+        taxis.addCollision(collision, player.pos, player.vehicle);
         player.update(dt, in, world, collision, vehicles());
     };
     if (direct) {
@@ -1252,6 +1263,55 @@ int main(int argc, char** argv) {
                     player.pitch = startPitch * PI / 180;
                     simulate(0.05f, noInput);
                 }
+            }
+        for (int i = 1; i < argc; i++)  // test: dichtstbijzijnde taxi instappen (portier aankijken + E), S s rijden, stoppen, uitstappen
+            if (strcmp(argv[i], "--taxitest") == 0 && i + 2 < argc) {
+                FILE* wf = fopen(argv[i + 2], "w");
+                float S = (float)atof(argv[i + 1]);
+                Taxi* tx = nullptr;
+                float bd = 1e9f;
+                for (Taxi* t : taxis.taxis()) {
+                    CarPose c = t->carPose(0);
+                    float d = std::hypot(c.x - player.pos.x, c.z - player.pos.z);
+                    if (d < bd) { bd = d; tx = t; }
+                }
+                Vec3 door, out;
+                if (tx && tx->entryPoint(door)) {
+                    tx->exitPoint(out);
+                    player.fly = false;
+                    player.pos = out + (out - door) * 0.6f;
+                    player.pos.y = world.heightAt(player.pos.x, player.pos.z);
+                    Vec3 to = door - player.eye();
+                    player.yaw = std::atan2(to.x, -to.z);
+                    player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
+                    Input fake;
+                    fake.captured = true;
+                    simulate(0.05f, fake);
+                    if (wf) fprintf(wf, "richtkruis: '%s'\n", player.targetLabel.c_str());
+                    fake.pressed['E'] = true;
+                    simulate(0.05f, fake);
+                    fake.pressed['E'] = false;
+                    if (wf) fprintf(wf, "ingestapt: %d rijdt: %d\n", (int)(player.vehicle == tx), (int)player.driving);
+                    for (float t = 0; t < S + 8; t += 0.05f) {
+                        fake.down['W'] = t > 0.5f && t < S;
+                        fake.down['A'] = t > S * 0.5f && t < S * 0.7f;
+                        fake.down['S'] = t >= S;
+                        simulate(0.05f, fake);
+                        CarPose p = tx->carPose(0);
+                        if (wf && std::fmod(t, 1.0f) < 0.05f) fprintf(wf, "t=%.1f x=%.1f y=%.2f z=%.1f h=%.1f v=%.1f km/h\n", t, p.x, p.y, p.z, p.h * 180 / PI, tx->speed() * 3.6f);
+                    }
+                    bool leave = false;
+                    for (int k = 1; k < argc; k++) if (strcmp(argv[k], "--leave") == 0) leave = true;
+                    if (leave) {
+                        fake.down['S'] = false;
+                        fake.pressed['E'] = true;
+                        simulate(0.05f, fake);
+                        fake.pressed['E'] = false;
+                        if (wf) fprintf(wf, "uitgestapt: %d positie %.1f %.1f\n", (int)(player.vehicle == nullptr), player.pos.x, player.pos.z);
+                    }
+                    if (yawSet && player.vehicle) { player.yaw = PI - tx->carPose(0).h + startYaw * PI / 180; player.pitch = startPitch * PI / 180; simulate(0.05f, noInput); }
+                }
+                if (wf) fclose(wf);
             }
         for (int i = 1; i < argc; i++)  // test: zelf rijden, S seconden gas, daarna sturen (A) en remmen; pose loggen
             if (strcmp(argv[i], "--drivetest") == 0 && i + 2 < argc && player.vehicle) {
@@ -1717,12 +1777,19 @@ int main(int argc, char** argv) {
         if (state == PLAYING && !map.isOpen()) {
             if (player.vehicle) {
                 if (player.driving && inTrain) prompt = "";
+                else if (player.driving && taxis.find(player.vehicle)) {
+                    Taxi* tx = taxis.find(player.vehicle);
+                    char buf[96];
+                    snprintf(buf, sizeof buf, "Taxi  %d km/h", (int)std::lround(std::fabs(tx->speed()) * 3.6f));
+                    prompt = buf;
+                }
                 else if (player.driving) prompt = player.doorBlocked ? "Eerst de deuren sluiten (Q) - met open deuren kun je niet wegrijden" : "";
                 else if (!tpeople.prompt.empty() && inTrain) prompt = tpeople.prompt;
                 else if (player.seat >= 0) prompt = "E / klik: opstaan";
                 else if (player.hasTarget) prompt = player.targetLabel;
                 else if (player.vehicle->doorOpen() > 0.9f) prompt = "Deuren open: loop door de deur naar buiten om uit te stappen";
             }
+            if (!player.vehicle && player.hasTarget) prompt = player.targetLabel;
             if (!player.vehicle) {
                 for (Train* t : traffic.trains()) {
                     if (!t->doorsOpen()) continue;
@@ -1845,6 +1912,7 @@ int main(int argc, char** argv) {
                 Vec3 vf(std::sin(cp.h) * fs, 0, std::cos(cp.h) * fs);
                 Vec3 target = eye + Vec3(0, -0.4f, 0);
                 float back = v->railVehicle() ? 16.0f : 11.0f, up = v->railVehicle() ? 5.5f : 4.0f;
+                if (v->carLen(dc) < 6.0f) { back = 7.0f; up = 2.6f; }  // auto
                 if (camMode == 1) eye = target - vf * back + Vec3(0, up, 0);
                 else eye = target + vf * (back * 0.8f) + Vec3(0, 1.0f, 0);
                 fwd = normalize(target - eye);
@@ -1958,12 +2026,14 @@ int main(int argc, char** argv) {
             world.beginDraw(vp, eye);
             world.drawStatic();
             railways.draw(world);
+            roads.draw(world, eye, trainOk ? traffic.clock() : fallbackClock);
             if (!noStations) stations.drawOpaque(world);
             if (!noStations) boards.draw(world);
             for (Train* t : traffic.trains()) { t->richScreens = t == screenTrain; t->playerInside = t == inTrain; }
             if (screenTrain) boards.drawRide(world, *screenTrain);
             busStation.draw(world);
             buses.drawOpaque(world, eye, trainOk ? traffic.clock() : fallbackClock);
+            taxis.drawOpaque(world, eye);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < std::min(2600.0f, world.drawDistance + 600.0f) && trainVisible(t)) t->drawOpaque(world);
@@ -2013,6 +2083,7 @@ int main(int argc, char** argv) {
                         pd.sitting = true;
                         pd.anim.kind = ANIM_DRIVE;
                         if (inBus) pd.anim.wheel = clampf(inBus->wheelAngle() * 2.0f, -1, 1);
+                        if (Taxi* tx = taxis.find(player.vehicle)) pd.anim.wheel = clampf(tx->wheelAngle() * 2.5f, -1, 1);
                     } else if (player.vehicle && player.seat >= 0) {
                         SeatInfo si = player.vehicle->seat(player.seat);
                         CarPose cp = player.vehicle->carPose(si.car);
@@ -2101,6 +2172,7 @@ int main(int argc, char** argv) {
             world.beginTransparent();
             stations.drawGlass(world);
             buses.drawGlass(world, eye);
+            taxis.drawGlass(world, eye);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < 1500 && trainVisible(t)) t->drawGlass(world);
@@ -2517,6 +2589,8 @@ int main(int argc, char** argv) {
                 help = rl == 0 ? "W gas   S rem   E opstaan   F5 camera   M kaart   Esc menu"
                        : rl == 1 ? "W/S rijremschakelaar   T deuren vrijgeven   Spatie ATB bevestigen   Backspace snelrem   E opstaan   F5 camera"
                                  : "W/S rijremschakelaar   Q/R deuren links/rechts   Spatie bevestigen   K cabine   P stroomafnemer   Backspace snelrem   E opstaan";
+            } else if (player.driving && taxis.find(player.vehicle)) {
+                help = "W gas   S rem / achteruit (vasthouden)   A D sturen   E uitstappen (stilstaand)   F5 camera   M kaart";
             } else if (player.driving) {
                 help = "W gas   S rem / achteruit (vasthouden)   A D sturen   Q deuren   N navigatielijn   E opstaan   F5 camera   M kaart";
             } else if (player.vehicle) {

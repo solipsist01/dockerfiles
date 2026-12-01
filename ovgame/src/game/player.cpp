@@ -99,7 +99,18 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
             if (!v->driverEye(ex, ey, ez)) driving = false;
             bool use = in.pressed['E'] || (in.captured && in.lClick);
             int dcar = v->driverCar();
-            if (driving && use) {
+            Vec3 outP;
+            if (driving && use && v->exitPoint(outP)) {
+                // auto: uitstappen naast het portier
+                v->setDriver(false);
+                driving = false;
+                yaw = PI - v->carPose(dcar).h;
+                alight(outP);
+                return;
+            }
+            if (driving && use && !v->railVehicle() && !v->walkable(dcar, 0, 0)) {
+                // auto die nog rijdt: eerst stoppen (je kunt er niet in rondlopen)
+            } else if (driving && use) {
                 // opstaan: naast de bestuurdersstoel
                 v->setDriver(false);
                 driving = false;
@@ -305,6 +316,39 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
     pos.x = np.x;
     pos.z = np.z;
     col.pushOut(pos, RADIUS, 1.8f);
+
+    // auto (taxi): het bestuurdersportier aankijken en E / klik = instappen en zelf rijden
+    {
+        Vehicle* car = nullptr;
+        Vec3 e = eye(), f = forward();
+        float bestT = 1e9f;
+        for (Vehicle* v : vehicles) {
+            Vec3 p;
+            if (!v->entryPoint(p)) continue;
+            Vec3 d = p - e;
+            float t = dot(d, f);
+            if (t < 0.2f || t > 3.0f || std::hypot(d.x, d.z) > 3.0f) continue;
+            if (length(p - (e + f * t)) < 0.75f && t < bestT) { bestT = t; car = v; }
+        }
+        if (car) {
+            hasTarget = true;
+            targetLabel = "E / klik: instappen en zelf rijden";
+            if (in.pressed['E'] || (in.captured && in.lClick)) {
+                float ex, ey, ez;
+                car->driverEye(ex, ey, ez);
+                board(car, car->driverCar(), ex, ez);
+                driving = true;
+                car->setDriver(true);
+                yaw = PI - car->carPose(0).h;
+                pitch = -0.10f;
+                prevH_ = car->carPose(0).h;
+                pos = car->carToWorld(0, ex, ey - eyeH, ez);
+                hasTarget = false;
+                targetLabel.clear();
+                return;
+            }
+        }
+    }
 
     // een voertuig in gelopen (alleen mogelijk door een open deur: de wanden zijn botsingsblokken)
     if (onGround_) {

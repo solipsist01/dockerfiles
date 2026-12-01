@@ -83,6 +83,9 @@ public:
         lz = z;
     }
     virtual bool railVehicle() const { return false; }      // trein: andere bediening
+    // Auto (taxi): van buitenaf instappen bij het bestuurdersportier (wereldpositie) en ernaast weer uitstappen
+    virtual bool entryPoint(Vec3& p) const { (void)p; return false; }
+    virtual bool exitPoint(Vec3& p) const { (void)p; return false; }
     virtual bool seatTaken(int i) const { (void)i; return false; }  // stoel bezet door een reiziger
     // stopknop (bus): toets B, ook als je zit
     virtual void stopButton() {}

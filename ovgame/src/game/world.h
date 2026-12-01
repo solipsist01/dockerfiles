@@ -29,7 +29,7 @@ struct BusBay {
 };
 
 struct RailPoint { float x, y, z; int64_t node; };   // game-coordinaten, y = bovenkant ballast/dwarsligger
-struct RailLine { bool main; bool tunnel; bool sunken; std::vector<RailPoint> pts; };
+struct RailLine { bool main; bool tunnel; bool sunken; bool bridge = false; bool steel = false; std::vector<RailPoint> pts; };  // steel: stalen vakwerk (rivierbrug)
 struct OsmPlatform { std::string name; float height; std::vector<std::pair<float, float>> pts; };
 struct HallRing { float cut; std::vector<std::pair<float, float>> pts; };  // plattegrond stationshal
 struct RoadNode { float x, y, z; };
@@ -88,6 +88,7 @@ public:
     std::vector<BusBay> bays;
     std::vector<RailLine> rails;
     std::vector<OsmPlatform> platforms;
+    void fixSteelBridges();     // hoogte van vakwerkbruggen uit de aansluitende sporen
     void levelStationTracks();
     void alignStationTracks();  // spoor langs perrons recht, 1,65 m uit de perronrand  // spoor langs perrons vlak (na het inlezen van sporen en perrons)
     std::vector<HallRing> halls;

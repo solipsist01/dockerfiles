@@ -601,6 +601,8 @@ bool World::load(const std::string& dataDir, std::string& error) {
         r.main = (svc & 1) == 0;
         r.tunnel = (svc & 2) != 0;
         r.sunken = (svc & 4) != 0;
+        r.bridge = (svc & 8) != 0;
+        r.steel = (svc & 16) != 0;
         r.pts.resize(np);
         for (auto& p : r.pts) { readT(f, p.x); readT(f, p.y); readT(f, p.z); readT(f, p.node); }
         rails.push_back(std::move(r));
@@ -618,6 +620,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
         for (auto& q : p.pts) { readT(f, q.first); readT(f, q.second); }
         platforms.push_back(std::move(p));
     }
+    fixSteelBridges();
     levelStationTracks();
     alignStationTracks();
     uint32_t nh = 0;
@@ -753,6 +756,72 @@ bool World::load(const std::string& dataDir, std::string& error) {
 // De spoorhoogte komt uit de AHN; onder perronkappen en waar treinen stonden zitten daar sprongen in van decimeters tot
 // meters ("bergjes"). Per station (aangrenzende perrons op hetzelfde niveau) krijgt het spoor een vaste hoogte (de
 // mediaan): langs de perrons vlak, daarna in 135 m vloeiend terug. Sporen op een ander niveau blijven erbuiten.
+// Stalen vakwerkbruggen (Zaltbommel, Kuilenburg, Hedel, Hanzeboog): de DSM meet op en rond de brug water en vakwerk, en
+// bij het landhoofd zakt het aansluitende spoor vaak weg. Brughoogte aan elk eind = de hoogste stand van het aansluitende
+// spoor 30-120 m verderop; de brug rechtlijnig daartussen en de laatste 120 m van de aanbrug vloeiend erop aansluiten.
+void World::fixSteelBridges() {
+    std::unordered_map<int64_t, std::vector<std::pair<int, int>>> at;  // knoop -> (lijn, punt)
+    for (int l = 0; l < (int)rails.size(); l++)
+        for (int k = 0; k < (int)rails[l].pts.size(); k++)
+            if (rails[l].pts[k].node) at[rails[l].pts[k].node].push_back({l, k});
+    auto dist = [](const RailPoint& a, const RailPoint& b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    int fixed = 0;
+    for (int l = 0; l < (int)rails.size(); l++) {
+        RailLine& br = rails[l];
+        if (!br.steel || br.pts.size() < 2) continue;
+        float zEnd[2];
+        struct App { int line, k, dir; };
+        std::vector<App> apps[2];
+        for (int e = 0; e < 2; e++) {
+            const RailPoint& ep = e == 0 ? br.pts.front() : br.pts.back();
+            zEnd[e] = ep.y;
+            float best = -1e9f;
+            auto it = at.find(ep.node);
+            if (ep.node == 0 || it == at.end()) continue;
+            for (auto [ol, ok] : it->second) {
+                if (ol == l || rails[ol].steel) continue;
+                const auto& P = rails[ol].pts;
+                for (int dir : {-1, 1}) {
+                    float d = 0;
+                    bool any = false;
+                    for (int k = ok + dir; k >= 0 && k < (int)P.size(); k += dir) {
+                        d += dist(P[k], P[k - dir]);
+                        if (d > 120) break;
+                        if (d >= 30) { best = std::max(best, P[k].y); any = true; }
+                    }
+                    if (any) apps[e].push_back({ol, ok, dir});
+                }
+            }
+            if (best > -1e8f) zEnd[e] = best;
+        }
+        // brug rechtlijnig
+        float total = 0;
+        for (size_t k = 1; k < br.pts.size(); k++) total += dist(br.pts[k], br.pts[k - 1]);
+        float acc = 0;
+        for (size_t k = 0; k < br.pts.size(); k++) {
+            if (k) acc += dist(br.pts[k], br.pts[k - 1]);
+            br.pts[k].y = zEnd[0] + (zEnd[1] - zEnd[0]) * (total > 0 ? acc / total : 0);
+        }
+        // aanbruggen: dip bij het landhoofd wegwerken (alleen omhoog)
+        for (int e = 0; e < 2; e++)
+            for (const App& a : apps[e]) {
+                auto& P = rails[a.line].pts;
+                float d = 0, zFar = zEnd[e];
+                std::vector<std::pair<int, float>> span;
+                for (int k = a.k; k >= 0 && k < (int)P.size(); k += a.dir) {
+                    if (k != a.k) d += dist(P[k], P[k - a.dir]);
+                    if (d > 120) break;
+                    span.push_back({k, d});
+                    zFar = P[k].y;
+                }
+                float dmax = span.empty() ? 1 : std::max(1.0f, span.back().second);
+                for (auto [k, dd] : span) P[k].y = std::max(P[k].y, zEnd[e] + (zFar - zEnd[e]) * dd / dmax);
+            }
+        fixed++;
+    }
+    if (fixed) printf("Spoor: %d stalen bruggen rechtgetrokken\n", fixed);
+}
+
 void World::levelStationTracks() {
     struct Plat { std::vector<std::pair<float, float>> pts; float x0, x1, z0, z1, level; int group, osm; };
     std::vector<Plat> pl;
