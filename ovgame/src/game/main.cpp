@@ -48,6 +48,8 @@
 #include "roads.h"
 #include "mcdonalds.h"
 #include "food.h"
+#include "cafetaria.h"
+#include "spawner.h"
 #include "people.h"
 #include <mmsystem.h>
 #include "collision.h"
@@ -435,8 +437,14 @@ int main(int argc, char** argv) {
     Taxi::decks = &roads;
     TaxiFleet taxis;
     taxis.build(world, dataDir);
-    FoodOrder food;  // bestellen bij Burger King, Smullers en Starbucks (Eindhoven Centraal)
-    food.setCounters(stations.foodCounters);
+    Spawner spawner;  // spawnmenu (J): eigen treinen en bussen neerzetten
+    FoodOrder food;  // bestellen bij Burger King, Smullers en Starbucks (Eindhoven Centraal) en de cafetaria's in Bergeijk
+    Cafetarias cafetarias;
+    {
+        std::vector<FoodCounter> counters = stations.foodCounters;
+        cafetarias.build(world, collision, counters);
+        food.setCounters(counters);
+    }
     McDonalds mcd;  // McDonald's Noord Brabantlaan (binnen lopen, bestelzuilen, bediening aan tafel, McDrive)
     mcd.build(world, collision);
     Omroep omroep;                // treinomroep: station en trein (fragmenten uit audio/trein)
@@ -573,6 +581,8 @@ int main(int argc, char** argv) {
     tlog("lcd-borden");
     MapView map;
     map.init(dataDir, world);
+    map.addPoi({"McDonald's", WorldFormat::gameX(157436.3), WorldFormat::gameZ(383009.0), 0});
+    cafetarias.addToMap(map);
     tlog("kaart init");
     map.addPlatforms(stations.centraalPlatforms());
     tlog("dienstregeling + borden + kaart");
@@ -1371,8 +1381,8 @@ int main(int argc, char** argv) {
                 FILE* wf = fopen(argv[i + 2], "w");
                 std::string shop = argv[i + 1];
                 const FoodCounter* fc = nullptr;
-                for (const FoodCounter& c : stations.foodCounters) if (c.shop == shop && c.kind == 0) { fc = &c; break; }
-                if (wf) fprintf(wf, "bestelpunten: %zu\n", stations.foodCounters.size());
+                for (const FoodCounter& c : food.counters()) if (c.shop == shop && c.kind == 0) { fc = &c; break; }
+                if (wf) fprintf(wf, "bestelpunten: %zu\n", food.counters().size());
                 if (fc) {
                     player.fly = false;
                     player.vehicle = nullptr;
@@ -1400,6 +1410,88 @@ int main(int argc, char** argv) {
                     fake.pressed['F'] = true;
                     for (int k = 0; k < 4; k++) food.update(0.05f, player.pos, player.forward(), fake, true);
                     if (wf) fprintf(wf, "gegeten: %s\n", food.state().c_str());
+                }
+                if (wf) fclose(wf);
+            }
+        for (int i = 1; i < argc; i++)  // test spawnmenu: --spawntest soort index bestand (soort 0 trein, 1 bus); naast het dichtstbijzijnde spoor
+            if (strcmp(argv[i], "--spawntest") == 0 && i + 3 < argc) {
+                FILE* wf = fopen(argv[i + 3], "w");
+                int kind = atoi(argv[i + 1]), idx = atoi(argv[i + 2]);
+                // dichtstbijzijnd spoorpunt
+                Vec3 tp;
+                float bd = 1e9f;
+                for (const RailLine& r : world.rails)
+                    for (const RailPoint& q : r.pts) {
+                        float d = std::hypot(q.x - player.pos.x, q.z - player.pos.z);
+                        if (d < bd && r.main) { bd = d; tp = Vec3(q.x, q.y, q.z); }
+                    }
+                Vec3 d = railways.trackDir(tp, Vec3(1, 0, 0)), side(-d.z, 0, d.x);
+                player.fly = false;
+                player.vehicle = nullptr;
+                player.pos = tp + side * 9.0f;
+                player.pos.y = world.heightAt(player.pos.x, player.pos.z);
+                Vec3 to = tp - player.eye();
+                player.yaw = std::atan2(to.x, -to.z);
+                player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
+                std::vector<Spawner::Choice> ch;
+                auto names = traffic.stockNames();
+                for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
+                ch.push_back({"VDL Citea 12 m", 1, 0});
+                ch.push_back({"VDL Citea 18 m (geleed)", 1, 1});
+                spawner.setChoices(ch);
+                Input fake;
+                fake.captured = true;
+                fake.mouseX = 1; fake.mouseY = 1;
+                // keuze zonder muis: direct plaatsen
+                int sel = kind == 0 ? idx : (int)names.size() + idx;
+                spawner.openMenu();
+                spawner.closeMenu();
+                // (geen klik mogelijk zonder scherm): kies via een nep-menu
+                struct Pick : Spawner { };
+                (void)sel;
+                spawner.setChoices({ch[sel]});
+                TextRenderer dummy;
+                (void)dummy;
+                // direct in plaatsmodus
+                spawner.openMenu();
+                spawner.closeMenu();
+                spawner.startPlacingFirst();
+                const Spawner::Choice c = spawner.choice();
+                float tl = c.kind == 0 ? traffic.stockLength(c.index) : 0, bl = c.index == 1 ? 18.0f : 12.0f;
+                spawner.preview(world, railways, player.eye(), player.forward(), tl, bl);
+                if (wf) fprintf(wf, "keuze: %s  geldig: %d  plek %.1f %.1f\n", c.label.c_str(), (int)spawner.valid(), spawner.spot().x, spawner.spot().z);
+                Vehicle* v = nullptr;
+                std::string err;
+                if (spawner.valid()) {
+                    if (c.kind == 0) v = traffic.spawnFree(c.index, spawner.spot(), spawner.dir(), railways, collision, err);
+                    else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), c.index == 1);
+                }
+                if (wf) fprintf(wf, "neergezet: %d %s\n", (int)(v != nullptr), err.c_str());
+                if (v) {
+                    float ex, ey, ez;
+                    v->driverEye(ex, ey, ez);
+                    int dc = v->driverCar();
+                    player.board(v, dc, ex, ez);
+                    player.driving = true;
+                    v->setDriver(true);
+                    player.yaw = PI - v->carPose(dc).h;
+                    player.pitch = -0.1f;
+                    spawner.cancel();
+                    // 30 s staan (zonder gas): blijft hij staan?
+                    for (float t = 0; t < 10; t += 0.05f) simulate(0.05f, fake);
+                    CarPose p0 = v->carPose(0);
+                    if (wf) fprintf(wf, "na 10 s: %.1f %.1f\n", p0.x, p0.z);
+                    // gas geven
+                    for (float t = 0; t < 25; t += 0.05f) { fake.down['W'] = true; fake.pressed['W'] = std::fmod(t, 1.0f) < 0.05f && t < 4; simulate(0.05f, fake); }
+                    fake.down['W'] = false;
+                    CarPose p1 = v->carPose(0);
+                    float sp = c.kind == 0 ? ((Train*)v)->speed() : ((CityBus*)v)->speed();
+                    if (wf) fprintf(wf, "na gas: verplaatst %.1f m, snelheid %.1f km/h\n", std::hypot(p1.x - p0.x, p1.z - p0.z), sp * 3.6f);
+                    // uitstappen (opstaan) en kijken of hij blijft staan
+                    for (float t = 0; t < 40; t += 0.05f) { fake.down['S'] = true; fake.pressed['S'] = std::fmod(t, 1.0f) < 0.05f && t < 6; simulate(0.05f, fake); }
+                    fake.down['S'] = false;
+                    sp = c.kind == 0 ? ((Train*)v)->speed() : ((CityBus*)v)->speed();
+                    if (wf) fprintf(wf, "na remmen: %.1f km/h, treinen totaal %zu\n", sp * 3.6f, traffic.trains().size());
                 }
                 if (wf) fclose(wf);
             }
@@ -1822,8 +1914,23 @@ int main(int argc, char** argv) {
         if (state == PLAYING) {
             if (map.isOpen()) {
                 if (mapToggle || in.pressed[VK_ESCAPE]) { map.close(); }
-            } else if (mcd.uiOpen() || food.uiOpen()) {
-                if (in.pressed[VK_ESCAPE]) { mcd.closeUI(); food.closeUI(); }
+            } else if (mcd.uiOpen() || food.uiOpen() || spawner.menuOpen()) {
+                if (in.pressed[VK_ESCAPE]) { mcd.closeUI(); food.closeUI(); spawner.closeMenu(); }
+            } else if (spawner.placing() && in.pressed[VK_ESCAPE]) {
+                spawner.cancel();
+            } else if (in.pressed['J'] && !player.driving && !chatOpen) {
+                if (spawner.menuOpen()) spawner.closeMenu();
+                else {
+                    std::vector<Spawner::Choice> ch;
+                    if (trainOk) {
+                        auto names = traffic.stockNames();
+                        for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
+                    }
+                    ch.push_back({"VDL Citea 12 m", 1, 0});
+                    ch.push_back({"VDL Citea 18 m (geleed)", 1, 1});
+                    spawner.setChoices(ch);
+                    spawner.openMenu();
+                }
             } else if (in.pressed[VK_ESCAPE]) {
                 state = MENU;
                 menu.screen = Menu::PAUSE;
@@ -1844,7 +1951,7 @@ int main(int argc, char** argv) {
                         if (in.pressed['0' + k]) { doSpawn(k); world.preload(player.eye()); last = Platform::time(); }
             }
         }
-        bool uiMode = state == MENU || map.isOpen() || mcd.uiOpen() || food.uiOpen();
+        bool uiMode = state == MENU || map.isOpen() || mcd.uiOpen() || food.uiOpen() || spawner.menuOpen();
         in.padMap = state == PLAYING && map.isOpen();
         in.autoCapture = !uiMode && !shotPath;
         if (uiMode && in.captured) Platform::setCapture(false);
@@ -1890,6 +1997,37 @@ int main(int argc, char** argv) {
         }
 
         // ---------- simulatie ----------
+        // spawnmenu: plaatsen (voor de simulatie, zodat E/klik niet ook iets anders doet)
+        if (spawner.placing() && !uiMode && state == PLAYING) {
+            const Spawner::Choice ch = spawner.choice();
+            float tl = ch.kind == 0 ? traffic.stockLength(ch.index) : 0, bl = ch.index == 1 ? 18.0f : 12.0f;
+            if (in.pressed['R']) { spawner.flip(); in.pressed['R'] = false; }
+            spawner.preview(world, railways, player.eye(), player.forward(), tl, bl);
+            if ((in.pressed['E'] || in.lClick) && spawner.valid()) {
+                Vehicle* v = nullptr;
+                std::string err;
+                if (ch.kind == 0) v = traffic.spawnFree(ch.index, spawner.spot(), spawner.dir(), railways, collision, err);
+                else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), ch.index == 1);
+                if (v) {
+                    float ex, ey, ez;
+                    v->driverEye(ex, ey, ez);
+                    int dc = v->driverCar();
+                    player.board(v, dc, ex, ez);
+                    player.driving = true;
+                    v->setDriver(true);
+                    player.yaw = PI - v->carPose(dc).h;
+                    player.pitch = -0.1f;
+                    spawner.cancel();
+                    spawner.msg = "Neergezet: " + ch.label + " - jij rijdt";
+                } else {
+                    spawner.msg = err;
+                }
+                spawner.msgT = 5;
+            }
+            in.pressed['E'] = false;
+            in.lClick = false;
+        }
+        if (spawner.msgT > 0) spawner.msgT -= dt;
         simulate(dt, uiMode ? noInput : in);
         net.place(now, dt, findVehicle);  // andere spelers op de plek van deze frame (mee in treinen en bussen)
         if (!uiMode && in.pressed['O'] && !tpeople.prompt.empty()) {
@@ -1982,6 +2120,10 @@ int main(int argc, char** argv) {
                 else if (player.vehicle->doorOpen() > 0.9f) prompt = "Deuren open: loop door de deur naar buiten om uit te stappen";
             }
             if (!player.vehicle && player.hasTarget) prompt = player.targetLabel;
+            if (spawner.placing())
+                prompt = spawner.valid() ? "E / klik: hier neerzetten   R: andere rijrichting   Esc: annuleren"
+                                         : (spawner.choice().kind == 0 ? "Kijk naar een spoor (lang genoeg voor de trein)   Esc: annuleren" : "Kijk naar de weg   Esc: annuleren");
+            else if (spawner.msgT > 0) prompt = spawner.msg;
             {
                 std::string fp = food.update(dt, player.pos, player.forward(), in, !player.vehicle && !player.fly);
                 if (!player.vehicle && prompt.empty() && !fp.empty()) prompt = fp;
@@ -2231,6 +2373,8 @@ int main(int argc, char** argv) {
             buses.drawOpaque(world, eye, trainOk ? traffic.clock() : fallbackClock);
             taxis.drawOpaque(world, eye);
             mcd.drawOpaque(world, eye);
+            spawner.draw(world);
+            cafetarias.drawOpaque(world, eye);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < std::min(2600.0f, world.drawDistance + 600.0f) && trainVisible(t)) t->drawOpaque(world);
@@ -2262,6 +2406,7 @@ int main(int argc, char** argv) {
                 double pc = trainOk ? traffic.clock() : fallbackClock;
                 buses.collectPeople(persons, eye, pc);
                 mcd.collectPeople(persons, eye, people.poolSize());
+                cafetarias.collectPeople(persons, eye, people.poolSize());
                 if (trainOk) tpeople.collect(persons, traffic.trains(), eye);
                 if (menu.gameRunning) {
                     PersonDraw pd;
@@ -2372,6 +2517,7 @@ int main(int argc, char** argv) {
             buses.drawGlass(world, eye);
             taxis.drawGlass(world, eye);
             mcd.drawGlass(world, eye);
+            cafetarias.drawGlass(world, eye);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < 1500 && trainVisible(t)) t->drawGlass(world);
@@ -2781,7 +2927,7 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            std::string help = "WASD lopen   Muis kijken   Shift snel   Spatie springen   E kiezen (richtkruis)   2x Spatie/F vliegen   F5 camera   M kaart   1-9 startpunten   Esc menu";
+            std::string help = "WASD lopen   Muis kijken   Shift snel   Spatie springen   E kiezen (richtkruis)   2x Spatie/F vliegen   F5 camera   M kaart   J voertuig   1-9 startpunten   Esc menu";
             if (net.connected()) help = "WASD lopen   Muis kijken   Spatie springen   E kiezen   2x Spatie/F vliegen   F5 camera   M kaart   T chat   Tab spelers   Esc menu";
             if (player.driving && inTrain) {
                 int rl = inTrain->cabState().realism;
@@ -2830,6 +2976,12 @@ int main(int argc, char** argv) {
             }
             mcd.drawUI(text, w, h, ui, in);
             food.drawUI(text, w, h, ui, in);
+            if (spawner.drawMenu(text, w, h, ui, in)) {
+                if (trainOk) traffic.removeFree(player.vehicle);
+                buses.removeFree(player.vehicle);
+                spawner.msg = "Je neergezette voertuigen zijn weggehaald";
+                spawner.msgT = 4;
+            }
             text.end();
         }
         // ---------- multiplayer: namen boven de hoofden, chat, spelerslijst ----------

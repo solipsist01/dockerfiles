@@ -43,6 +43,9 @@ public:
     size_t firstUnreachable(const std::vector<Vec3>& pts, float dx, float dz) const;
     // Richting van het spoor bij p, de kant op die het best bij 'toward' past (beginrichting na keren op een perron)
     Vec3 trackDir(Vec3 p, Vec3 toward) const;
+    // Het spoor vanaf het dichtstbijzijnde punt bij p volgen in richting dir, bij wissels zo recht mogelijk door (hoofdspoor
+    // voor), tot maxLen meter of een eindpunt. out[0] = beginpunt. false = geen spoor binnen 'radius' m.
+    bool followStraight(Vec3 p, Vec3 dir, float maxLen, std::vector<Vec3>& out, float radius = 25.0f) const;
 
 private:
     std::vector<Mesh> meshes_;

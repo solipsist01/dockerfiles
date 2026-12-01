@@ -31,11 +31,14 @@ struct MapContext {
 };
 
 struct MapPlace { std::string name; float x, z; int spawn; };  // spawn: startpunt (1..9) of 0
+// Bezienswaardigheid op de kaart (McDonald's, cafetaria's): eigen icoon, klik = erheen teleporteren
+struct MapPoi { std::string name; float x, z; int kind; };  // kind 0 McDonald's, 1 cafetaria
 
 class MapView {
 public:
     bool init(const std::string& dataDir, const World& world);
     void addPlace(const MapPlace& p) { places_.push_back(p); }
+    void addPoi(const MapPoi& p) { pois_.push_back(p); }
     void addPlatforms(const std::vector<std::vector<std::pair<float, float>>>& polys);
     bool isOpen() const { return open_; }
     void open(const MapContext& ctx);
@@ -58,6 +61,7 @@ private:
     struct Label { int kind; float x, z; std::string name; };
     std::vector<Label> labels_;
     std::vector<MapPlace> places_;
+    std::vector<MapPoi> pois_;
     std::vector<std::pair<float, float>> busStops_;
     GLuint prog_ = 0;
     GLint uA_ = -1, uB_ = -1, uScreen_ = -1, uScale_ = -1, uTex_ = -1, uUseTex_ = -1;

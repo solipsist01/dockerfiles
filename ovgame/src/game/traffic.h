@@ -68,6 +68,13 @@ public:
     struct DutyOption { int serviceId; int stop; double arr, dep; std::string label, info; };
     std::vector<DutyOption> dutyOptions(double from, double to) const;
     Train* trainOf(int serviceId) const;
+    // Zelf neergezette treinen (spawnmenu): zonder machinist, stilstaand met open deuren, alleen de speler rijdt.
+    // stock: index in stockNames(); p: punt op het spoor (midden van de trein), dir: rijrichting. nullptr + err bij mislukken.
+    Train* spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err);
+    void removeFree(const Vehicle* keep);  // alle eigen treinen weg (behalve waar de speler in zit)
+    std::vector<std::string> stockNames() const;
+    float stockLength(int stock) const;
+    static bool isFree(const Train* t);
 
 private:
 public:
@@ -128,6 +135,9 @@ private:
     };
     std::vector<std::unique_ptr<RollingStock>> stock_;
     std::vector<std::unique_ptr<Pattern>> patterns_;
+    std::vector<std::unique_ptr<Pattern>> freePatterns_;   // eigen treinen: pad en beveiligingsmonsters
+    std::vector<std::unique_ptr<Service>> freeServices_;
+    int freeCount_ = 0;
     std::vector<Service> services_;  // alle ritten van 2 dagen, gesorteerd op binnenkomst
     std::vector<int> serviceOf_;     // per rit: index van het patroon
     std::vector<Train*> active_;

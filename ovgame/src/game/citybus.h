@@ -134,6 +134,8 @@ public:
     float wheelAngle() const { return steer_; }
     int block() const { return block_; }  // omloop (multiplayer: dezelfde bus bij iedereen)
     int id = 0;
+    bool free_ = false;      // zelf neergezet (spawnmenu): geen chauffeur, blijft staan
+    bool freeNear_ = false;  // speler vlakbij (deuren open)
 
 private:
     friend class BusFleet;
@@ -219,6 +221,9 @@ public:
     bool busiestStop(Vec3& pos, Vec3& tangent, Vec3& side) const;  // test: halte met de meeste wachtenden
     // dienst rijden: bus voor deze rit klaarzetten op de eerste halte (na reset en klok zetten)
     CityBus* startDuty(int tripIdx, double clock);
+    // eigen bus (spawnmenu): midden van de bus op p, rijrichting heading; geen chauffeur, staat stil met open deuren
+    CityBus* spawnFree(Vec3 p, float heading, bool articulated);
+    void removeFree(const Vehicle* keep);
     DutyStats duty;
 
 private:

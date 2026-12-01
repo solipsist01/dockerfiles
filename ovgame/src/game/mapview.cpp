@@ -351,7 +351,8 @@ void MapView::render(int x0, int y0, int w, int h, float cx, float cz, float sca
         for (int pass = 0; pass < 2; pass++)
             for (int oi = 0; oi < 7; oi++) {
                 int k = 6 - oi;
-                if ((k == 3 && scale < 0.18f) || (k == 4 && scale < 0.6f) || (k == 6 && scale < 0.25f)) continue;
+                if ((k == 3 && scale < 0.18f) || (k == 4 && scale < 0.6f) || (k == 6 && scale < 0.25f) || (k == 2 && scale < 0.05f) || (k == 5 && scale < 0.02f) ||
+                    (k == 1 && scale < 0.012f)) continue;
                 int slot = pass * 7 + oi;
                 drawLayer(lines_[0], lineStart_[slot], lineStart_[slot + 1] - lineStart_[slot]);
             }
@@ -409,6 +410,8 @@ void MapView::open(const MapContext& ctx) {
     if (scale_ <= 0) scale_ = 0.5f;
 }
 
+static const float MIN_SCALE = 0.005f;  // ver uitzoomen: de hele wereld (~110 x 156 km) past in beeld
+
 bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int w, int h, float& tx, float& tz, int& spawn, int& vehicle) {
     float ui = h / 900.0f;
     const float panelW = 300 * ui;
@@ -450,7 +453,7 @@ bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int
     if (wheel != 0 && overMap) {
         float wx, wz;
         toWorld(in.mouseX, in.mouseY, wx, wz);
-        float ns = clampf(scale_ * std::pow(1.25f, wheel), 0.04f, 6.0f);
+        float ns = clampf(scale_ * std::pow(1.25f, wheel), MIN_SCALE, 6.0f);
         // zoomen rond de muis
         cx_ = wx - (in.mouseX - (mx0 + mw / 2.0f)) / ns;
         cz_ = wz - (in.mouseY - h / 2.0f) / ns;
@@ -458,7 +461,7 @@ bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int
         follow_ = false;
     }
     if (in.pressed[VK_OEM_PLUS] || in.pressed[VK_ADD]) scale_ = std::min(6.0f, scale_ * 1.25f);
-    if (in.pressed[VK_OEM_MINUS] || in.pressed[VK_SUBTRACT]) scale_ = std::max(0.04f, scale_ / 1.25f);
+    if (in.pressed[VK_OEM_MINUS] || in.pressed[VK_SUBTRACT]) scale_ = std::max(MIN_SCALE, scale_ / 1.25f);
     if (in.pressed['L']) aerial = !aerial;
     if (in.pressed['F'] || in.pressed[VK_SPACE]) follow_ = true;
     if (in.lClick && overMap) { pressed_ = true; dragging_ = false; pressX_ = in.mouseX; pressY_ = in.mouseY; }
@@ -478,6 +481,8 @@ bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int
             // dichtbij een station: daar teleporteren (startpunt)
             for (const MapPlace& p : places_)
                 if (std::hypot(p.x - tx, p.z - tz) * scale_ < 22) { tx = p.x; tz = p.z; spawn = p.spawn; }
+            for (const MapPoi& p : pois_)
+                if (std::hypot(p.x - tx, p.z - tz) * scale_ < 16) { tx = p.x; tz = p.z; spawn = 0; }
             vehicle = hitMarker(tx, tz);
             if (vehicle >= 0) spawn = 0;
             tele = true;
@@ -517,13 +522,40 @@ bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int
         if (box) text.rect(x0 - 5 * ui, y0 - 2 * ui, tw + 10 * ui, size * 1.25f, {0.0f, 0.13f, 0.43f, 0.92f});
         text.text(x0, y0, s, size, c);
     };
-    for (const MapPlace& p : places_) place(p.name, p.x, p.z - 14 / scale_, 17 * ui, WHITE, true);
+    // bezienswaardigheden: rood vlak met gele M (McDonald's) of oranje vlak met een frietje (cafetaria), naam bij inzoomen
+    for (const MapPoi& p : pois_) {
+        if (scale_ < 0.008f) continue;
+        float sx, sy;
+        toScreen(p.x, p.z, sx, sy);
+        if (sx < mx0 || sx > w || sy < 0 || sy > h) continue;
+        float r = 11 * ui;
+        bool mc = p.kind == 0;
+        text.rect(sx - r - 2 * ui, sy - r - 2 * ui, 2 * r + 4 * ui, 2 * r + 4 * ui, {1, 1, 1, 0.95f});
+        text.rect(sx - r, sy - r, 2 * r, 2 * r, mc ? Color4{0.85f, 0.10f, 0.08f, 1} : Color4{0.95f, 0.55f, 0.10f, 1});
+        if (mc) {
+            float tw = text.measure("M", 20 * ui);
+            text.text(sx - tw / 2, sy - 12 * ui, "M", 20 * ui, {1.0f, 0.80f, 0.05f, 1});
+        } else {  // frietbakje
+            text.rect(sx - 5 * ui, sy - 1 * ui, 10 * ui, 8 * ui, {0.85f, 0.10f, 0.08f, 1});
+            for (int k = 0; k < 4; k++) text.rect(sx - 4 * ui + k * 2.5f * ui, sy - 8 * ui + (k % 2) * 2 * ui, 1.6f * ui, 8 * ui, {1.0f, 0.85f, 0.2f, 1});
+        }
+        if (scale_ > 0.08f) {
+            float fs = 15 * ui, tw = text.measure(p.name, fs);
+            float x0 = sx + r + 6 * ui, y0 = sy - fs * 0.6f;
+            text.rect(x0 - 4 * ui, y0 - 2 * ui, tw + 8 * ui, fs * 1.25f, {1, 1, 1, 0.85f});
+            text.text(x0, y0, p.name, fs, DARKT);
+            used.push_back({sx - r, y0 - 2, x0 + tw + 4, y0 + fs * 1.2f + 2});
+        }
+    }
+    for (const MapPlace& p : places_) place(p.name, p.x, p.z - 14 / scale_, (scale_ < 0.02f ? 14.0f : 17.0f) * ui, WHITE, true);
     Color4 lab = aerial ? Color4{1, 1, 1, 1} : Color4{0.25f, 0.25f, 0.28f, 1};
     for (int pass = 0; pass < 4; pass++)
         for (const Label& l : labels_) {
             if (l.kind != pass) continue;
-            if ((pass == 2 && scale_ < 0.12f) || (pass == 3 && scale_ < 0.45f)) continue;
-            place(l.name, l.x, l.z, (pass == 0 ? 26.0f : pass == 1 ? 21.0f : pass == 2 ? 16.0f : 14.0f) * ui, lab, false);
+            // ver uitgezoomd: eerst buurten, dan wijken, dan dorpen weg; steden blijven (iets kleiner)
+            if ((pass == 1 && scale_ < 0.03f) || (pass == 2 && scale_ < 0.12f) || (pass == 3 && scale_ < 0.45f)) continue;
+            float fsz = (pass == 0 ? (scale_ < 0.02f ? 20.0f : 26.0f) : pass == 1 ? 21.0f : pass == 2 ? 16.0f : 14.0f) * ui;
+            place(l.name, l.x, l.z, fsz, lab, false);
         }
     // treinen bij inzoomen: label
     if (scale_ > 0.25f)
@@ -537,6 +569,8 @@ bool MapView::drawFull(TextRenderer& text, Input& in, const MapContext& ctx, int
         std::string tip = "Klik: hierheen teleporteren";
         for (const MapPlace& p : places_)
             if (std::hypot(p.x - wx, p.z - wz) * scale_ < 22) tip = "Klik: teleporteren naar " + p.name;
+        for (const MapPoi& p : pois_)
+            if (std::hypot(p.x - wx, p.z - wz) * scale_ < 16) tip = "Klik: naar " + p.name;
         int hv = hover_;
         if (hv >= 0 && !ctx.markers[hv].info.empty()) {
             // informatiekaartje: kop, regels "Naam: waarde", klikhint

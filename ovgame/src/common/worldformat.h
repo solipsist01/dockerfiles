@@ -318,6 +318,8 @@ inline bool utInHall(float u, float v, float margin = 0) {
 
 // ---------- Station Best ----------
 constexpr const char* BEST_PAND = "NL.IMBAG.Pand.0753100000002146";  // stationsgebouw (2002); de game bouwt het zelf
+// Cafetaria's Bergeijk (De Eetage, D'n Bol): de game bouwt ze zelf (cafetaria.cpp)
+constexpr const char* CAFETARIA_PANDEN[] = {"NL.IMBAG.Pand.1724100000002262", "NL.IMBAG.Pand.1724100000001917"};
 constexpr const char* MCD_PAND = "NL.IMBAG.Pand.0772100000282691";   // McDonald's Noord Brabantlaan; de game bouwt het zelf (mcdonalds.cpp)
 
 enum LineKind : uint8_t { LINE_RAIL = 0, LINE_PLATFORM = 1 };

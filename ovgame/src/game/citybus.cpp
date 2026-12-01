@@ -488,7 +488,7 @@ void CityBus::updateManual(float dt, bool playerInside) {
     DriveControls c = driverAboard_ ? ctl_ : DriveControls();
     if (!driverAboard_) {
         c.brake = 1;  // niemand aan het stuur: op de rem, deuren open zolang de speler nog binnen is
-        if (std::fabs(v_) < 0.1f) manualDoor_ = playerInside;
+        if (std::fabs(v_) < 0.1f) manualDoor_ = playerInside || freeNear_;
     }
     if (c.doorToggle && std::fabs(v_) < 0.3f) manualDoor_ = !manualDoor_;
     door_ = clampf(door_ + (manualDoor_ ? dt / 1.2f : -dt / 1.5f), 0, 1);
@@ -1107,8 +1107,9 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         }
         if (b.manual_) {
             if (!aboard) b.driverAboard_ = false;
+            b.freeNear_ = b.free_ && std::hypot(b.pose_[0].x - playerPos.x, b.pose_[0].z - playerPos.z) < 25;
             b.updateManual(dt, aboard);
-            if (!aboard && std::fabs(b.v_) < 0.05f) {
+            if (!aboard && std::fabs(b.v_) < 0.05f && !b.free_) {
                 b.outTimer_ += dt;
                 CarPose p = b.pose_[0];
                 if (b.outTimer_ > 20 && std::hypot(p.x - playerPos.x, p.z - playerPos.z) > 150) b.state_ = CityBus::OFFDUTY, b.outTimer_ = 1e9f;
@@ -1315,7 +1316,7 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
     updatePax(dt, clock);
     // bussen die klaar zijn opruimen (niet als de speler erin zit)
     buses_.erase(std::remove_if(buses_.begin(), buses_.end(), [&](const std::unique_ptr<CityBus>& b) {
-                     if (playerVehicle == b.get() || b->state_ != CityBus::OFFDUTY || b->outTimer_ < 60) return false;
+                     if (playerVehicle == b.get() || b->free_ || b->state_ != CityBus::OFFDUTY || b->outTimer_ < 60) return false;
                      if (!b->parked_ && b->block_ >= 0 && b->block_ < (int)blocks_.size()) blocks_[b->block_].done = true;
                      releasePax(b.get());
                      return true;
@@ -1757,6 +1758,40 @@ void BusFleet::collectPeople(std::vector<PersonDraw>& out, Vec3 cam, double cloc
 }
 
 // ============================== dienst rijden (bus) ==============================
+CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
+    auto bus = std::make_unique<CityBus>();
+    CityBus& b = *bus;
+    b.id = nextId_++;
+    b.fleet_ = this;
+    b.model_ = articulated ? &citea18_ : &citea12_;
+    b.free_ = true;
+    b.manual_ = true;
+    b.state_ = CityBus::OFFDUTY;
+    b.trip_ = -1;
+    b.block_ = -1;
+    b.door_ = 0;
+    b.manualDoor_ = false;
+    b.mh_ = heading;
+    const BusSection& f = b.model_->sec[0];
+    Vec3 d(std::sin(heading), 0, std::cos(heading));
+    // midden van de (voor)wagen op p: achteras = midden + axleR (lokale z)
+    b.mR_ = p + d * f.axleR;
+    b.mR2_ = b.mR_ - d * (f.length + (b.model_->articulated ? b.model_->jointGap + b.model_->sec[1].length : 0));
+    b.seatTaken_.assign(b.model_->seats.size(), 0);
+    b.poseFromManual();
+    if (b.model_->articulated)
+        for (int k = 0; k < 20; k++) b.poseFromManual();
+    buses_.push_back(std::move(bus));
+    return &b;
+}
+
+void BusFleet::removeFree(const Vehicle* keep) {
+    for (size_t i = 0; i < buses_.size();) {
+        if (buses_[i]->free_ && buses_[i].get() != keep) buses_.erase(buses_.begin() + i);
+        else i++;
+    }
+}
+
 CityBus* BusFleet::startDuty(int tripIdx, double clock) {
     if (tripIdx < 0 || tripIdx >= (int)trips_.size()) return nullptr;
     clock_ = clock;
@@ -1903,7 +1938,7 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
             world.setModel(m);
             drawMesh(b.model_->sec[c].body);
             if (c == 0) {
-                if (!b.driverAboard_) drawMesh(b.model_->driver);
+                if (!b.driverAboard_ && !b.free_) drawMesh(b.model_->driver);
                 const Vec3& wp = b.model_->wheelPos;
                 world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(-0.45f) * rotZ(-b.steer_ * 7.0f));
                 drawMesh(b.model_->wheel);

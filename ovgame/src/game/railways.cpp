@@ -690,6 +690,37 @@ Vec3 Railways::trackDir(Vec3 p, Vec3 toward) const {
     return out;
 }
 
+bool Railways::followStraight(Vec3 p, Vec3 dir, float maxLen, std::vector<Vec3>& out, float radius) const {
+    out.clear();
+    int cur = nearest(p.x, p.z, p.y);
+    if (cur < 0 || std::hypot(graph_[cur].p.x - p.x, graph_[cur].p.z - p.z) > radius) return false;
+    out.push_back(graph_[cur].p);
+    Vec3 d = normalize(Vec3(dir.x, 0, dir.z));
+    int prev = -1;
+    float len = 0;
+    while (len < maxLen) {
+        int best = -1;
+        float bc = 0.7f;  // hoogstens ~45 graden per stap
+        for (int m : graph_[cur].nb) {
+            if (m == prev) continue;
+            Vec3 e = graph_[m].p - graph_[cur].p;
+            float l = std::hypot(e.x, e.z);
+            if (l < 1e-3f) continue;
+            float c = (e.x * d.x + e.z * d.z) / l + (graph_[m].main ? 0.03f : 0.0f);
+            if (c > bc) { bc = c; best = m; }
+        }
+        if (best < 0) break;
+        Vec3 e = graph_[best].p - graph_[cur].p;
+        float l = std::hypot(e.x, e.z);
+        d = Vec3(e.x / l, 0, e.z / l);
+        len += l;
+        prev = cur;
+        cur = best;
+        out.push_back(graph_[cur].p);
+    }
+    return out.size() >= 2;
+}
+
 bool Railways::search(int start, float dx, float dz, int goal, std::vector<int>& nodes, float maxCost, bool* cut) const {
     if (cut) *cut = false;
     // Dijkstra over gerichte stappen (van -> naar); bochten > 35 graden zijn niet toegestaan (geen terugknikken bij wissels)

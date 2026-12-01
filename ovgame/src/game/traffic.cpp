@@ -1683,6 +1683,83 @@ std::vector<Traffic::DutyOption> Traffic::dutyOptions(double from, double to) co
     return out;
 }
 
+// ---------- eigen treinen (spawnmenu) ----------
+static const int FREE_ID0 = 900000;
+bool Traffic::isFree(const Train* t) { return t && t->service().id >= FREE_ID0; }
+
+std::vector<std::string> Traffic::stockNames() const {
+    std::vector<std::string> out;
+    for (const auto& rs : stock_) out.push_back(rs->product + " " + rs->typeName);
+    return out;
+}
+
+float Traffic::stockLength(int stock) const { return stock >= 0 && stock < (int)stock_.size() ? stock_[stock]->totalLength() : 0; }
+
+Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err) {
+    if (stock < 0 || stock >= (int)stock_.size()) { err = "Onbekend materieel"; return nullptr; }
+    RollingStock* rs = stock_[stock].get();
+    float L = rs->totalLength();
+    std::vector<Vec3> fwd, back;
+    if (!rail.followStraight(p, dir, 40000.0f, fwd) || !rail.followStraight(p, dir * -1.0f, L / 2 + 40.0f, back)) {
+        err = "Hier ligt geen spoor";
+        return nullptr;
+    }
+    std::vector<Vec3> pts(back.rbegin(), back.rend());
+    for (size_t k = 1; k < fwd.size(); k++) pts.push_back(fwd[k]);
+    auto pat = std::make_unique<Pattern>();
+    pat->path.pts = pts;
+    pat->path.build();
+    float backLen = 0;
+    for (size_t k = 1; k < back.size(); k++) backLen += std::hypot(back[k].x - back[k - 1].x, back[k].z - back[k - 1].z);
+    if (backLen < L / 2 + 2 || pat->path.length - backLen < L / 2 + 5) { err = "Te weinig spoor voor deze trein (eindpunt of wissel te dichtbij)"; return nullptr; }
+    for (float d = 0; d <= pat->path.length; d += SAMPLE) pat->samples.push_back(pat->path.pos(d));
+    pat->rs = rs;
+    pat->number = "";
+    pat->dest = "Eigen trein";
+    auto svc = std::make_unique<Service>();
+    svc->id = FREE_ID0 + freeCount_++;
+    svc->rs = rs;
+    svc->number = "";
+    svc->dest = "Eigen trein";
+    svc->path = &pat->path;
+    svc->startAtStop = true;
+    svc->entrySpeed = 0;
+    svc->lineMax = rs->vmax;
+    StopTime st;
+    st.station = "";
+    st.d = backLen;
+    st.arr = st.dep = clock_ + 1e8;  // vertrekt nooit vanzelf
+    svc->stops.push_back(st);
+    Train* t = new Train();
+    t->start(svc.get(), col);
+    int i0 = std::max(0, (int)(t->rear() / SAMPLE) - 1), i1 = std::min((int)pat->samples.size() - 1, (int)(t->front() / SAMPLE) + 2);
+    for (int k = i0; k <= i1; k++)
+        if (conflict(pat->samples[k], nullptr)) { delete t; err = "Hier staat al een trein"; return nullptr; }
+    t->setManual(true, Train::defaultRealism, true);  // geen machinist: blijft staan tot de speler rijdt
+    Run r{t, pat.get(), 0, 0, {}, {}};
+    r.i1 = i1;
+    reserve(r);
+    runs_.push_back(r);
+    active_.push_back(t);
+    freePatterns_.push_back(std::move(pat));
+    freeServices_.push_back(std::move(svc));
+    return t;
+}
+
+void Traffic::removeFree(const Vehicle* keep) {
+    for (size_t i = 0; i < runs_.size();) {
+        Train* t = runs_[i].train;
+        if (isFree(t) && t != keep) {
+            if (onLeave) onLeave(t);
+            active_.erase(std::find(active_.begin(), active_.end(), t));
+            delete t;
+            runs_.erase(runs_.begin() + i);
+        } else {
+            i++;
+        }
+    }
+}
+
 Train* Traffic::trainOf(int serviceId) const {
     for (Train* t : active_)
         if (t->service().id == serviceId) return t;

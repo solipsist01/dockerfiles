@@ -37,6 +37,15 @@ void Train::start(const Service* s, const Collision& col) {
         whistled_ = false;
         computeDoorSide(col);
     }
+    if (s->id >= 900000) {
+        // eigen trein (spawnmenu): stilstaand op vrije baan, deuren dicht, geen haltes; de speler rijdt
+        d_ = s->stops[0].d;
+        v_ = 0;
+        at_ = 0;
+        state_ = RUN;
+        doorOpen_ = 0;
+        opened_ = aired_ = whistled_ = true;
+    }
     snd_ = TrainSoundState();
     snd_.id = s->id;
     snd_.doors = doorOpen_;
@@ -46,7 +55,7 @@ void Train::start(const Service* s, const Collision& col) {
     gangTimer_ = gang_;
     seatLook.assign(rs_->seats.size(), -1);
     seatsFilled = false;
-    if (!s->startAtStop) nextTarget();
+    if (!s->startAtStop || s->id >= 900000) nextTarget();
 }
 
 void Train::nextTarget() {
@@ -293,6 +302,14 @@ bool Train::driverEye(float& lx, float& ly, float& lz) const {
     lx = rs_->cabSign(car) < 0 ? -x : x;
     lz = rs_->cabSign(car) < 0 ? -z : z;
     ly = c.seatTop + 0.80f;
+    return true;
+}
+
+bool Train::entryPoint(Vec3& p) const {
+    if (!isFreeTrain() || driverIn_ || std::fabs(v_) > 0.3f || rs_->cab.deskZ <= 0) return false;
+    int car = leadCar();
+    float z = rs_->cab.seatZ * (rs_->cabSign(car) < 0 ? -1.0f : 1.0f);
+    p = carToWorld(car, rs_->halfW + 0.02f, rs_->floorY + 0.5f, z);
     return true;
 }
 

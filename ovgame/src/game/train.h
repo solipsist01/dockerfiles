@@ -94,6 +94,9 @@ public:
     int driverCar() const override { return leadCar(); }
     void driverStand(float& lx, float& lz) const override;
     bool railVehicle() const override { return true; }
+    // eigen trein (spawnmenu) op vrije baan: van buitenaf instappen bij de cabinedeur
+    bool entryPoint(Vec3& p) const override;
+    bool isFreeTrain() const { return svc_ && svc_->id >= 900000; }
     int leadCar() const { return flipped_ ? rs_->cars - 1 : 0; }
     bool manual() const { return manual_; }
     bool driverIn() const { return driverIn_; }

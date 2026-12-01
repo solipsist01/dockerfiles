@@ -72,6 +72,46 @@ void FoodOrder::buildMenus() {
     add(sb, "Croissant", "Eten", 2.25f);
     add(sb, "Tosti ham kaas", "Eten", 4.95f);
     menus_.push_back(sb);
+    // cafetaria's in Bergeijk (gewone snackbarkaart)
+    for (int k = 0; k < 2; k++) {
+        Menu c{k == 0 ? "De Eetage" : "Cafetaria D'n Bol", {"Friet", "Snacks", "Broodjes & schotels", "Sauzen", "Dranken & ijs"}, {}, k == 0 ? 0.10f : 0.75f, k == 0 ? 0.22f : 0.08f,
+               k == 0 ? 0.45f : 0.06f};
+        float d = k == 0 ? 0.0f : -0.10f;
+        add(c, "Friet klein", "Friet", 2.60f + d);
+        add(c, "Friet middel", "Friet", 3.10f + d);
+        add(c, "Friet groot", "Friet", 3.40f + d);
+        add(c, "Friet speciaal", "Friet", 3.90f + d);
+        add(c, "Friet oorlog", "Friet", 3.90f + d);
+        add(c, "Friet stoofvlees", "Friet", 6.50f + d);
+        add(c, "Kroket", "Snacks", 2.80f + d);
+        add(c, "Frikandel", "Snacks", 2.50f + d);
+        add(c, "Frikandel speciaal", "Snacks", 3.50f + d);
+        add(c, "Frikandel XXL", "Snacks", 4.25f + d);
+        add(c, "Frikandel XXL speciaal", "Snacks", 5.25f + d);
+        add(c, "Kaassouffle", "Snacks", 2.80f + d);
+        add(c, "Bamischijf", "Snacks", 2.80f + d);
+        add(c, "Kipcorn", "Snacks", 3.20f + d);
+        add(c, "Mexicano", "Snacks", 3.25f + d);
+        add(c, "Bitterballen 8 st.", "Snacks", 5.25f + d);
+        add(c, "Gehaktbal", "Snacks", 3.95f + d);
+        add(c, "Broodje kroket", "Broodjes & schotels", 3.75f + d);
+        add(c, "Broodje bal", "Broodjes & schotels", 4.25f + d);
+        add(c, "Broodje shoarma", "Broodjes & schotels", 6.95f + d);
+        add(c, "Schnitzel met friet", "Broodjes & schotels", 12.50f + d);
+        add(c, "Lekkerbek met friet", "Broodjes & schotels", 10.95f + d);
+        add(c, "Mayonaise", "Sauzen", 0.60f);
+        add(c, "Curry", "Sauzen", 0.60f);
+        add(c, "Pindasaus", "Sauzen", 0.75f);
+        add(c, "Joppiesaus", "Sauzen", 0.75f);
+        add(c, "Knoflooksaus", "Sauzen", 0.75f);
+        add(c, "Coca-Cola", "Dranken & ijs", 2.50f);
+        add(c, "Fanta", "Dranken & ijs", 2.50f);
+        add(c, "Chocomel", "Dranken & ijs", 2.50f);
+        add(c, "Spa rood", "Dranken & ijs", 2.25f);
+        add(c, "Softijs", "Dranken & ijs", 2.25f);
+        add(c, "Milkshake", "Dranken & ijs", 3.50f);
+        menus_.push_back(c);
+    }
 }
 
 const FoodOrder::Menu* FoodOrder::menu(const std::string& shop) const {

@@ -12,6 +12,7 @@
 class FoodOrder {
 public:
     void setCounters(const std::vector<FoodCounter>& c) { counters_ = c; }
+    const std::vector<FoodCounter>& counters() const { return counters_; }
     // per frame (lopend, niet in een voertuig): melding bij een balie; E opent het scherm / haalt op, F eet
     std::string update(float dt, Vec3 pos, Vec3 fwd, const Input& in, bool walking);
     bool uiOpen() const { return ui_.open; }
