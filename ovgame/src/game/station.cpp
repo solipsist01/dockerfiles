@@ -149,7 +149,7 @@ struct SB {
 // Winkelunit: rechthoek (lokaal) met open pui aan zijde 'front' (0: u0, 1: u1, 2: v0, 3: v1)
 struct ShopStyle { Vec3 bg, fg, floor, accent; };
 
-void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, float F) {
+void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, float F, bool furnish = true) {
     const float H = 3.4f;
     // vloer en plafond (lichtpanelen)
     s.flat(r, F + 0.01f, st.floor, EX_PLAIN, true);
@@ -212,7 +212,8 @@ void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, 
     float sh = std::min(0.48f, (width - 0.6f) / sr.aspect);
     SignAtlas::quad(s.op, sr, s.P(fu, fv, F + 3.1f), right, sh, false);
     (void)out;
-    // inrichting: toonbank en schappen tegen de achterwand
+    // inrichting: toonbank en schappen tegen de achterwand (eigen inrichting: furnishShop)
+    if (!furnish) return;
     float cu = (r.u0 + r.u1) / 2, cv = (r.v0 + r.v1) / 2;
     float du = r.u1 - r.u0, dv = r.v1 - r.v0;
     if (front == 0 || front == 1) {
@@ -229,6 +230,281 @@ void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, 
         for (int k = 0; k < 4; k++)
             s.box(r.u0 + 0.5f, r.u1 - 0.5f, back - 0.25f, back + 0.25f, F + 0.3f + k * 0.5f, F + 0.36f + k * 0.5f, k % 2 ? st.bg : st.accent);
         s.lightBox(r.u0 + 0.6f, r.u1 - 0.6f, back - 0.26f, back + 0.26f, F + 2.3f, F + 2.5f, Vec3(0.9f, 0.85f, 0.7f));
+    }
+}
+
+
+
+// ---------- beeldmerken op de gevelband en binnen ----------
+// vlakke figuren in het verticale vlak door c, met 'right' horizontaal en n = voorkant
+void fan(MeshBuilder& mb, Vec3 c, Vec3 right, Vec3 n, const std::vector<std::pair<float, float>>& pts, Vec3 col, float ex) {
+    uint32_t ic = mb.vert(c, n, col, ex);
+    std::vector<uint32_t> ids;
+    for (auto& p : pts) ids.push_back(mb.vert(c + right * p.first + Vec3(0, p.second, 0), n, col, ex));
+    for (size_t k = 0; k + 1 < ids.size(); k++) mb.i.insert(mb.i.end(), {ic, ids[k], ids[k + 1]});
+}
+std::vector<std::pair<float, float>> ellipse(float rx, float ry, float a0, float a1, int n) {
+    std::vector<std::pair<float, float>> out;
+    for (int k = 0; k <= n; k++) {
+        float a = a0 + (a1 - a0) * k / n;
+        out.push_back({rx * std::cos(a), ry * std::sin(a)});
+    }
+    return out;
+}
+// h = totale hoogte van het merk; geeft de breedte terug
+float shopEmblem(SB& s, const std::string& name, Vec3 c, Vec3 right, Vec3 n, float h) {
+    MeshBuilder& mb = s.op;
+    Vec3 off = n * 0.01f;
+    if (name == "Burger King") {
+        // broodje: twee helften (bruinoranje) met de naam in rood ertussen
+        const Vec3 BUN(0.95f, 0.62f, 0.22f), REDT(0.85f, 0.15f, 0.07f);
+        float w = h * 1.25f;
+        fan(mb, c + Vec3(0, h * 0.12f, 0) + off, right, n, ellipse(w / 2, h * 0.38f, 0.0f, PI, 24), BUN, EX_PLAIN);
+        fan(mb, c - Vec3(0, h * 0.12f, 0) + off, right, n, ellipse(w / 2, h * 0.38f, PI, 2 * PI, 24), BUN, EX_PLAIN);
+        SignRect r1 = s.atlas.add("BURGER", Vec3(1.0f, 0.97f, 0.9f), REDT, 64, true, 0.05f);
+        SignRect r2 = s.atlas.add("KING", Vec3(1.0f, 0.97f, 0.9f), REDT, 64, true, 0.05f);
+        SignAtlas::quad(mb, r1, c + Vec3(0, h * 0.11f, 0) + off * 2, right, h * 0.2f, false);
+        SignAtlas::quad(mb, r2, c - Vec3(0, h * 0.11f, 0) + off * 2, right, h * 0.2f, false);
+        return w;
+    }
+    if (name == "Starbucks") {
+        // rond groen embleem met witte ring, de naam en een ster in het midden
+        const Vec3 GRN(0.0f, 0.40f, 0.25f), WH(1, 1, 1);
+        float R = h / 2;
+        fan(mb, c + off, right, n, ellipse(R, R, 0, 2 * PI, 40), GRN, EX_PLAIN);
+        fan(mb, c + off * 2, right, n, ellipse(R * 0.86f, R * 0.86f, 0, 2 * PI, 40), WH, EX_PLAIN);
+        fan(mb, c + off * 3, right, n, ellipse(R * 0.8f, R * 0.8f, 0, 2 * PI, 40), GRN, EX_PLAIN);
+        std::vector<std::pair<float, float>> star;
+        for (int k = 0; k <= 10; k++) {
+            float a = PI / 2 + k * PI / 5, rr = (k % 2 ? 0.4f : 1.0f) * R * 0.38f;
+            star.push_back({rr * std::cos(a), rr * std::sin(a)});
+        }
+        fan(mb, c + off * 4 - Vec3(0, R * 0.12f, 0), right, n, star, WH, EX_PLAIN);
+        SignRect r = s.atlas.add("STARBUCKS", GRN, WH, 64, true, 0.05f);
+        SignAtlas::quad(mb, r, c + Vec3(0, R * 0.48f, 0) + off * 4, right, R * 0.22f, false);
+        return h;
+    }
+    if (name == "Smullers") {
+        // rode ovaal met gele rand en de naam in geel
+        const Vec3 YEL(1.0f, 0.82f, 0.05f), RED(0.82f, 0.06f, 0.05f);
+        float w = h * 2.4f;
+        fan(mb, c + off, right, n, ellipse(w / 2, h / 2, 0, 2 * PI, 40), YEL, EX_PLAIN);
+        fan(mb, c + off * 2, right, n, ellipse(w / 2 - h * 0.08f, h / 2 - h * 0.08f, 0, 2 * PI, 40), RED, EX_PLAIN);
+        SignRect r = s.atlas.add("Smullers", RED, YEL, 72, true, 0.05f);
+        SignAtlas::quad(mb, r, c + off * 3, right, h * 0.55f, false);
+        return w;
+    }
+    return 0;
+}
+
+// ---------- eigen inrichting: Smullers, Burger King, Starbucks ----------
+inline float cv0Smul(const Rect& r) { return r.v0 + 6.6f; }
+// east: pui op r.u0 (binnen = +u), west: pui op r.u1 (binnen = -u). Alleen tekst, geen logo's.
+void furnishShop(SB& s, const std::string& name, Rect r, float F) {
+    const float H = 3.4f;
+    {   // beeldmerk op de gevelband, links naast de naam, en groot binnen op de achterwand
+        bool west = name == "Starbucks";
+        float fu = west ? r.u1 + 0.13f : r.u0 - 0.13f;
+        Vec3 n = west ? s.U : s.U * -1.0f, right = west ? s.V : s.V * -1.0f;
+        float eh = 0.56f;
+        float ev = west ? r.v0 + 0.55f : r.v1 - 0.55f;  // links (vanuit de passage gezien)
+        if (name == "Smullers") ev = west ? r.v0 + 0.9f : r.v1 - 0.9f;
+        shopEmblem(s, name, s.P(fu, ev, F + 3.1f), right, n, eh);
+    }
+    auto label = [&](const std::string& t, Vec3 bg, Vec3 fg, float u, float v, float y, Vec3 right, float h, int px = 56) {
+        SignRect sr = s.atlas.add(t, bg, fg, px, true, 0.2f);
+        SignAtlas::quad(s.op, sr, s.P(u, v, y), right, h, false);
+    };
+    auto pendant = [&](float u, float v, float y, Vec3 c) {
+        s.op.tube(s.P(u, v, F + H), s.P(u, v, y + 0.25f), 0.008f, 4, Vec3(0.1f, 0.1f, 0.1f), EX_PLAIN);
+        s.box(u - 0.17f, u + 0.17f, v - 0.17f, v + 0.17f, y + 0.08f, y + 0.25f, Vec3(0.12f, 0.12f, 0.12f));
+        s.lightBox(u - 0.13f, u + 0.13f, v - 0.13f, v + 0.13f, y, y + 0.08f, c);
+    };
+    auto chair = [&](float u, float v, float faceU, float faceV, Vec3 c) {  // stoel met rugleuning tegenover de kijkrichting
+        s.box(u - 0.21f, u + 0.21f, v - 0.21f, v + 0.21f, F + 0.43f, F + 0.48f, c);
+        float bu = u - faceU * 0.19f, bv = v - faceV * 0.19f;
+        if (std::fabs(faceU) > 0.5f) s.box(bu - 0.025f, bu + 0.025f, v - 0.21f, v + 0.21f, F + 0.48f, F + 0.95f, c * 0.85f);
+        else s.box(u - 0.21f, u + 0.21f, bv - 0.025f, bv + 0.025f, F + 0.48f, F + 0.95f, c * 0.85f);
+        for (int a = -1; a <= 1; a += 2)
+            for (int b = -1; b <= 1; b += 2) s.box(u + a * 0.18f - 0.015f, u + a * 0.18f + 0.015f, v + b * 0.18f - 0.015f, v + b * 0.18f + 0.015f, F, F + 0.43f, Vec3(0.1f, 0.1f, 0.1f));
+    };
+    auto table = [&](float u, float v, float hu, float hv, float h, Vec3 top) {
+        s.box(u - hu, u + hu, v - hv, v + hv, F + h - 0.04f, F + h, top, EX_PLAIN, true);
+        s.box(u - 0.04f, u + 0.04f, v - 0.04f, v + 0.04f, F, F + h - 0.04f, Vec3(0.12f, 0.12f, 0.12f));
+        s.box(u - 0.25f, u + 0.25f, v - 0.25f, v + 0.25f, F, F + 0.03f, Vec3(0.12f, 0.12f, 0.12f));
+    };
+    const Vec3 STEEL(0.70f, 0.71f, 0.72f), DARK(0.10f, 0.10f, 0.11f), WARM(1.0f, 0.86f, 0.62f);
+    const Vec3 rightEast = s.V * -1.0f, rightWest = s.V;  // tekst leesbaar vanuit de passage
+    if (name == "Smullers") {
+        const Vec3 YEL(0.98f, 0.78f, 0.05f), RED(0.80f, 0.06f, 0.05f), WHITE(0.95f, 0.95f, 0.93f);
+        float u0 = r.u0, ub = r.u0 + 9.5f;
+        // rood-wit geblokte vloer
+        for (float u = u0; u < ub - 0.01f; u += 0.6f)
+            for (float v = r.v0; v < r.v1 - 0.01f; v += 0.6f) {
+                int k = (int)std::round((u - u0) / 0.6f) + (int)std::round((v - r.v0) / 0.6f);
+                if (k % 2) s.flat({u, std::min(u + 0.6f, ub), v, std::min(v + 0.6f, r.v1)}, F + 0.015f, RED * 0.85f, EX_PLAIN, true);
+            }
+        // achterwand (personeel/keuken erachter), gele band en rode streep op de zijwanden
+        s.box(ub, ub + 0.2f, r.v0, r.v1, F, F + H, WHITE, EX_PLAIN, true);
+        for (float v : {r.v0 + 0.02f, r.v1 - 0.02f}) {
+            s.box(u0 + 0.3f, ub, v - 0.02f, v + 0.02f, F + 1.0f, F + 2.5f, YEL);
+            s.box(u0 + 0.3f, ub, v - 0.025f, v + 0.025f, F + 2.5f, F + 2.7f, RED);
+        }
+        // snackmuur: lichtgevende loketjes met snacks achter glas, rvs omlijsting
+        float wv0 = r.v0 + 0.5f, wv1 = r.v0 + 5.9f;
+        s.box(ub - 0.5f, ub, wv0 - 0.12f, wv1 + 0.12f, F, F + 2.45f, STEEL, EX_PLAIN, true);
+        const int COLS = 12, ROWS = 5;
+        float cw = (wv1 - wv0) / COLS, ch = 0.34f;
+        const Vec3 SNACK[4] = {Vec3(0.55f, 0.30f, 0.12f), Vec3(0.45f, 0.22f, 0.10f), Vec3(0.85f, 0.65f, 0.35f), Vec3(0.62f, 0.38f, 0.16f)};
+        for (int c = 0; c < COLS; c++)
+            for (int rw = 0; rw < ROWS; rw++) {
+                float v = wv0 + (c + 0.5f) * cw, y = F + 0.55f + rw * (ch + 0.05f);
+                s.lightBox(ub - 0.52f, ub - 0.505f, v - cw * 0.42f, v + cw * 0.42f, y, y + ch, WARM * 0.75f);
+                s.box(ub - 0.535f, ub - 0.52f, v - cw * 0.3f, v + cw * 0.3f, y + 0.08f, y + 0.16f, SNACK[(c * 3 + rw) % 4]);   // snack achter het glas
+                s.box(ub - 0.54f, ub - 0.525f, v - cw * 0.06f, v + cw * 0.06f, y + ch - 0.06f, y + ch - 0.03f, DARK);        // knopje
+            }
+        label("Uit de muur", RED, WHITE, ub - 0.53f, (wv0 + wv1) / 2, F + 2.62f, rightEast, 0.24f);
+        shopEmblem(s, "Smullers", s.P(ub - 0.02f, (cv0Smul(r) + r.v1) / 2, F + 2.95f), rightEast, s.U * -1.0f, 0.55f);
+        // toonbank met frituren, frietwarmer en kassa
+        float cv0 = r.v0 + 6.6f, cv1 = r.v1 - 0.5f, cu = r.u0 + 5.6f;
+        s.box(cu, cu + 0.75f, cv0, cv1, F, F + 1.0f, RED, EX_PLAIN, true);
+        s.box(cu - 0.05f, cu + 0.8f, cv0 - 0.05f, cv1 + 0.05f, F + 1.0f, F + 1.05f, STEEL);
+        s.lightBox(cu + 0.1f, cu + 0.7f, cv0 + 0.3f, cv0 + 1.3f, F + 1.05f, F + 1.3f, WARM);  // frietwarmer
+        s.box(cu + 0.2f, cu + 0.45f, cv1 - 0.8f, cv1 - 0.4f, F + 1.05f, F + 1.32f, DARK);       // kassa
+        s.box(ub - 0.8f, ub, cv0, cv1, F, F + 0.95f, STEEL, EX_PLAIN, true);                      // frituren
+        for (float v = cv0 + 0.2f; v < cv1 - 0.6f; v += 0.7f) s.box(ub - 0.7f, ub - 0.1f, v, v + 0.55f, F + 0.95f, F + 0.97f, Vec3(0.55f, 0.42f, 0.12f));
+        s.box(ub - 0.9f, ub, cv0, cv1, F + 2.1f, F + 2.5f, STEEL);                                // afzuigkap
+        // menubord boven de toonbank
+        float mv = (cv0 + cv1) / 2;
+        s.box(cu + 0.7f, cu + 0.76f, cv0 + 0.2f, cv1 - 0.2f, F + 2.05f, F + 3.05f, DARK);
+        label("Smullers", DARK, YEL, cu + 0.68f, mv, F + 2.88f, rightEast, 0.22f);
+        const char* items[] = {"Patat  2,75", "Kroket  2,95", "Frikandel  2,75", "Kaassouffle  2,95", "Bamischijf  2,95", "Patat speciaal  3,75"};
+        for (int k = 0; k < 6; k++)
+            label(items[k], DARK, WHITE, cu + 0.68f, mv + (k % 2 ? -1.0f : 1.0f) * 0.0f + ((k % 2) ? 1.0f : -1.0f) * 0.9f, F + 2.62f - (k / 2) * 0.2f, rightEast, 0.14f, 40);
+        // statafels
+        for (float v : {r.v0 + 1.6f, r.v0 + 4.0f})
+            for (float u : {u0 + 1.8f, u0 + 3.8f}) {
+                table(u, v, 0.35f, 0.35f, 1.08f, WHITE);
+                s.addBoxCollision(u - 0.1f, u + 0.1f, v - 0.1f, v + 0.1f, F, F + 1.1f);
+            }
+        for (float u = u0 + 1.5f; u < ub - 0.5f; u += 2.5f) pendant(u, r.v0 + 3.0f, F + 2.5f, WARM);
+    } else if (name == "Burger King") {
+        const Vec3 ORANGE(0.93f, 0.45f, 0.08f), BROWN(0.30f, 0.17f, 0.08f), CREAM(0.96f, 0.90f, 0.78f), REDB(0.72f, 0.12f, 0.06f);
+        float u0 = r.u0, ub = r.u0 + 12.0f;
+        s.flat({u0, ub, r.v0, r.v1}, F + 0.015f, Vec3(0.24f, 0.18f, 0.14f), EX_PLAIN, true);   // donkere tegelvloer
+        s.box(ub, ub + 0.2f, r.v0, r.v1, F, F + H, CREAM, EX_PLAIN, true);
+        shopEmblem(s, "Burger King", s.P(ub - 0.02f, r.v1 - 1.2f, F + 2.0f), rightEast, s.U * -1.0f, 1.0f);
+        shopEmblem(s, "Burger King", s.P(r.u0 + 3.0f, r.v1 - 0.06f, F + 1.8f), s.U, s.V * -1.0f, 0.8f);  // op de wand bij de bank
+        for (float v : {r.v0 + 0.02f, r.v1 - 0.02f}) {  // houten lambrisering en oranje band
+            s.box(u0 + 0.3f, ub, v - 0.025f, v + 0.025f, F, F + 1.2f, BROWN);
+            s.box(u0 + 0.3f, ub, v - 0.02f, v + 0.02f, F + 2.4f, F + 2.6f, ORANGE);
+        }
+        // bestelbalie met drie kassa's
+        float cu = u0 + 7.6f, cv0 = r.v0 + 0.8f, cv1 = r.v1 - 2.0f;
+        s.box(cu, cu + 0.8f, cv0, cv1, F, F + 1.05f, BROWN, EX_PLAIN, true);
+        s.box(cu - 0.05f, cu + 0.85f, cv0 - 0.05f, cv1 + 0.05f, F + 1.05f, F + 1.1f, CREAM);
+        s.box(cu - 0.01f, cu, cv0, cv1, F + 0.75f, F + 0.95f, ORANGE);
+        for (int k = 0; k < 3; k++) {
+            float v = cv0 + (cv1 - cv0) * (k + 0.5f) / 3;
+            s.box(cu + 0.25f, cu + 0.5f, v - 0.2f, v + 0.2f, F + 1.1f, F + 1.15f, DARK);
+            s.box(cu + 0.3f, cu + 0.34f, v - 0.18f, v + 0.18f, F + 1.15f, F + 1.42f, DARK);
+            s.lightBox(cu + 0.29f, cu + 0.3f, v - 0.15f, v + 0.15f, F + 1.18f, F + 1.39f, Vec3(0.3f, 0.5f, 0.8f));
+        }
+        // keuken: werkbanken, frituren, grill (broiler), frisdrank
+        s.box(ub - 0.9f, ub, r.v0 + 0.5f, r.v1 - 0.5f, F, F + 0.92f, STEEL, EX_PLAIN, true);
+        s.box(ub - 1.0f, ub, r.v0 + 1.0f, r.v0 + 3.4f, F + 0.92f, F + 1.7f, DARK);                   // broiler
+        s.lightBox(ub - 1.01f, ub - 0.99f, r.v0 + 1.2f, r.v0 + 3.2f, F + 1.15f, F + 1.3f, ORANGE);
+        for (float v = r.v0 + 4.0f; v < r.v0 + 6.4f; v += 0.8f) s.box(ub - 0.8f, ub - 0.1f, v, v + 0.65f, F + 0.92f, F + 0.95f, Vec3(0.55f, 0.42f, 0.12f));
+        s.box(ub - 0.6f, ub, r.v1 - 1.8f, r.v1 - 0.5f, F + 0.92f, F + 1.6f, STEEL);                   // frisdrank
+        for (int k = 0; k < 4; k++) s.box(ub - 0.62f, ub - 0.6f, r.v1 - 1.7f + k * 0.3f, r.v1 - 1.5f + k * 0.3f, F + 1.2f, F + 1.45f, k % 2 ? REDB : DARK);
+        s.box(ub - 1.0f, ub, r.v0 + 0.5f, r.v1 - 0.5f, F + 2.2f, F + 2.6f, STEEL);                    // afzuigkap
+        for (float v = r.v0 + 1.0f; v < r.v1 - 1.0f; v += 1.6f) s.box(cu + 1.4f, cu + 1.5f, v, v + 1.2f, F + 1.5f, F + 1.55f, STEEL);  // warmhoudrail
+        // menuschermen boven de balie
+        const char* menu[3][4] = {{"Whopper  6,49", "Whopper Menu  10,49", "Double Whopper  8,49", "Bacon King  9,29"},
+                                  {"Long Chicken  6,79", "Crispy Chicken  5,99", "Chicken Nuggets 9st  6,49", "Veggie Whopper  6,49"},
+                                  {"King Fries  3,49", "Onion Rings  3,99", "Sundae  2,99", "Coca-Cola  3,29"}};
+        for (int k = 0; k < 3; k++) {
+            float v0 = cv0 + (cv1 - cv0) * k / 3 + 0.1f, v1 = cv0 + (cv1 - cv0) * (k + 1) / 3 - 0.1f, vm = (v0 + v1) / 2;
+            s.box(cu + 0.8f, cu + 0.86f, v0, v1, F + 2.0f, F + 3.1f, DARK);
+            int kk = 2 - k;  // vanuit het restaurant gezien van links naar rechts: Burgers, Kip & veggie, Bijgerechten
+            label(kk == 0 ? "Burgers" : kk == 1 ? "Kip & veggie" : "Bijgerechten", DARK, ORANGE, cu + 0.78f, vm, F + 2.92f, rightEast, 0.17f, 48);
+            for (int i = 0; i < 4; i++) label(menu[kk][i], DARK, CREAM, cu + 0.78f, vm, F + 2.68f - i * 0.17f, rightEast, 0.12f, 40);
+        }
+        // bestelzuilen langs de zijwand (scherm naar +v)
+        for (int k = 0; k < 3; k++) {
+            float u = u0 + 3.0f + k * 1.3f, v = r.v0 + 0.35f;
+            s.box(u - 0.3f, u + 0.3f, v - 0.2f, v + 0.05f, F, F + 1.9f, CREAM, EX_PLAIN, true);
+            s.lightBox(u - 0.25f, u + 0.25f, v + 0.05f, v + 0.07f, F + 1.0f, F + 1.8f, Vec3(0.25f, 0.25f, 0.3f));
+            label("Bestel hier", Vec3(0.25f, 0.25f, 0.3f), CREAM, u, v + 0.08f, F + 1.6f, s.U, 0.1f, 40);
+        }
+        // zitje: tafels met stoelen, bank langs de andere zijwand
+        for (float u : {u0 + 1.6f, u0 + 4.4f})
+            for (float v : {r.v0 + 3.6f, r.v0 + 6.2f}) {
+                table(u, v, 0.4f, 0.35f, 0.75f, CREAM);
+                chair(u - 0.65f, v, 1, 0, ORANGE);
+                chair(u + 0.65f, v, -1, 0, ORANGE);
+            }
+        s.box(u0 + 0.8f, u0 + 6.6f, r.v1 - 0.6f, r.v1 - 0.05f, F, F + 0.45f, BROWN, EX_PLAIN, true);   // bank
+        s.box(u0 + 0.8f, u0 + 6.6f, r.v1 - 0.15f, r.v1 - 0.05f, F + 0.45f, F + 1.1f, REDB);
+        for (float u : {u0 + 1.8f, u0 + 4.6f}) table(u, r.v1 - 1.2f, 0.45f, 0.35f, 0.75f, CREAM);
+        for (float u = u0 + 1.5f; u < u0 + 7.0f; u += 1.4f) pendant(u, r.v0 + 4.9f, F + 2.4f, WARM);
+    } else if (name == "Starbucks") {
+        const Vec3 GREENB(0.0f, 0.30f, 0.20f), WOOD2(0.45f, 0.30f, 0.18f), WOODL(0.62f, 0.45f, 0.28f), CREAM(0.93f, 0.89f, 0.80f), LEATHER(0.30f, 0.16f, 0.09f);
+        float ub = r.u0, uf = r.u1;  // achterwand op u0, pui op u1
+        s.flat({ub, uf, r.v0, r.v1}, F + 0.015f, WOODL, EX_PLAIN, true);  // houten vloer
+        for (float v = r.v0 + 0.2f; v < r.v1; v += 0.2f) s.flat({ub, uf, v - 0.005f, v + 0.005f}, F + 0.017f, WOOD2, EX_PLAIN, false);
+        for (float v : {r.v0 + 0.02f, r.v1 - 0.02f}) s.box(ub, uf - 0.3f, v - 0.025f, v + 0.025f, F, F + 2.4f, WOOD2);  // houten wanden
+        s.box(ub + 0.02f, ub + 0.06f, r.v0, r.v1, F, F + 2.4f, WOOD2);
+        // bar met espressomachines en kassa
+        float cu = ub + 1.6f, cv0 = r.v0 + 0.5f, cv1 = r.v1 - 1.7f;
+        s.box(cu, cu + 0.7f, cv0, cv1, F, F + 1.0f, WOOD2, EX_PLAIN, true);
+        s.box(cu - 0.03f, cu + 0.73f, cv0 - 0.03f, cv1 + 0.03f, F + 1.0f, F + 1.05f, Vec3(0.2f, 0.2f, 0.2f));
+        for (float v : {cv0 + 0.5f, cv0 + 1.4f}) {
+            s.box(cu + 0.1f, cu + 0.55f, v - 0.35f, v + 0.35f, F + 1.05f, F + 1.5f, STEEL);
+            s.box(cu + 0.12f, cu + 0.2f, v - 0.25f, v + 0.25f, F + 1.15f, F + 1.2f, DARK);  // uitloop
+        }
+        s.box(cu + 0.2f, cu + 0.45f, cv1 - 0.6f, cv1 - 0.2f, F + 1.05f, F + 1.32f, DARK);  // kassa
+        // gebakvitrine (verlicht glas) aan het eind van de bar
+        s.box(cu, cu + 0.7f, cv1 + 0.05f, r.v1 - 0.6f, F, F + 0.85f, WOOD2, EX_PLAIN, true);
+        s.glassBox(cu, cu + 0.7f, cv1 + 0.05f, r.v1 - 0.6f, F + 0.85f, F + 1.35f, false);
+        s.lightBox(cu + 0.05f, cu + 0.65f, cv1 + 0.1f, r.v1 - 0.65f, F + 1.3f, F + 1.33f, WARM);
+        const Vec3 CAKE[4] = {Vec3(0.55f, 0.32f, 0.15f), Vec3(0.92f, 0.82f, 0.6f), Vec3(0.75f, 0.25f, 0.3f), Vec3(0.85f, 0.6f, 0.25f)};
+        for (int k = 0; k < 6; k++) {
+            float v = cv1 + 0.2f + (k % 3) * 0.3f, u = cu + 0.15f + (k / 3) * 0.35f;
+            s.box(u, u + 0.18f, v, v + 0.18f, F + 0.88f, F + 0.96f, CAKE[k % 4]);
+        }
+        // menuborden (groen) en een schap met mokken op de achterwand
+        for (int k = 0; k < 2; k++) {
+            float v0 = r.v0 + 0.6f + k * 2.3f, v1 = v0 + 2.1f, vm = (v0 + v1) / 2;
+            s.box(ub + 0.06f, ub + 0.1f, v0, v1, F + 1.9f, F + 3.0f, GREENB);
+            const char* m[2][4] = {{"Caffe Latte  3,95", "Cappuccino  3,85", "Flat White  4,15", "Americano  3,25"},
+                                   {"Caramel Macchiato  4,75", "Frappuccino  5,25", "Chai Tea Latte  4,45", "Hot Chocolate  3,95"}};
+            label(k == 0 ? "Espresso" : "Specials", GREENB, CREAM, ub + 0.11f, vm, F + 2.82f, rightWest, 0.16f, 48);
+            for (int i = 0; i < 4; i++) label(m[k][i], GREENB, CREAM, ub + 0.11f, vm, F + 2.6f - i * 0.17f, rightWest, 0.12f, 40);
+        }
+        s.box(ub + 0.06f, ub + 0.35f, r.v1 - 1.6f, r.v1 - 0.3f, F + 1.5f, F + 1.53f, WOOD2);
+        shopEmblem(s, "Starbucks", s.P(ub + 0.07f, r.v1 - 0.95f, F + 2.45f), rightWest, s.U, 0.85f);
+        for (int k = 0; k < 5; k++) {
+            float v = r.v1 - 1.5f + k * 0.24f;
+            s.op.tube(s.P(ub + 0.2f, v, F + 1.53f), s.P(ub + 0.2f, v, F + 1.66f), 0.045f, 8, k % 2 ? CREAM : GREENB, EX_PLAIN);
+        }
+        // zitje: twee tafeltjes met stoelen en twee leren fauteuils
+        for (float v : {r.v0 + 1.0f, r.v0 + 2.7f}) {
+            float u = uf - 1.5f;
+            table(u, v, 0.32f, 0.32f, 0.74f, WOOD2);
+            chair(u - 0.55f, v, 1, 0, Vec3(0.2f, 0.2f, 0.2f));
+            chair(u + 0.55f, v, -1, 0, Vec3(0.2f, 0.2f, 0.2f));
+        }
+        for (float u : {uf - 2.4f, uf - 0.9f}) {
+            float face = u < uf - 1.5f ? 1.0f : -1.0f;
+            s.box(u - 0.4f, u + 0.4f, r.v1 - 1.3f, r.v1 - 0.5f, F, F + 0.42f, LEATHER, EX_PLAIN, true);
+            float bu = u - face * 0.32f;
+            s.box(bu - 0.08f, bu + 0.08f, r.v1 - 1.3f, r.v1 - 0.5f, F + 0.42f, F + 0.9f, LEATHER * 0.9f);
+            for (float vv : {r.v1 - 1.3f, r.v1 - 0.58f}) s.box(u - 0.4f, u + 0.4f, vv, vv + 0.08f, F + 0.42f, F + 0.62f, LEATHER * 0.9f);
+        }
+        table(uf - 1.65f, r.v1 - 0.9f, 0.25f, 0.25f, 0.45f, WOOD2);
+        for (float v = r.v0 + 1.0f; v < r.v1 - 0.5f; v += 1.6f) pendant(uf - 1.5f, v, F + 2.3f, WARM);
+        for (float v = cv0 + 0.4f; v < cv1; v += 1.2f) pendant(cu + 0.35f, v, F + 2.2f, WARM);
     }
 }
 
@@ -875,7 +1151,8 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     const Vec3 W(1, 1, 1);
     // passage, westzijde (achter de wand: u < -17)
     buildShop(s, "Coffee Fellows", {-23.0f, PASSAGE_U0, -27, -20}, 1, style(Vec3(0.22f, 0.13f, 0.08f), W), F);
-    buildShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.0f, 0.38f, 0.24f), W), F);  // (voorheen Julia's)
+    buildShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.0f, 0.38f, 0.24f), W), F, false);  // (voorheen Julia's)
+    furnishShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, F);
     // passage, oostzijde: pui op FRONT_U (begin van de roltrappen), diep tot de achterwand op u 22; winkels die over een
     // trapopening zouden vallen schuiven ernaast (Etos zit direct naast de trap naar spoor 3/4, zoals op de foto's)
     {
@@ -898,7 +1175,15 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
                     if (mid < om) { e.v1 = o.v0 - 0.1f; e.v0 = e.v1 - w; }
                     else { e.v0 = o.v1 + 0.1f; e.v1 = e.v0 + w; }
                 }
-            buildShop(s, e.name, {FRONT_U, PASSAGE_U1, e.v0, e.v1}, 0, e.st, F);
+            std::string nm = e.name;
+            if (nm == "Smullers" || nm == "Burger King") {
+                // samen de hele strook tussen de trap naar spoor 5|6 en het einde van de passage
+                float a = openings.back().v1 + 0.1f, b2 = PASSAGE_V1 - 0.2f, mid = a + (b2 - a) * 0.45f;
+                if (nm == "Smullers") { e.v0 = a; e.v1 = mid; } else { e.v0 = mid; e.v1 = b2; }
+            }
+            bool own = nm == "Smullers" || nm == "Burger King";
+            buildShop(s, e.name, {FRONT_U, PASSAGE_U1, e.v0, e.v1}, 0, e.st, F, !own);
+            if (own) furnishShop(s, nm, {FRONT_U, PASSAGE_U1, e.v0, e.v1}, F);
             taken.push_back({e.v0, e.v1});
         }
         // dichte puidelen (wandpanelen) waar geen winkel of trap is
