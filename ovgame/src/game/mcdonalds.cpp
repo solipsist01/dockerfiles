@@ -34,6 +34,34 @@ const float WA0 = -22.8f, WB0 = -8.0f, WB1 = -3.8f;                 // vleugel (
 const float VA0 = 0.1f, VA1 = 3.6f, VB1 = 9.6f;                     // entreeportaal
 const float DOOR0 = 0.8f, DOOR1 = 2.8f;                             // schuifdeuren (a)
 const float CNT_A = -6.4f;                                          // voorkant toonbank
+// Gouden bogen (de "M"): twee hoge bogen die in het midden samenkomen, als vlakke band in het vlak (right, up).
+// c = midden onderaan, w = totale breedte, hgt = hoogte, t = banddikte; voorkant kijkt naar n.
+void goldenArches(MeshBuilder& mb, Vec3 c, Vec3 right, Vec3 up, Vec3 n, float w, float hgt, Vec3 col, float ex, bool twoSided) {
+    float t = w * 0.13f;
+    for (int arch = 0; arch < 2; arch++) {
+        float cx = (arch == 0 ? -0.25f : 0.25f) * w, half = w * 0.25f - t * 0.5f;
+        const int N = 28;
+        Vec3 prevL, prevR;
+        for (int k = 0; k <= N; k++) {
+            float u = -1.0f + 2.0f * k / N;
+            float x = cx + u * half;
+            // spitse parabool: steile poten, ronde top
+            float y = hgt * (1.0f - std::pow(std::fabs(u), 2.2f));
+            float dydu = -hgt * 2.2f * std::pow(std::fabs(u), 1.2f) * (u < 0 ? -1.0f : 1.0f);
+            Vec3 tang = normalize(right * half + up * dydu);
+            Vec3 side = normalize(cross(n, tang));
+            Vec3 p = c + right * x + up * y;
+            Vec3 L = p + side * (t * 0.5f), R = p - side * (t * 0.5f);
+            if (L.y < c.y) L.y = c.y;
+            if (R.y < c.y) R.y = c.y;
+            if (k > 0) {
+                mb.quad(prevR, R, L, prevL, n, col, ex);
+                if (twoSided) mb.quad(prevL, L, R, prevR, n * -1.0f, col, ex);
+            }
+            prevL = L; prevR = R;
+        }
+    }
+}
 inline float wrap(float a) { while (a > PI) a -= 2 * PI; while (a < -PI) a += 2 * PI; return a; }
 }  // namespace
 
@@ -397,10 +425,39 @@ void McDonalds::buildModel(const World& world, Collision& col) {
         SignAtlas::quad(s, r, c, Vec3(n.z, 0, -n.x), hgt, false);
     };
     Vec3 nNE = Bv, nSE = A, nNW = A * -1.0f, nIn = A;  // nIn: naar het restaurant (vanaf de toonbank)
-    text("McDonald's", TOWER, WHITE, W(1.85f, 5.35f, B1 + 0.07f), nNE, 1.0f, 96);
-    text("McDonald's", FASCIA, WHITE, W(A1 + 0.02f, 3.85f, 0.0f), nSE, 0.75f, 96);
-    text("McDonald's", FASCIA, WHITE, W(A0 - 0.32f, 3.85f, 2.5f), nNW, 0.75f, 96);
-    text("McDrive", FASCIA, YELLOW, W(WA0 - 0.32f, 3.85f, -5.9f), nNW, 0.6f);
+    text("McDonald's", TOWER, WHITE, W(1.85f, 4.8f, B1 + 0.07f), nNE, 0.62f, 96);
+    text("McDonald's", FASCIA, WHITE, W(A1 + 0.02f, 3.85f, 0.6f), nSE, 0.75f, 96);
+    text("McDonald's", FASCIA, WHITE, W(A0 - 0.32f, 3.85f, 3.1f), nNW, 0.75f, 96);
+    text("McDrive", FASCIA, YELLOW, W(WA0 - 0.32f, 3.85f, -5.3f), nNW, 0.6f);
+    // gouden bogen (eigen kleur, zelf-oplichtend) op de toren, de kopgevels en bij de McDrive
+    {
+        const Vec3 GOLD(1.0f, 0.74f, 0.05f), UP(0, 1, 0);
+        auto rightOf = [](Vec3 n) { return Vec3(n.z, 0, -n.x); };
+        goldenArches(b, W(1.85f, 5.2f, B1 + 0.08f), rightOf(nNE), UP, nNE, 1.5f, 1.0f, GOLD, EX_LIGHT, false);
+        goldenArches(b, W(A1 + 0.04f, 3.47f, -2.6f), rightOf(nSE), UP, nSE, 0.95f, 0.72f, GOLD, EX_LIGHT, false);
+        goldenArches(b, W(A0 - 0.34f, 3.47f, 0.0f), rightOf(nNW), UP, nNW, 0.95f, 0.72f, GOLD, EX_LIGHT, false);
+        goldenArches(b, W(WA0 - 0.34f, 3.5f, -7.2f), rightOf(nNW), UP, nNW, 0.75f, 0.6f, GOLD, EX_LIGHT, false);
+        // reclamezuil langs de Noord Brabantlaan (zichtbaar vanaf de weg, beide kanten)
+        float pa = 30.0f, pb = -12.0f;
+        box(B, pa - 0.3f, pa + 0.3f, pb - 0.3f, pb + 0.3f, 0, 9.0f, GREY, EX_PLAIN);
+        box(B, pa - 1.5f, pa + 1.5f, pb - 1.5f, pb + 1.5f, 9.0f, 12.0f, RED, EX_PLAIN);
+        wallCol(pa - 0.3f, pa + 0.3f, pb - 0.3f, pb + 0.3f);
+        for (int sd = -1; sd <= 1; sd += 2) {  // op alle vier de zijden
+            Vec3 n = A * (float)sd;
+            goldenArches(b, W(pa + sd * 1.52f, 9.4f, pb), rightOf(n), UP, n, 2.4f, 2.2f, GOLD, EX_LIGHT, false);
+            Vec3 m = Bv * (float)sd;
+            goldenArches(b, W(pa, 9.4f, pb + sd * 1.52f), rightOf(m), UP, m, 2.4f, 2.2f, GOLD, EX_LIGHT, false);
+        }
+        // McDrive-bord bij de inrit van de drive (paal met rood bord)
+        float da = -14.0f, db = 20.0f;
+        box(B, da - 0.08f, da + 0.08f, db - 0.08f, db + 0.08f, 0, 2.2f, GREY, EX_PLAIN);
+        box(B, da - 0.06f, da + 0.06f, db - 0.7f, db + 0.7f, 2.2f, 3.2f, RED, EX_PLAIN);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            Vec3 n = A * (float)sd;
+            goldenArches(b, W(da + sd * 0.07f, 2.75f, db), rightOf(n), UP, n, 0.6f, 0.38f, GOLD, EX_LIGHT, false);
+            text("McDrive", RED, WHITE, W(da + sd * 0.07f, 2.45f, db), n, 0.22f, 48);
+        }
+    }
     text("Ingang", FRAME, WHITE, W(1.8f, 2.9f, VB1 + 0.02f), nNE, 0.22f);
     text("Betalen", FASCIA, WHITE, W(-20.5f, 2.42f, WB0 - 0.62f), Bv * -1.0f, 0.2f);
     text("Afhalen", FASCIA, WHITE, W(-13.0f, 2.42f, B0 - 0.62f), Bv * -1.0f, 0.2f);
@@ -466,11 +523,15 @@ void McDonalds::buildModel(const World& world, Collision& col) {
     lbox(tr, 0.02f, 0.11f, 0.022f, 0.14f, -0.12f, -0.07f, RED);                     // friet
     for (int k = 0; k < 5; k++) lbox(tr, 0.03f + k * 0.016f, 0.04f + k * 0.016f, 0.13f, 0.19f, -0.11f, -0.08f, Vec3(0.95f, 0.78f, 0.3f));
     tr.tube(Vec3(0.12f, 0.022f, 0.07f), Vec3(0.12f, 0.19f, 0.07f), 0.042f, 10, WHITE, EX_PLAIN);  // beker
+    goldenArches(tr, Vec3(0.12f, 0.09f, 0.113f), Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1), 0.05f, 0.04f, YELLOW, EX_PLAIN, false);
+    goldenArches(tr, Vec3(0.065f, 0.07f, -0.071f), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, -1), 0.05f, 0.04f, YELLOW, EX_PLAIN, false);  // frietbakje
     lbox(tr, 0.08f, 0.16f, 0.19f, 0.2f, 0.03f, 0.11f, WHITE * 0.9f);
     tr.tube(Vec3(0.125f, 0.2f, 0.07f), Vec3(0.13f, 0.27f, 0.075f), 0.004f, 4, RED, EX_PLAIN);
     tray_ = tr.upload();
     lbox(bg, -0.13f, 0.13f, 0, 0.32f, -0.09f, 0.09f, Vec3(0.62f, 0.45f, 0.28f));   // papieren zak
     lbox(bg, -0.13f, 0.13f, 0.32f, 0.36f, -0.02f, 0.02f, Vec3(0.55f, 0.40f, 0.25f));
+    for (int sd = -1; sd <= 1; sd += 2)
+        goldenArches(bg, Vec3(0, 0.12f, sd * 0.092f), Vec3(-(float)sd, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, (float)sd), 0.14f, 0.1f, YELLOW, EX_PLAIN, false);
     bag_ = bg.upload();
     body_ = b.upload();
     glass_ = g.upload();
@@ -877,7 +938,8 @@ void McDonalds::drawUI(TextRenderer& t, int w, int h, float sc, const Input& in)
     t.rect(x0 - 6 * sc, y0 - 6 * sc, W0 + 12 * sc, H0 + 12 * sc, {0, 0, 0, 0.55f});
     t.rect(x0, y0, W0, H0, BG);
     t.rect(x0, y0, W0, 54 * sc, REDC);
-    t.text(x0 + 20 * sc, y0 + 12 * sc, ui_.drive ? "McDrive - bestellen" : "McDonald's - bestellen", 26 * sc, WH);
+    t.text(x0 + 18 * sc, y0 + 4 * sc, "M", 40 * sc, YEL);
+    t.text(x0 + 62 * sc, y0 + 12 * sc, ui_.drive ? "McDrive - bestellen" : "McDonald's - bestellen", 26 * sc, WH);
     if (button(x0 + W0 - 150 * sc, y0 + 10 * sc, 136 * sc, 34 * sc, "Annuleren", DARK, WH, 18 * sc)) { ui_.open = false; return; }
     auto money = [](float v) { char b[32]; snprintf(b, sizeof b, "EUR %.2f", v); for (char* p = b; *p; p++) if (*p == '.') *p = ','; return std::string(b); };
     if (ui_.step == 0) {
