@@ -185,6 +185,29 @@ void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, 
         out = s.V * o;
         fv += o * 0.12f;
     }
+    // glazen pui met een open entree van 2 m in het midden (zoals de winkels in de passage)
+    {
+        const float GH = 2.8f, DOORW = 1.0f;
+        if (front == 0 || front == 1) {
+            float u = front == 0 ? r.u0 : r.u1, mid = (r.v0 + r.v1) / 2;
+            for (auto [a, b2] : {std::make_pair(r.v0 + 0.05f, mid - DOORW), std::make_pair(mid + DOORW, r.v1 - 0.05f)})
+                if (b2 - a > 0.3f) {
+                    s.glassBox(u - 0.03f, u + 0.03f, a, b2, F, F + GH, true);
+                    s.box(u - 0.05f, u + 0.05f, a, b2, F, F + 0.08f, STEEL_GREY);
+                    s.box(u - 0.05f, u + 0.05f, b2 - 0.05f, b2, F, F + GH, STEEL_GREY);
+                    s.box(u - 0.05f, u + 0.05f, a, a + 0.05f, F, F + GH, STEEL_GREY);
+                }
+        } else {
+            float v = front == 2 ? r.v0 : r.v1, mid = (r.u0 + r.u1) / 2;
+            for (auto [a, b2] : {std::make_pair(r.u0 + 0.05f, mid - DOORW), std::make_pair(mid + DOORW, r.u1 - 0.05f)})
+                if (b2 - a > 0.3f) {
+                    s.glassBox(a, b2, v - 0.03f, v + 0.03f, F, F + GH, true);
+                    s.box(a, b2, v - 0.05f, v + 0.05f, F, F + 0.08f, STEEL_GREY);
+                    s.box(b2 - 0.05f, b2, v - 0.05f, v + 0.05f, F, F + GH, STEEL_GREY);
+                    s.box(a, a + 0.05f, v - 0.05f, v + 0.05f, F, F + GH, STEEL_GREY);
+                }
+        }
+    }
     SignRect sr = s.atlas.add(name, st.bg, st.fg, 72);
     float sh = std::min(0.48f, (width - 0.6f) / sr.aspect);
     SignAtlas::quad(s.op, sr, s.P(fu, fv, F + 3.1f), right, sh, false);
@@ -475,13 +498,31 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     // plafond passage: net onder het spoordek (het spoordek volgt de spoorhoogte; een vast plafond kwam erboven te
     // liggen, waardoor het beton van het dek als een donker dak onder het lichtplafond hing)
     const float C = std::min(19.3f, DECK - 0.08f);
+    // Oostzijde passage: de winkelpuien staan in één lijn met het begin van de roltrappen (kop van de balustrade);
+    // de trappen liggen in een uitsparing tussen de winkels (zoals in het echt sinds 2018)
+    const float FRONT_U = ESC_U1 - Escalators::length(P - F) - Escalators::NEWEL;
+    struct Opening { float v0, v1; };
+    std::vector<Opening> openings;
+    for (const Island& is : ISLANDS) {
+        float c = (is.v0 + is.v1) / 2;
+        openings.push_back({c - ESC_HALF - 0.15f, c + ESC_HALF + 0.15f});
+    }
 
     // ================= PASSAGE =================
     Rect pass{PASSAGE_U0, PASSAGE_U1, PASSAGE_V0, PASSAGE_V1};
     s.flat(pass, F + 0.005f, Vec3(0.40f, 0.41f, 0.42f), EX_STONEFLOOR, true);
     // vloerlijnen (natuursteen-banen)
     // lichte strook langs de wanden en witte geleidelijnen (ribbels) naar de trappen
-    for (float u : {PASSAGE_U0, PASSAGE_U1 - 1.2f}) s.flat({u, u + 1.2f, PASSAGE_V0, PASSAGE_V1}, F + 0.007f, Vec3(0.80f, 0.79f, 0.76f), EX_TILEFLOOR, true);
+    s.flat({PASSAGE_U0, PASSAGE_U0 + 1.2f, PASSAGE_V0, PASSAGE_V1}, F + 0.007f, Vec3(0.80f, 0.79f, 0.76f), EX_TILEFLOOR, true);
+    {   // lichte strook langs de winkelpuien (niet in de trapopeningen)
+        float v = PASSAGE_V0;
+        std::vector<Opening> os = openings;
+        os.push_back({PASSAGE_V1, PASSAGE_V1});
+        for (const Opening& o : os) {
+            if (o.v0 > v) s.flat({FRONT_U - 1.2f, FRONT_U, v, o.v0}, F + 0.007f, Vec3(0.80f, 0.79f, 0.76f), EX_TILEFLOOR, true);
+            v = o.v1;
+        }
+    }
     auto guide = [&](float u0, float u1, float v0, float v1) {  // ribbeltegels: drie witte ribbels
         bool alongV = (v1 - v0) > (u1 - u0);
         for (int r = -1; r <= 1; r++) {
@@ -557,13 +598,14 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
             s.box(ua, ub, PASSAGE_V0, PASSAGE_V1, C, DECK + 0.4f, CONCRETE);
         };
         mk(PASSAGE_U0, -1, westGaps);
-        mk(PASSAGE_U1, 1, eastGaps);
+        mk(PASSAGE_U1, 1, {});  // achterwand van de winkels; de puien staan op FRONT_U (hieronder)
+        (void)eastGaps;
     }
     (void)sideWall;
 
     // kolommen in de spoorzones tussen de eilanden
     for (float v : {-9.5f, 10.5f, -33.0f, -45.0f, 35.0f})
-        for (float u : {-11.0f, -2.0f, 7.0f, 16.0f}) {
+        for (float u : {-11.0f, -2.0f}) {  // (verder naar het oosten staan ze in de winkels)
             Vec3 c = s.P(u, v, F);
             s.op.tube(c, c + Vec3(0, C - F - 0.45f, 0), 0.4f, 20, Vec3(0.83f, 0.82f, 0.78f), EX_PLAIN);
             s.op.tube(c + Vec3(0, C - F - 0.45f, 0), c + Vec3(0, C - F - 0.42f, 0), 0.42f, 20, Vec3(0.55f, 0.28f, 0.16f), EX_PLAIN);  // roestbruine kraag
@@ -820,13 +862,54 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     // passage, westzijde (achter de wand: u < -17)
     buildShop(s, "Coffee Fellows", {-23.0f, PASSAGE_U0, -27, -20}, 1, style(Vec3(0.22f, 0.13f, 0.08f), W), F);
     buildShop(s, "Julia's", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.80f, 0.10f, 0.15f), W), F);
-    // passage, oostzijde (u > 22)
-    buildShop(s, "Albert Heijn to go", {PASSAGE_U1, 28.5f, -50, -43}, 0, style(Vec3(0.0f, 0.44f, 0.78f), W), F);
-    buildShop(s, "Sissy-Boy", {PASSAGE_U1, 28.0f, -28, -21}, 0, style(Vec3(0.95f, 0.95f, 0.93f), Vec3(0.1f, 0.1f, 0.1f)), F);
-    buildShop(s, "Etos", {PASSAGE_U1, 28.0f, -7, 0}, 0, style(Vec3(0.95f, 0.95f, 0.95f), Vec3(0.0f, 0.35f, 0.65f)), F);
-    buildShop(s, "Bruna", {PASSAGE_U1, 28.0f, 14, 20}, 0, style(Vec3(0.0f, 0.25f, 0.55f), Vec3(1.0f, 0.85f, 0.0f)), F);
-    buildShop(s, "Smullers", {PASSAGE_U1, 28.0f, 36, 41}, 0, style(Vec3(0.95f, 0.75f, 0.0f), Vec3(0.75f, 0.0f, 0.0f)), F);
-    buildShop(s, "Burger King", {PASSAGE_U1, 28.0f, 41, 46.5f}, 0, style(Vec3(0.96f, 0.55f, 0.10f), Vec3(0.45f, 0.12f, 0.04f)), F);
+    // passage, oostzijde: pui op FRONT_U (begin van de roltrappen), diep tot de achterwand op u 22; winkels die over een
+    // trapopening zouden vallen schuiven ernaast (Etos zit direct naast de trap naar spoor 3/4, zoals op de foto's)
+    {
+        struct EastShop { const char* name; float v0, v1; ShopStyle st; };
+        std::vector<EastShop> east{
+            {"Albert Heijn to go", -50, -43, style(Vec3(0.0f, 0.44f, 0.78f), W)},
+            {"Sissy-Boy", -28, -21, style(Vec3(0.95f, 0.95f, 0.93f), Vec3(0.1f, 0.1f, 0.1f))},
+            {"Etos", -7, 0, style(Vec3(0.95f, 0.95f, 0.95f), Vec3(0.0f, 0.35f, 0.65f))},
+            {"Bruna", 14, 20, style(Vec3(0.0f, 0.25f, 0.55f), Vec3(1.0f, 0.85f, 0.0f))},
+            {"Smullers", 36, 41, style(Vec3(0.95f, 0.75f, 0.0f), Vec3(0.75f, 0.0f, 0.0f))},
+            {"Burger King", 41, 46.5f, style(Vec3(0.96f, 0.55f, 0.10f), Vec3(0.45f, 0.12f, 0.04f))},
+        };
+        std::vector<Opening> taken;  // bezette stukken van de pui (winkels en trapopeningen)
+        for (const Opening& o : openings) taken.push_back(o);
+        for (EastShop& e : east) {
+            for (const Opening& o : openings)
+                if (e.v1 > o.v0 && e.v0 < o.v1) {
+                    float w = e.v1 - e.v0;
+                    float mid = (e.v0 + e.v1) / 2, om = (o.v0 + o.v1) / 2;
+                    if (mid < om) { e.v1 = o.v0 - 0.1f; e.v0 = e.v1 - w; }
+                    else { e.v0 = o.v1 + 0.1f; e.v1 = e.v0 + w; }
+                }
+            buildShop(s, e.name, {FRONT_U, PASSAGE_U1, e.v0, e.v1}, 0, e.st, F);
+            taken.push_back({e.v0, e.v1});
+        }
+        // dichte puidelen (wandpanelen) waar geen winkel of trap is
+        std::sort(taken.begin(), taken.end(), [](const Opening& x, const Opening& y) { return x.v0 < y.v0; });
+        float v = PASSAGE_V0;
+        taken.push_back({PASSAGE_V1, PASSAGE_V1 + 1});
+        for (const Opening& o : taken) {
+            if (o.v0 > v + 0.05f) {
+                s.box(FRONT_U, FRONT_U + 0.3f, v, o.v0, F, C, WALL_PANEL, EX_PLAIN, true);
+                s.box(FRONT_U - 0.02f, FRONT_U, v, o.v0, F, F + 0.25f, WALL_DARK);
+            }
+            v = std::max(v, o.v1);
+        }
+        // trapopeningen: glazen zijwanden (winkelruiten) langs de roltrappen, achterwand onder de bovenkant van de trap
+        for (const Opening& o : openings) {
+            for (float vw : {o.v0, o.v1}) {
+                float a = vw - 0.04f, b2 = vw + 0.04f;
+                s.glassBox(FRONT_U, ESC_U1 + 0.3f, a, b2, F, C, true);
+                s.box(FRONT_U, ESC_U1 + 0.3f, a - 0.02f, b2 + 0.02f, C - 0.25f, C, WALL_PANEL);       // bovenband
+                s.box(FRONT_U, ESC_U1 + 0.3f, a - 0.02f, b2 + 0.02f, F, F + 0.12f, STEEL_GREY);       // plint
+                s.box(FRONT_U - 0.06f, FRONT_U + 0.06f, a - 0.04f, b2 + 0.04f, F, C, STEEL_GREY);     // stijl op de hoek
+            }
+            s.box(ESC_U1 + 0.3f, ESC_U1 + 0.6f, o.v0, o.v1, F, C, WALL_PANEL, EX_PLAIN, true);
+        }
+    }
     // Noordhal
     buildShop(s, "Albert Heijn to go", {-72, -62, 56, 63}, 2, style(Vec3(0.0f, 0.44f, 0.78f), W), F);
     buildShop(s, "The Döner Company", {-37, -28, 58, 64}, 2, style(Vec3(0.10f, 0.10f, 0.10f), Vec3(1.0f, 0.8f, 0.2f)), F);
