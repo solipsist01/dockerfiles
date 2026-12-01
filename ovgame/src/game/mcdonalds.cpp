@@ -440,13 +440,11 @@ void McDonalds::buildModel(const World& world, Collision& col) {
         // reclamezuil langs de Noord Brabantlaan (zichtbaar vanaf de weg, beide kanten)
         float pa = 30.0f, pb = -12.0f;
         box(B, pa - 0.3f, pa + 0.3f, pb - 0.3f, pb + 0.3f, 0, 9.0f, GREY, EX_PLAIN);
-        box(B, pa - 1.5f, pa + 1.5f, pb - 1.5f, pb + 1.5f, 9.0f, 12.0f, RED, EX_PLAIN);
+        box(B, pa - 0.25f, pa + 0.25f, pb - 1.6f, pb + 1.6f, 9.0f, 12.2f, RED, EX_PLAIN);
         wallCol(pa - 0.3f, pa + 0.3f, pb - 0.3f, pb + 0.3f);
-        for (int sd = -1; sd <= 1; sd += 2) {  // op alle vier de zijden
+        for (int sd = -1; sd <= 1; sd += 2) {  // plat bord, aan beide kanten een M
             Vec3 n = A * (float)sd;
-            goldenArches(b, W(pa + sd * 1.52f, 9.4f, pb), rightOf(n), UP, n, 2.4f, 2.2f, GOLD, EX_LIGHT, false);
-            Vec3 m = Bv * (float)sd;
-            goldenArches(b, W(pa, 9.4f, pb + sd * 1.52f), rightOf(m), UP, m, 2.4f, 2.2f, GOLD, EX_LIGHT, false);
+            goldenArches(b, W(pa + sd * 0.27f, 9.45f, pb), rightOf(n), UP, n, 2.6f, 2.2f, GOLD, EX_LIGHT, false);
         }
         // McDrive-bord bij de inrit van de drive (paal met rood bord)
         float da = -14.0f, db = 20.0f;
