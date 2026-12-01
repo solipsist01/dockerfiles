@@ -50,6 +50,7 @@
 #include "food.h"
 #include "cafetaria.h"
 #include "spawner.h"
+#include "buurt.h"
 #include "people.h"
 #include <mmsystem.h>
 #include "collision.h"
@@ -437,6 +438,8 @@ int main(int argc, char** argv) {
     Taxi::decks = &roads;
     TaxiFleet taxis;
     taxis.build(world, dataDir);
+    Buurt buurt;  // woonbuurt in detail (data/bus/buurt.txt)
+    buurt.build(world, collision, dataDir);
     Spawner spawner;  // spawnmenu (J): eigen treinen en bussen neerzetten
     FoodOrder food;  // bestellen bij Burger King, Smullers en Starbucks (Eindhoven Centraal) en de cafetaria's in Bergeijk
     Cafetarias cafetarias;
@@ -1495,6 +1498,30 @@ int main(int argc, char** argv) {
                 }
                 if (wf) fclose(wf);
             }
+        for (int i = 1; i < argc; i++)  // test buurt: --buurttest huis bestand: voor de voordeur, naar binnen lopen, trap op
+            if (strcmp(argv[i], "--buurttest") == 0 && i + 2 < argc && buurt.loaded()) {
+                FILE* wf = fopen(argv[i + 2], "w");
+                int k = atoi(argv[i + 1]);
+                Vec3 d = buurt.houseDoor(k);
+                float f = buurt.houseFacing(k);
+                player.fly = false;
+                player.vehicle = nullptr;
+                player.pos = d;
+                player.pos.y = world.heightAt(d.x, d.z);
+                player.yaw = std::atan2(std::sin(f), -std::cos(f));
+                player.pitch = 0;
+                Input fake;
+                fake.captured = true;
+                if (wf) fprintf(wf, "start %.1f %.1f %.2f\n", player.pos.x, player.pos.z, player.pos.y);
+                for (float t = 0; t < 2.2f; t += 0.05f) { fake.down['W'] = true; simulate(0.05f, fake); }
+                if (wf) fprintf(wf, "na 2,2 s lopen %.1f %.1f %.2f\n", player.pos.x, player.pos.z, player.pos.y);
+                for (float t = 0; t < 1.5f; t += 0.05f) simulate(0.05f, fake);
+                fake.down['W'] = false;
+                if (wf) fprintf(wf, "binnen %.1f %.1f %.2f\n", player.pos.x, player.pos.z, player.pos.y);
+                for (int k2 = 1; k2 < argc; k2++)
+                    if (strcmp(argv[k2], "--buurtyaw") == 0 && k2 + 1 < argc) { player.yaw += (float)atof(argv[k2 + 1]) * PI / 180; simulate(0.05f, noInput); }
+                if (wf) fclose(wf);
+            }
         for (int i = 1; i < argc; i++)  // test McDrive: taxi bij de bestelpaal, bestellen, betalen, ophalen
             if (strcmp(argv[i], "--mcdrivetest") == 0 && i + 1 < argc) {
                 FILE* wf = fopen(argv[i + 1], "w");
@@ -2373,6 +2400,8 @@ int main(int argc, char** argv) {
             buses.drawOpaque(world, eye, trainOk ? traffic.clock() : fallbackClock);
             taxis.drawOpaque(world, eye);
             mcd.drawOpaque(world, eye);
+            buurt.update(world, eye);
+            buurt.drawOpaque(world, eye);
             spawner.draw(world);
             cafetarias.drawOpaque(world, eye);
             for (Train* t : traffic.trains()) {
@@ -2517,6 +2546,7 @@ int main(int argc, char** argv) {
             buses.drawGlass(world, eye);
             taxis.drawGlass(world, eye);
             mcd.drawGlass(world, eye);
+            buurt.drawGlass(world, eye);
             cafetarias.drawGlass(world, eye);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
