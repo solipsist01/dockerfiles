@@ -37,6 +37,7 @@ public:
     float speed() const { return v_; }
     float wheelAngle() const { return steer_; }
     bool driven() const { return driver_; }
+    void placeAt(Vec3 center, float h) { h_ = h; rear_ = center - Vec3(std::sin(h), 0, std::cos(h)) * 1.40f; v_ = 0; computePose(); }  // test
 
     static const RoadDressing* decks;  // brugdekken (hoogte op bruggen)
     static constexpr float LEN = 4.90f, HW = 0.92f, WB = 2.85f;  // lengte, halve breedte, wielbasis

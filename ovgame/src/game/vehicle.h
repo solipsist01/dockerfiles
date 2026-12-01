@@ -86,6 +86,8 @@ public:
     // Auto (taxi): van buitenaf instappen bij het bestuurdersportier (wereldpositie) en ernaast weer uitstappen
     virtual bool entryPoint(Vec3& p) const { (void)p; return false; }
     virtual bool exitPoint(Vec3& p) const { (void)p; return false; }
+    // binnenlopen: alleen hier (gebouw: niet overal in de omhullende rechthoek)
+    virtual bool canBoardAt(int car, float lx, float lz) const { (void)car; (void)lx; (void)lz; return true; }
     virtual bool seatTaken(int i) const { (void)i; return false; }  // stoel bezet door een reiziger
     // stopknop (bus): toets B, ook als je zit
     virtual void stopButton() {}

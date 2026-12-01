@@ -358,7 +358,7 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
                 v->worldToCar(c, pos, tx, tz);
                 float L = v->carLen(c);
                 if (std::fabs(tz) < L / 2 - 0.3f && std::fabs(tx) < v->halfWidth() - 0.2f &&
-                    std::fabs(pos.y - (v->carPose(c).y + v->floorHeight())) < 0.7f) {
+                    std::fabs(pos.y - (v->carPose(c).y + v->floorHeight())) < 0.7f && v->canBoardAt(c, tx, tz)) {
                     board(v, c, tx, tz);
                     return;
                 }
