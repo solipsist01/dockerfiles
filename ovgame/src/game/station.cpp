@@ -149,7 +149,7 @@ struct SB {
 // Winkelunit: rechthoek (lokaal) met open pui aan zijde 'front' (0: u0, 1: u1, 2: v0, 3: v1)
 struct ShopStyle { Vec3 bg, fg, floor, accent; };
 
-void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, float F, bool furnish = true) {
+void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, float F, bool furnish = true, bool glassAround = false) {
     const float H = 3.4f;
     // vloer en plafond (lichtpanelen)
     s.flat(r, F + 0.01f, st.floor, EX_PLAIN, true);
@@ -158,10 +158,31 @@ void buildShop(SB& s, const std::string& name, Rect r, int front, ShopStyle st, 
         s.lightBox(u - 0.3f, u + 0.3f, r.v0 + 0.8f, r.v1 - 0.8f, F + H - 0.03f, F + H - 0.01f);
     // wanden (3 zijden), pui boven de opening
     const float T = 0.15f;
-    if (front != 0) s.box(r.u0 - T, r.u0, r.v0, r.v1, F, F + H, WALL_PANEL, EX_PLAIN, true);
-    if (front != 1) s.box(r.u1, r.u1 + T, r.v0, r.v1, F, F + H, WALL_PANEL, EX_PLAIN, true);
-    if (front != 2) s.box(r.u0, r.u1, r.v0 - T, r.v0, F, F + H, WALL_PANEL, EX_PLAIN, true);
-    if (front != 3) s.box(r.u0, r.u1, r.v1, r.v1 + T, F, F + H, WALL_PANEL, EX_PLAIN, true);
+    if (glassAround) {
+        // ramen rondom: glas met stalen stijlen om de 1,5 m op een lage borstwering, dichte band erboven
+        auto glassWall = [&](float u0, float u1, float v0, float v1) {
+            bool alongV = (v1 - v0) > (u1 - u0);
+            s.box(u0, u1, v0, v1, F, F + 0.35f, WALL_DARK, EX_PLAIN, true);
+            s.glassBox(u0, u1, v0, v1, F + 0.35f, F + 2.8f, true);
+            s.box(u0, u1, v0, v1, F + 2.8f, F + H, WALL_PANEL);
+            float len = alongV ? v1 - v0 : u1 - u0;
+            int n = std::max(1, (int)std::round(len / 1.5f));
+            for (int k = 0; k <= n; k++) {
+                float t = (alongV ? v0 : u0) + len * k / n;
+                if (alongV) s.box(u0 - 0.02f, u1 + 0.02f, t - 0.04f, t + 0.04f, F, F + 2.8f, STEEL_GREY);
+                else s.box(t - 0.04f, t + 0.04f, v0 - 0.02f, v1 + 0.02f, F, F + 2.8f, STEEL_GREY);
+            }
+        };
+        if (front != 0) glassWall(r.u0 - T, r.u0, r.v0, r.v1);
+        if (front != 1) glassWall(r.u1, r.u1 + T, r.v0, r.v1);
+        if (front != 2) glassWall(r.u0, r.u1, r.v0 - T, r.v0);
+        if (front != 3) glassWall(r.u0, r.u1, r.v1, r.v1 + T);
+    } else {
+        if (front != 0) s.box(r.u0 - T, r.u0, r.v0, r.v1, F, F + H, WALL_PANEL, EX_PLAIN, true);
+        if (front != 1) s.box(r.u1, r.u1 + T, r.v0, r.v1, F, F + H, WALL_PANEL, EX_PLAIN, true);
+        if (front != 2) s.box(r.u0, r.u1, r.v0 - T, r.v0, F, F + H, WALL_PANEL, EX_PLAIN, true);
+        if (front != 3) s.box(r.u0, r.u1, r.v1, r.v1 + T, F, F + H, WALL_PANEL, EX_PLAIN, true);
+    }
     // gevelband boven de opening + naambord
     float fu = 0, fv = 0;
     Vec3 right, out;
@@ -453,8 +474,7 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
         float ub = r.u0, uf = r.u1;  // achterwand op u0, pui op u1
         s.flat({ub, uf, r.v0, r.v1}, F + 0.015f, WOODL, EX_PLAIN, true);  // houten vloer
         for (float v = r.v0 + 0.2f; v < r.v1; v += 0.2f) s.flat({ub, uf, v - 0.005f, v + 0.005f}, F + 0.017f, WOOD2, EX_PLAIN, false);
-        for (float v : {r.v0 + 0.02f, r.v1 - 0.02f}) s.box(ub, uf - 0.3f, v - 0.025f, v + 0.025f, F, F + 2.4f, WOOD2);  // houten wanden
-        s.box(ub + 0.02f, ub + 0.06f, r.v0, r.v1, F, F + 2.4f, WOOD2);
+        // (ramen rondom: geen houten wanden)
         // bar met espressomachines en kassa
         float cu = ub + 1.6f, cv0 = r.v0 + 0.5f, cv1 = r.v1 - 1.7f;
         s.box(cu, cu + 0.7f, cv0, cv1, F, F + 1.0f, WOOD2, EX_PLAIN, true);
@@ -489,7 +509,7 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
             s.op.tube(s.P(ub + 0.2f, v, F + 1.53f), s.P(ub + 0.2f, v, F + 1.66f), 0.045f, 8, k % 2 ? CREAM : GREENB, EX_PLAIN);
         }
         // zitje: twee tafeltjes met stoelen en twee leren fauteuils
-        for (float v : {r.v0 + 1.0f, r.v0 + 2.7f}) {
+        for (float v = r.v0 + 1.0f; v < r.v1 - 2.6f; v += 1.7f) {
             float u = uf - 1.5f;
             table(u, v, 0.32f, 0.32f, 0.74f, WOOD2);
             chair(u - 0.55f, v, 1, 0, Vec3(0.2f, 0.2f, 0.2f));
@@ -851,7 +871,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
 
     // zijwanden passage met openingen voor winkels
     struct WallGap { float v0, v1; };
-    std::vector<WallGap> westGaps{{-27, -20}, {36, 42}};
+    std::vector<WallGap> westGaps{{-27, -20}, {36, PASSAGE_V1}};
     std::vector<WallGap> eastGaps{{-50, -43}, {-28, -21}, {-7, 0}, {14, 20}, {36, 41}, {41, 46.5f}};
     auto sideWall = [&](float u, float dir, std::vector<WallGap> gaps) {
         std::sort(gaps.begin(), gaps.end(), [](const WallGap& a, const WallGap& b2) { return a.v0 < b2.v0; });
@@ -1151,8 +1171,9 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     const Vec3 W(1, 1, 1);
     // passage, westzijde (achter de wand: u < -17)
     buildShop(s, "Coffee Fellows", {-23.0f, PASSAGE_U0, -27, -20}, 1, style(Vec3(0.22f, 0.13f, 0.08f), W), F);
-    buildShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.0f, 0.38f, 0.24f), W), F, false);  // (voorheen Julia's)
-    furnishShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, F);
+    // Starbucks: van v 36 tot het einde van de passage, ramen rondom (voorheen Julia's)
+    buildShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, PASSAGE_V1 - 0.3f}, 1, style(Vec3(0.0f, 0.38f, 0.24f), W), F, false, true);
+    furnishShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, PASSAGE_V1 - 0.3f}, F);
     // passage, oostzijde: pui op FRONT_U (begin van de roltrappen), diep tot de achterwand op u 22; winkels die over een
     // trapopening zouden vallen schuiven ernaast (Etos zit direct naast de trap naar spoor 3/4, zoals op de foto's)
     {
