@@ -318,6 +318,12 @@ float shopEmblem(SB& s, const std::string& name, Vec3 c, Vec3 right, Vec3 n, flo
     return 0;
 }
 
+std::vector<FoodCounter>* g_food = nullptr;  // tijdens Stations::build: bestelpunten
+void addCounter(SB& s, float u, float v, float F, float tu, float tv, const std::string& shop, int kind) {
+    if (!g_food) return;
+    Vec3 p = s.P(u, v, F), t = s.P(tu, tv, F);
+    g_food->push_back({p, normalize(t - p), shop, kind});
+}
 // ---------- eigen inrichting: Smullers, Burger King, Starbucks ----------
 inline float cv0Smul(const Rect& r) { return r.v0 + 6.6f; }
 // east: pui op r.u0 (binnen = +u), west: pui op r.u1 (binnen = -u). Alleen tekst, geen logo's.
@@ -395,6 +401,8 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
         s.box(ub - 0.8f, ub, cv0, cv1, F, F + 0.95f, STEEL, EX_PLAIN, true);                      // frituren
         for (float v = cv0 + 0.2f; v < cv1 - 0.6f; v += 0.7f) s.box(ub - 0.7f, ub - 0.1f, v, v + 0.55f, F + 0.95f, F + 0.97f, Vec3(0.55f, 0.42f, 0.12f));
         s.box(ub - 0.9f, ub, cv0, cv1, F + 2.1f, F + 2.5f, STEEL);                                // afzuigkap
+        addCounter(s, cu - 0.55f, (cv0 + cv1) / 2, F, cu, (cv0 + cv1) / 2, "Smullers", 0);
+        addCounter(s, ub - 1.1f, (wv0 + wv1) / 2, F, ub, (wv0 + wv1) / 2, "Smullers", 1);
         // menubord boven de toonbank
         float mv = (cv0 + cv1) / 2;
         s.box(cu + 0.7f, cu + 0.76f, cv0 + 0.2f, cv1 - 0.2f, F + 2.05f, F + 3.05f, DARK);
@@ -431,6 +439,10 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
             s.box(cu + 0.3f, cu + 0.34f, v - 0.18f, v + 0.18f, F + 1.15f, F + 1.42f, DARK);
             s.lightBox(cu + 0.29f, cu + 0.3f, v - 0.15f, v + 0.15f, F + 1.18f, F + 1.39f, Vec3(0.3f, 0.5f, 0.8f));
         }
+        for (int k = 0; k < 3; k++) {
+            float v = cv0 + (cv1 - cv0) * (k + 0.5f) / 3;
+            addCounter(s, cu - 0.55f, v, F, cu, v, "Burger King", 0);
+        }
         // keuken: werkbanken, frituren, grill (broiler), frisdrank
         s.box(ub - 0.9f, ub, r.v0 + 0.5f, r.v1 - 0.5f, F, F + 0.92f, STEEL, EX_PLAIN, true);
         s.box(ub - 1.0f, ub, r.v0 + 1.0f, r.v0 + 3.4f, F + 0.92f, F + 1.7f, DARK);                   // broiler
@@ -457,6 +469,7 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
             s.box(u - 0.3f, u + 0.3f, v - 0.2f, v + 0.05f, F, F + 1.9f, CREAM, EX_PLAIN, true);
             s.lightBox(u - 0.25f, u + 0.25f, v + 0.05f, v + 0.07f, F + 1.0f, F + 1.8f, Vec3(0.25f, 0.25f, 0.3f));
             label("Bestel hier", Vec3(0.25f, 0.25f, 0.3f), CREAM, u, v + 0.08f, F + 1.6f, s.U, 0.1f, 40);
+            addCounter(s, u, v + 0.7f, F, u, v, "Burger King", 0);
         }
         // zitje: tafels met stoelen, bank langs de andere zijwand
         for (float u : {u0 + 1.6f, u0 + 4.4f})
@@ -484,6 +497,8 @@ void furnishShop(SB& s, const std::string& name, Rect r, float F) {
             s.box(cu + 0.12f, cu + 0.2f, v - 0.25f, v + 0.25f, F + 1.15f, F + 1.2f, DARK);  // uitloop
         }
         s.box(cu + 0.2f, cu + 0.45f, cv1 - 0.6f, cv1 - 0.2f, F + 1.05f, F + 1.32f, DARK);  // kassa
+        addCounter(s, cu + 1.25f, cv1 - 0.4f, F, cu + 0.7f, cv1 - 0.4f, "Starbucks", 0);
+        addCounter(s, cu + 1.25f, (cv0 + cv1) / 2, F, cu + 0.7f, (cv0 + cv1) / 2, "Starbucks", 0);
         // gebakvitrine (verlicht glas) aan het eind van de bar
         s.box(cu, cu + 0.7f, cv1 + 0.05f, r.v1 - 0.6f, F, F + 0.85f, WOOD2, EX_PLAIN, true);
         s.glassBox(cu, cu + 0.7f, cv1 + 0.05f, r.v1 - 0.6f, F + 0.85f, F + 1.35f, false);
@@ -775,6 +790,8 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
 
 // =====================================================================================
 void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
+    foodCounters.clear();
+    g_food = &foodCounters;
     SB s(col, atlas);
     const float F = STATION_FLOOR;
 

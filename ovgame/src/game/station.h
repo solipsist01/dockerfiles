@@ -39,6 +39,9 @@ struct BoardSpot {
     bool overview = false;  // vertrekstaat in plaats van perronbord
 };
 
+// Bestelpunt in een winkel (balie, bestelzuil, snackmuur): de speler staat hier en kijkt naar de balie
+struct FoodCounter { Vec3 pos; Vec3 face; std::string shop; int kind; };  // kind 0 balie/zuil, 1 snackmuur (Smullers)
+
 class Stations {
 public:
     void build(const World& world, Collision& col, SignAtlas& atlas);
@@ -50,6 +53,7 @@ public:
     std::vector<Elevator> elevators;
     std::vector<PlatformInfo> tracks;  // spoorposities voor treinen
     std::vector<BoardSpot> boards;     // elektronische borden (vertrekinformatie)
+    std::vector<FoodCounter> foodCounters;  // bestellen bij Burger King, Smullers, Starbucks (food.cpp)
     // Is de positie in/bij Eindhoven Centraal? (voor de HUD)
     bool nearCentraal(Vec3 p) const;
     // omtrek van de eilandperrons van Eindhoven Centraal (game x, z) voor de kaart

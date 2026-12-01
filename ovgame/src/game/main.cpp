@@ -47,6 +47,7 @@
 #include "taxi.h"
 #include "roads.h"
 #include "mcdonalds.h"
+#include "food.h"
 #include "people.h"
 #include <mmsystem.h>
 #include "collision.h"
@@ -434,6 +435,8 @@ int main(int argc, char** argv) {
     Taxi::decks = &roads;
     TaxiFleet taxis;
     taxis.build(world, dataDir);
+    FoodOrder food;  // bestellen bij Burger King, Smullers en Starbucks (Eindhoven Centraal)
+    food.setCounters(stations.foodCounters);
     McDonalds mcd;  // McDonald's Noord Brabantlaan (binnen lopen, bestelzuilen, bediening aan tafel, McDrive)
     mcd.build(world, collision);
     Omroep omroep;                // treinomroep: station en trein (fragmenten uit audio/trein)
@@ -1363,6 +1366,43 @@ int main(int argc, char** argv) {
                     if (strcmp(argv[k], "--mcdui") == 0 && k + 2 < argc) mcd.testUI(atoi(argv[k + 1]), atoi(argv[k + 2]));
                 if (wf) fclose(wf);
             }
+        for (int i = 1; i < argc; i++)  // test bestellen in de passage: --foodtest winkel bestand [item ...]
+            if (strcmp(argv[i], "--foodtest") == 0 && i + 2 < argc) {
+                FILE* wf = fopen(argv[i + 2], "w");
+                std::string shop = argv[i + 1];
+                const FoodCounter* fc = nullptr;
+                for (const FoodCounter& c : stations.foodCounters) if (c.shop == shop && c.kind == 0) { fc = &c; break; }
+                if (wf) fprintf(wf, "bestelpunten: %zu\n", stations.foodCounters.size());
+                if (fc) {
+                    player.fly = false;
+                    player.vehicle = nullptr;
+                    player.pos = fc->pos;
+                    player.yaw = std::atan2(fc->face.x, -fc->face.z);
+                    player.pitch = 0;
+                    Input fake;
+                    fake.captured = true;
+                    simulate(0.05f, fake);
+                    if (wf) fprintf(wf, "melding: '%s'\n", food.update(0.05f, player.pos, player.forward(), fake, true).c_str());
+                    fake.pressed['E'] = true;
+                    food.update(0.05f, player.pos, player.forward(), fake, true);
+                    fake.pressed['E'] = false;
+                    if (wf) fprintf(wf, "scherm open: %d\n", (int)food.uiOpen());
+                    food.closeUI();
+                    std::vector<std::string> names;
+                    for (int k = i + 3; k < argc && argv[k][0] != '-'; k++) names.push_back(argv[k]);
+                    food.testOrder(shop, names);
+                    if (wf) fprintf(wf, "besteld: %s\n", food.state().c_str());
+                    for (float t = 0; t < 70; t += 0.05f) food.update(0.05f, player.pos, player.forward(), fake, true);
+                    if (wf) fprintf(wf, "na wachten: '%s' %s\n", food.update(0.05f, player.pos, player.forward(), fake, true).c_str(), food.state().c_str());
+                    fake.pressed['E'] = true;
+                    if (wf) fprintf(wf, "ophalen: '%s' %s\n", food.update(0.05f, player.pos, player.forward(), fake, true).c_str(), food.state().c_str());
+                    fake.pressed['E'] = false;
+                    fake.pressed['F'] = true;
+                    for (int k = 0; k < 4; k++) food.update(0.05f, player.pos, player.forward(), fake, true);
+                    if (wf) fprintf(wf, "gegeten: %s\n", food.state().c_str());
+                }
+                if (wf) fclose(wf);
+            }
         for (int i = 1; i < argc; i++)  // test McDrive: taxi bij de bestelpaal, bestellen, betalen, ophalen
             if (strcmp(argv[i], "--mcdrivetest") == 0 && i + 1 < argc) {
                 FILE* wf = fopen(argv[i + 1], "w");
@@ -1782,8 +1822,8 @@ int main(int argc, char** argv) {
         if (state == PLAYING) {
             if (map.isOpen()) {
                 if (mapToggle || in.pressed[VK_ESCAPE]) { map.close(); }
-            } else if (mcd.uiOpen()) {
-                if (in.pressed[VK_ESCAPE]) mcd.closeUI();
+            } else if (mcd.uiOpen() || food.uiOpen()) {
+                if (in.pressed[VK_ESCAPE]) { mcd.closeUI(); food.closeUI(); }
             } else if (in.pressed[VK_ESCAPE]) {
                 state = MENU;
                 menu.screen = Menu::PAUSE;
@@ -1804,7 +1844,7 @@ int main(int argc, char** argv) {
                         if (in.pressed['0' + k]) { doSpawn(k); world.preload(player.eye()); last = Platform::time(); }
             }
         }
-        bool uiMode = state == MENU || map.isOpen() || mcd.uiOpen();
+        bool uiMode = state == MENU || map.isOpen() || mcd.uiOpen() || food.uiOpen();
         in.padMap = state == PLAYING && map.isOpen();
         in.autoCapture = !uiMode && !shotPath;
         if (uiMode && in.captured) Platform::setCapture(false);
@@ -1942,6 +1982,10 @@ int main(int argc, char** argv) {
                 else if (player.vehicle->doorOpen() > 0.9f) prompt = "Deuren open: loop door de deur naar buiten om uit te stappen";
             }
             if (!player.vehicle && player.hasTarget) prompt = player.targetLabel;
+            {
+                std::string fp = food.update(dt, player.pos, player.forward(), in, !player.vehicle && !player.fly);
+                if (!player.vehicle && prompt.empty() && !fp.empty()) prompt = fp;
+            }
             if (!player.vehicle) {
                 for (Train* t : traffic.trains()) {
                     if (!t->doorsOpen()) continue;
@@ -2785,6 +2829,7 @@ int main(int argc, char** argv) {
                 }
             }
             mcd.drawUI(text, w, h, ui, in);
+            food.drawUI(text, w, h, ui, in);
             text.end();
         }
         // ---------- multiplayer: namen boven de hoofden, chat, spelerslijst ----------
