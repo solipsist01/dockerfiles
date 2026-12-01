@@ -547,9 +547,23 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     }
     // diepe witte balken over de volle breedte (zoals het plafond van de tunnel uit 2018), om de 2,4 m
     for (float v = PASSAGE_V0 + 2.4f; v < PASSAGE_V1 - 0.5f; v += 2.4f)
-        for (const Rect& r : subtract({PASSAGE_U0, PASSAGE_U1, v - 0.18f, v + 0.18f}, holes)) {
-            s.box(r.u0, r.u1, r.v0, r.v1, C - 0.42f, C - 0.02f, Vec3(0.95f, 0.95f, 0.94f), EX_INDOOR);
-            s.flat({r.u0, r.u1, r.v0 + 0.02f, r.v1 - 0.02f}, C - 0.425f, Vec3(0.78f, 0.78f, 0.77f), EX_INDOOR, false);
+        // diep in het midden; de laatste 6 m voor de winkelpuien ondiep (onderkant boven de naamborden, anders hangen
+        // de balken in de zichtlijn naar de borden)
+        for (const Rect& r : subtract({PASSAGE_U0, FRONT_U, v - 0.18f, v + 0.18f}, holes)) {
+            float deepA = std::max(r.u0, PASSAGE_U0 + 6.0f), deepB = std::min(r.u1, FRONT_U - 6.0f);
+            auto beam = [&](float a, float b2, float depth) {
+                if (b2 - a < 0.01f) return;
+                s.box(a, b2, r.v0, r.v1, C - depth, C - 0.02f, Vec3(0.95f, 0.95f, 0.94f), EX_INDOOR);
+                s.flat({a, b2, r.v0 + 0.02f, r.v1 - 0.02f}, C - depth - 0.005f, Vec3(0.78f, 0.78f, 0.77f), EX_INDOOR, false);
+            };
+            const float shallow = std::max(0.08f, C - (F + 3.45f));
+            if (deepB > deepA) {
+                beam(deepA, deepB, 0.42f);
+                beam(r.u0, deepA, shallow);
+                beam(deepB, r.u1, shallow);
+            } else {
+                beam(r.u0, r.u1, shallow);
+            }
         }
 
     // spoordek tussen de eilanden (boven het plafond)
@@ -861,7 +875,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     const Vec3 W(1, 1, 1);
     // passage, westzijde (achter de wand: u < -17)
     buildShop(s, "Coffee Fellows", {-23.0f, PASSAGE_U0, -27, -20}, 1, style(Vec3(0.22f, 0.13f, 0.08f), W), F);
-    buildShop(s, "Julia's", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.80f, 0.10f, 0.15f), W), F);
+    buildShop(s, "Starbucks", {-23.0f, PASSAGE_U0, 36, 42}, 1, style(Vec3(0.0f, 0.38f, 0.24f), W), F);  // (voorheen Julia's)
     // passage, oostzijde: pui op FRONT_U (begin van de roltrappen), diep tot de achterwand op u 22; winkels die over een
     // trapopening zouden vallen schuiven ernaast (Etos zit direct naast de trap naar spoor 3/4, zoals op de foto's)
     {
@@ -915,7 +929,6 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     buildShop(s, "The Döner Company", {-37, -28, 58, 64}, 2, style(Vec3(0.10f, 0.10f, 0.10f), Vec3(1.0f, 0.8f, 0.2f)), F);
     buildShop(s, "Toiletten", {-25, -19, 59, 64}, 2, style(Vec3(0.30f, 0.32f, 0.35f), W), F);
     buildShop(s, "Dunkin'", {-46, -38, 47.2f, 52}, 3, style(Vec3(1.0f, 0.45f, 0.05f), Vec3(0.85f, 0.10f, 0.50f)), F);
-    buildShop(s, "Starbucks", {-14, -5, 47.2f, 53}, 3, style(Vec3(0.0f, 0.38f, 0.24f), W), F);
     buildShop(s, "Enterprise", {14.5f, 22, 52, 58}, 0, style(Vec3(0.0f, 0.45f, 0.25f), W), F);
     // NS-servicebalie in de Zuidhal
     buildShop(s, "NS Service", {-12, -2, -80, -74}, 1, style(NS_YELLOW, NS_BLUE), F);
