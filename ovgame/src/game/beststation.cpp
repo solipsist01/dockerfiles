@@ -139,8 +139,15 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
 
     // ================= TUNNEL =================
     std::vector<const RailLine*> tun;
-    for (const RailLine& r : world.rails)
-        if (r.tunnel) tun.push_back(&r);
+    // alleen de Spoortunnel Best zelf: sinds de uitbreiding naar Utrecht en verder zijn er elders langere tunnelsporen,
+    // en dan werd de tunnel van Best daar gebouwd (en bleef Best leeg)
+    for (const RailLine& r : world.rails) {
+        if (!r.tunnel) continue;
+        bool nearBest = false;
+        for (const RailPoint& p : r.pts)
+            if (std::hypot(p.x - stationPt.x, p.z - stationPt.z) < 1500) { nearBest = true; break; }
+        if (nearBest) tun.push_back(&r);
+    }
     const RailLine* ref = nullptr;
     for (const RailLine* r : tun)
         if (!ref || r->pts.size() > ref->pts.size()) ref = r;

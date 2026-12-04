@@ -2290,7 +2290,11 @@ int main(int argc, char** argv) {
                     eye = eye + f2 * dist + Vec3(0, 0.05f, 0);
                     fwd = fwd * -1.0f;
                 }
-                if (!player.vehicle) eye.y = std::max(eye.y, world.heightAt(eye.x, eye.z) + 0.3f);
+                if (!player.vehicle) {
+                    // niet onder het maaiveld, maar in een tunnel (Best, Zwolle) ligt het maaiveld boven je: dan niet erbovenop
+                    float g = world.heightAt(eye.x, eye.z);
+                    if (g < player.pos.y + 2.5f) eye.y = std::max(eye.y, g + 0.3f);
+                }
                 else {
                     // onder het plafond blijven
                     CarPose cp = player.vehicle->carPose(player.car);

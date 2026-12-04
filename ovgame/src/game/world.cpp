@@ -369,7 +369,7 @@ unsigned long __stdcall World::threadMain(void* p) {
                 r->n = n;
                 r->h.resize((size_t)n * n);
                 fread(r->h.data(), 4, r->h.size(), f);
-                const std::vector<float> h0 = w->trackShift_.empty() ? std::vector<float>() : r->h;  // terrein voor het verleggen
+                const std::vector<float> h0 = w->trackShift_.empty() && w->cover_.empty() ? std::vector<float>() : r->h;  // terrein voor het verleggen
                 w->shiftTerrain(t.x, t.y, n, r->h);
                 uint32_t hb = 0;
                 readT(f, hb);
@@ -623,6 +623,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     fixSteelBridges();
     levelStationTracks();
     alignStationTracks();
+    coverBestTunnel();
     uint32_t nh = 0;
     readT(f, nh);
     for (uint32_t i = 0; i < nh; i++) {
@@ -1113,8 +1114,10 @@ void World::levelStationTracks() {
     printf("Spoor in stations vlak: %d stations, %d spoorpunten verlegd\n", groups, moved);
 }
 
-// Spoor langs perrons recht en op 1,65 m van de perronrand (de kaart heeft knikjes en afwijkingen tot een meter, waardoor
-// treinen over de perronrand staken). Voorbij de perronkop loopt de verschuiving over 60 m langs het spoornet terug.
+// Spoor langs perrons op 1,65 m van de perronrand (de kaart heeft knikjes en afwijkingen tot een meter, waardoor treinen
+// over de perronrand staken). Perrons zijn niet altijd recht (Eindhoven, Utrecht: aan het eind in een bocht): de rand
+// volgt dan het spoor in korte stukjes. Die tellen ook mee, maar alleen waar het spoor evenwijdig aan dat stukje loopt
+// (geen perronkoppen). Voorbij de perronkop loopt de verschuiving over 60 m langs het spoornet terug.
 void World::alignStationTracks() {
     struct Edge { float ax, az, bx, bz, nx, nz, len, level, dmin, dmax; };
     std::vector<Edge> edges;
@@ -1126,13 +1129,13 @@ void World::alignStationTracks() {
         for (size_t k = 0, j = pts.size() - 1; k < pts.size(); j = k++) {
             float ax = pts[j].first, az = pts[j].second, bx = pts[k].first, bz = pts[k].second;
             float len = std::hypot(bx - ax, bz - az);
-            if (len < 25.0f || len > 600.0f) continue;  // alleen de lange zijden (perronranden)
+            if (len < 3.0f || len > 600.0f) continue;  // perronranden; korte stukjes alleen evenwijdig aan het spoor (zie onder)
             float nx = (bz - az) / len, nz = -(bx - ax) / len;
             if (area < 0) { nx = -nx; nz = -nz; }
             edges.push_back({ax, az, bx, bz, nx, nz, len, level, dmin, dmax});
         }
     };
-    for (const OsmPlatform& p : platforms) addPoly(p.pts, p.height - 0.80f, 0.9f, 2.8f);
+    for (const OsmPlatform& p : platforms) addPoly(p.pts, p.height - 0.80f, -0.3f, 2.8f);  // < 0,9 m alleen evenwijdig (zie onder)
     for (const EhvIsland& is : EHV_ISLANDS) {
         std::vector<std::pair<float, float>> q;
         for (auto uv : {std::make_pair(is.u0, is.v0), std::make_pair(is.u1, is.v0), std::make_pair(is.u1, is.v1), std::make_pair(is.u0, is.v1)}) {
@@ -1204,14 +1207,20 @@ void World::alignStationTracks() {
         float best = 1e9f, bx = 0, bz = 0;
         for (int e : it->second) {
             const Edge& E = edges[e];
-            if (std::fabs(p.y - E.level) > 1.0f) continue;
             float tx = (E.bx - E.ax) / E.len, tz = (E.bz - E.az) / E.len;
             float t = (p.x - E.ax) * tx + (p.z - E.az) * tz;
+            if (std::fabs(p.y - E.level) > 1.0f) continue;
             if (t < 0.5f || t > E.len - 0.5f) continue;
             float d = (p.x - E.ax) * E.nx + (p.z - E.az) * E.nz;  // afstand naar buiten
             if (d < E.dmin || d > E.dmax) continue;
-            if ((d > 2.8f || d < 0.2f) && (dl < 0.1f || std::fabs((ddx * tz - ddz * tx) / dl) > 0.06f)) continue;
-            if (std::fabs(d - 1.65f) < best) { best = std::fabs(d - 1.65f); bx = E.nx * (1.65f - d); bz = E.nz * (1.65f - d); }
+            float skew = dl < 0.1f ? 1.0f : std::fabs((ddx * tz - ddz * tx) / dl);  // sinus van de hoek spoor - rand
+            if (d > 2.8f && skew > 0.06f) continue;   // ver weg (eigen perrons Eindhoven): alleen evenwijdig spoor
+            const bool own = E.dmin < -1.0f;  // eigen rechte perrons van Eindhoven Centraal
+            if (d < (own ? 0.2f : 0.9f) && skew > (own ? 0.06f : 0.15f)) continue;  // (bijna) tegen/over de rand: alleen (bijna) evenwijdig spoor
+            if (E.len < 25.0f && skew > 0.2f) continue;  // kort stuk (bocht, kop): alleen als het spoor er evenwijdig langs loopt
+            // OSM: de dichtstbijzijnde rand telt (overlappende perronvlakken); eigen perrons: de rand die het best past
+            float score = own ? std::fabs(d - 1.65f) : d;
+            if (score < best) { best = score; bx = E.nx * (1.65f - d); bz = E.nz * (1.65f - d); }
         }
         if (best > 1e8f) continue;
         dx[n] = bx; dz[n] = bz; sd[n] = 0;
@@ -1232,6 +1241,39 @@ void World::alignStationTracks() {
             if (d < sd[m.first] && d < FADE) { sd[m.first] = d; src[m.first] = src[e.second]; pq.push({d, m.first}); }
         }
     }
+    // test: spoorpunten die over of te dicht (< 1,3 m: de trein steekt 1,4-1,5 m uit) langs een perron liggen
+    auto tooClose = [&](const char* label) {
+        if (!getenv("OV_RAILCHECK")) return;
+        int bad = 0;
+        float worst = 1e9f, wx = 0, wz = 0;
+        for (const OsmPlatform& pf : platforms) {
+            float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+            for (auto& q : pf.pts) { x0 = std::min(x0, q.first); x1 = std::max(x1, q.first); z0 = std::min(z0, q.second); z1 = std::max(z1, q.second); }
+            for (int q = 0; q < N; q++) {
+                const RailPoint& r = *P[q];
+                if (r.x < x0 - 2 || r.x > x1 + 2 || r.z < z0 - 2 || r.z > z1 + 2 || std::fabs(r.y - (pf.height - 0.80f)) > 1.0f) continue;
+                bool in = false;
+                float best = 1e9f;
+                for (size_t k = 0, j = pf.pts.size() - 1; k < pf.pts.size(); j = k++) {
+                    float ax = pf.pts[j].first, az = pf.pts[j].second, bx = pf.pts[k].first, bz = pf.pts[k].second;
+                    if ((bz > r.z) != (az > r.z) && r.x < (ax - bx) * (r.z - bz) / (az - bz) + bx) in = !in;
+                    float ddx = bx - ax, ddz = bz - az, l2 = ddx * ddx + ddz * ddz;
+                    float t = l2 > 0 ? clampf(((r.x - ax) * ddx + (r.z - az) * ddz) / l2, 0, 1) : 0;
+                    best = std::min(best, std::hypot(r.x - ax - ddx * t, r.z - az - ddz * t));
+                }
+                float d = in ? -best : best;
+                if (d < 1.3f) {
+                    bad++;
+                    if (d < worst) { worst = d; wx = r.x; wz = r.z; }
+                    if (getenv("OV_RAILCHECK2")) printf("    dicht %s: %.2f m bij x %.1f z %.1f (perron %s)\n", label, d, r.x, r.z, pf.name.c_str());
+                }
+            }
+        }
+        printf("  %s: %d spoorpunten over/te dicht bij een perron (ergste %.2f m bij x %.0f z %.0f)\n", label, bad, worst, wx, wz);
+    };
+    tooClose("voor rechtleggen");
+    std::vector<std::pair<float, float>> orig(N);
+    for (int q = 0; q < N; q++) orig[q] = {P[q]->x, P[q]->z};
     int moved = 0;
     for (int q = 0; q < N; q++) {
         int n = id[q];
@@ -1241,6 +1283,31 @@ void World::alignStationTracks() {
         if (std::fabs(mx) + std::fabs(mz) > 0.01f) moved++;
         P[q]->x += mx;
         P[q]->z += mz;
+    }
+    tooClose("na rechtleggen");
+    if (const char* da = getenv("OV_DUMPAT")) {  // test: perrons en spoor rond een plek wegschrijven ("x z r bestand")
+        float X = 0, Z = 0, R = 0;
+        char fn[260] = {0};
+        if (sscanf(da, "%f %f %f %259s", &X, &Z, &R, fn) == 4)
+            if (FILE* o = fopen(fn, "w")) {
+                for (const OsmPlatform& pf : platforms) {
+                    bool nearP = false;
+                    for (auto& q : pf.pts) nearP |= std::hypot(q.first - X, q.second - Z) < R;
+                    if (!nearP) continue;
+                    fprintf(o, "P %s|%.2f", pf.name.c_str(), pf.height);
+                    for (auto& q : pf.pts) fprintf(o, " %.2f %.2f", q.first, q.second);
+                    fprintf(o, "\n");
+                }
+                for (size_t l = 0; l < rails.size(); l++) {
+                    bool any = false;
+                    for (auto& q : rails[l].pts) any |= std::hypot(q.x - X, q.z - Z) < R;
+                    if (!any) continue;
+                    fprintf(o, "R %zu", l);
+                    for (size_t k = 0; k < rails[l].pts.size(); k++) fprintf(o, " %.2f %.2f %.2f %.2f %.2f", rails[l].pts[k].x, rails[l].pts[k].z, rails[l].pts[k].y, orig[base[l] + k].first, orig[base[l] + k].second);
+                    fprintf(o, "\n");
+                }
+                fclose(o);
+            }
     }
     if (getenv("OV_RAILCHECK")) {
         static const float TV[7] = {0, -30.68f, -11.73f, -7.23f, 7.99f, 12.94f, 30.37f};
@@ -1258,9 +1325,102 @@ void World::alignStationTracks() {
     printf("Spoor langs perrons recht: %zu perronranden, %d ankers, %d punten verschoven (max %.2f m)\n", edges.size(), anchors, moved, maxMove);
 }
 
+// Station Best ligt in de Spoortunnel Best. De converter verlaagt het terrein onder elk OSM-perron tot net onder het
+// perron (tegen terrein dat door perronkappen heen steekt), ook onder deze ondergrondse perrons: dan lag er een kuil tot
+// op het spoor in het maaiveld, met zaagtandranden die als bergen in de tunnel staken. Hier gaat het maaiveld boven de
+// tunnelsporen weer dicht (niet de laatste 9 m bij de tunnelmonden: daar begint de open bak).
+void World::coverBestTunnel() {
+    cover_.clear();
+    float bx = 0, bz = 0;
+    bool have = false;
+    for (const MapPoint& p : points)
+        if (p.kind == POINT_STATION && p.name == "Best") { bx = p.x; bz = p.z; have = true; }
+    if (!have) return;
+    int lines = 0, n = 0;
+    for (const RailLine& r : rails) {
+        if (!r.tunnel || r.pts.size() < 2) continue;
+        bool nearBest = false;
+        for (const RailPoint& p : r.pts)
+            if (std::hypot(p.x - bx, p.z - bz) < 1500) { nearBest = true; break; }
+        if (!nearBest) continue;
+        lines++;
+        float total = 0;
+        for (size_t k = 1; k < r.pts.size(); k++) total += std::hypot(r.pts[k].x - r.pts[k - 1].x, r.pts[k].z - r.pts[k - 1].z);
+        float acc = 0;
+        for (size_t k = 0; k + 1 < r.pts.size(); k++) {
+            const RailPoint &a = r.pts[k], &b = r.pts[k + 1];
+            float len = std::hypot(b.x - a.x, b.z - a.z);
+            int m = std::max(1, (int)(len / 2));
+            for (int q = 0; q < m; q++) {
+                float t = (float)q / m, s = acc + len * t;
+                if (s < 9.0f || s > total - 9.0f) continue;
+                TrackShift ts{a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.y + (b.y - a.y) * t, 0};
+                int tx0 = (int)std::floor((rdX(ts.x) - 10) / TILE), tx1 = (int)std::floor((rdX(ts.x) + 10) / TILE);
+                int ty0 = (int)std::floor((rdY(ts.z) - 10) / TILE), ty1 = (int)std::floor((rdY(ts.z) + 10) / TILE);
+                for (int ta = tx0; ta <= tx1; ta++)
+                    for (int tb = ty0; tb <= ty1; tb++) cover_[((int64_t)(ta * TILE) << 32) | (uint32_t)(tb * TILE)].push_back(ts);
+                n++;
+            }
+            acc += len;
+        }
+    }
+    // perrons in de tunnel: ook hun buitenrand (zijperrons liggen tot 11 m van het spoor); per punt om de 2 m, alleen
+    // waar het dichtstbijzijnde spoor een tunnelspoor is (het noordelijke stuk van de perrons ligt in de open bak)
+    int pn = 0;
+    std::vector<const RailLine*> nearRails;
+    for (const RailLine& r : rails)
+        for (const RailPoint& p : r.pts)
+            if (std::hypot(p.x - bx, p.z - bz) < 1600) { nearRails.push_back(&r); break; }
+    for (const OsmPlatform& pf : platforms) {
+        if (pf.pts.size() < 3) continue;
+        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (auto& q : pf.pts) { x0 = std::min(x0, q.first); x1 = std::max(x1, q.first); z0 = std::min(z0, q.second); z1 = std::max(z1, q.second); }
+        if (std::hypot((x0 + x1) / 2 - bx, (z0 + z1) / 2 - bz) > 1500) continue;
+        for (float x = x0; x <= x1; x += 2.0f)
+            for (float z = z0; z <= z1; z += 2.0f) {
+                bool in = false;
+                for (size_t k = 0, j = pf.pts.size() - 1; k < pf.pts.size(); j = k++)
+                    if ((pf.pts[k].second > z) != (pf.pts[j].second > z) &&
+                        x < (pf.pts[j].first - pf.pts[k].first) * (z - pf.pts[k].second) / (pf.pts[j].second - pf.pts[k].second) + pf.pts[k].first)
+                        in = !in;
+                if (!in) continue;
+                float bd = 1e9f;
+                bool tun = false;
+                for (const RailLine* r : nearRails)
+                    for (size_t k = 0; k < r->pts.size(); k++) {
+                        float d = std::hypot(r->pts[k].x - x, r->pts[k].z - z);
+                        if (d < bd) { bd = d; tun = r->tunnel && k >= 3 && k + 3 < r->pts.size(); }
+                    }
+                if (!tun || bd > 15) continue;
+                TrackShift ts{x, z, pf.height - 0.80f, 0};
+                int ta = (int)std::floor(rdX(x) / TILE), tb = (int)std::floor(rdY(z) / TILE);
+                for (int a2 = ta - 1; a2 <= ta + 1; a2++)
+                    for (int b2 = tb - 1; b2 <= tb + 1; b2++) cover_[((int64_t)(a2 * TILE) << 32) | (uint32_t)(b2 * TILE)].push_back(ts);
+                pn++;
+            }
+    }
+    printf("Tunnel Best: maaiveld dicht boven %d sporen (%d punten) en %d perronpunten\n", lines, n, pn);
+}
+
 void World::shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const {
+    if (n < 2) return;
+    auto cv = cover_.find(((int64_t)tileX << 32) | (uint32_t)tileY);
+    if (cv != cover_.end()) {
+        // tunnel Best: terrein dat in het tunnelprofiel zakt (tot 6,4 m boven het spoor) weer dicht, tot 6,9 m
+        const float sp = (float)TILE / (n - 1), R = 7.0f;
+        for (const TrackShift& ts : cv->second) {
+            float fx = (float)((rdX(ts.x) - tileX) / sp), fy = (float)((tileY + TILE - rdY(ts.z)) / sp);
+            int r = (int)(R / sp) + 1;
+            for (int j = std::max(0, (int)fy - r); j <= std::min(n - 1, (int)fy + r + 1); j++)
+                for (int i = std::max(0, (int)fx - r); i <= std::min(n - 1, (int)fx + r + 1); i++) {
+                    if (std::hypot(i - fx, j - fy) * sp > R) continue;
+                    float& hh = h[(size_t)j * n + i];
+                    if (hh < ts.y + 6.4f) hh = ts.y + 6.9f;
+                }
+        }
+    }
     auto it = trackShift_.find(((int64_t)tileX << 32) | (uint32_t)tileY);
-    if (it == trackShift_.end() || n < 2) return;
+    if (it == trackShift_.end()) return;
     const float sp = (float)TILE / (n - 1), R = 9.0f;
     std::vector<float> bd((size_t)n * n, 1e9f), by((size_t)n * n, 0), bs((size_t)n * n, 0);
     for (const TrackShift& ts : it->second) {

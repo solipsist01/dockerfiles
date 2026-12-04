@@ -90,7 +90,8 @@ public:
     std::vector<OsmPlatform> platforms;
     void fixSteelBridges();     // hoogte van vakwerkbruggen uit de aansluitende sporen
     void levelStationTracks();
-    void alignStationTracks();  // spoor langs perrons recht, 1,65 m uit de perronrand  // spoor langs perrons vlak (na het inlezen van sporen en perrons)
+    void alignStationTracks();  // spoor langs perrons op 1,65 m van de perronrand (ook in bochten)
+    void coverBestTunnel();     // maaiveld boven de Spoortunnel Best dicht (de converter groef het tot perronhoogte af)
     std::vector<HallRing> halls;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
@@ -162,6 +163,8 @@ private:
     struct TrackShift { float x, z, y, dy; };
     std::unordered_map<int64_t, std::vector<TrackShift>> trackShift_;
     std::set<int> levelSkip_;
+    // Spoortunnel Best: spoorpunten (y = spoorhoogte) waarboven het terrein minstens tot over het tunneldak moet komen
+    std::unordered_map<int64_t, std::vector<TrackShift>> cover_;
     void shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const;  // terrein mee met het verlegde spoor
     mutable std::mutex heightMx_;  // heightAt mag uit meerdere threads (spoornet en stations worden tegelijk opgebouwd)
     const HeightTile* heightTile(int tile) const;
