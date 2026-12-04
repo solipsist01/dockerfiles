@@ -165,6 +165,8 @@ private:
     std::set<int> levelSkip_;
     // Spoortunnel Best: spoorpunten (y = spoorhoogte) waarboven het terrein minstens tot over het tunneldak moet komen
     std::unordered_map<int64_t, std::vector<TrackShift>> cover_;
+    std::vector<std::pair<float, float>> bestHall_;  // stationshal Best: daaronder geen maaiveld (trapgaten)
+    float bestHallLow_ = 1e9f;
     void shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const;  // terrein mee met het verlegde spoor
     mutable std::mutex heightMx_;  // heightAt mag uit meerdere threads (spoornet en stations worden tegelijk opgebouwd)
     const HeightTile* heightTile(int tile) const;

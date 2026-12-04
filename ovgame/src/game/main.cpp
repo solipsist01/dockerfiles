@@ -1660,6 +1660,37 @@ int main(int argc, char** argv) {
                 }
                 if (wf) fclose(wf);
             }
+        for (int i = 1; i + 2 < argc; i++)  // test: lopen (W) langs wereldpunten "x,z x,z ...", positie en hoogte wegschrijven
+            if (strcmp(argv[i], "--worldwalk") == 0) {
+                FILE* wf = fopen(argv[i + 1], "w");
+                std::vector<std::pair<float, float>> pts;
+                for (const char* q = argv[i + 2]; *q;) {
+                    float a, b;
+                    int n = 0;
+                    if (sscanf(q, "%f,%f%n", &a, &b, &n) != 2) break;
+                    pts.push_back({a, b});
+                    q += n;
+                    while (*q == ' ') q++;
+                }
+                Input fake;
+                fake.captured = true;
+                if (wf) fprintf(wf, "start x=%.2f z=%.2f y=%.2f\n", player.pos.x, player.pos.z, player.pos.y);
+                for (size_t w = 0; w < pts.size(); w++) {
+                    float best = 1e9f, stuck = 0;
+                    bool ok = false;
+                    for (float t = 0; t < 30; t += 0.05f) {
+                        float dx = pts[w].first - player.pos.x, dz = pts[w].second - player.pos.z, d = std::hypot(dx, dz);
+                        if (d < 0.25f) { ok = true; break; }
+                        if (d < best - 0.02f) { best = d; stuck = 0; } else if ((stuck += 0.05f) > 1.5f) break;
+                        player.yaw = std::atan2(dx, -dz);
+                        fake.down['W'] = true;
+                        simulate(0.05f, fake);
+                        if (wf) fprintf(wf, "  x=%.2f z=%.2f y=%.2f\n", player.pos.x, player.pos.z, player.pos.y);
+                    }
+                    if (wf) fprintf(wf, "punt %zu (%.2f, %.2f): %s, y %.2f\n", w, pts[w].first, pts[w].second, ok ? "bereikt" : "VAST", player.pos.y);
+                }
+                if (wf) fclose(wf);
+            }
         for (int i = 1; i < argc; i++)  // test: S seconden vooruit lopen (W), hoogte in de bak wegschrijven
             if (strcmp(argv[i], "--walk") == 0 && i + 2 < argc) {
                 Input fake;

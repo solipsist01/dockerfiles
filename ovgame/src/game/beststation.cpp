@@ -7,6 +7,8 @@
 //    blauwe kolommen, rode trapleuningen, blauwe stalen liftschachten; open bak met roze keerwanden.
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
 #include "../third_party/earcut.hpp"
 #include "station.h"
 
@@ -80,7 +82,7 @@ struct Builder {
     }
 };
 
-struct Flight { Vec3 a, b; float ya = 0, yb = 0; bool used = false; int chain = -1; };
+struct Flight { Vec3 a, b; float level = 0; };
 }  // namespace
 
 void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, MeshBuilder& op, MeshBuilder& gl,
@@ -208,9 +210,16 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             if (sc.station) { sc.L = std::min(sc.L, pmin - 0.1f); sc.R = std::max(sc.R, pmax + 0.1f); }
             float terr = world.heightAt(sc.p.x, sc.p.z);
             sc.ceil = std::min(sc.y + 6.4f, terr - 0.5f);
+            // onder de hal is de halvloer het plafond (daar is geen maaiveld)
+            if (!hallPoly.empty() && inPoly(hallPoly, sc.p.x, sc.p.z)) sc.ceil = std::min(sc.y + 6.4f, hallY - 0.9f);
         }
     }
     auto underHall = [&](Vec3 p) { return !hallPoly.empty() && inPoly(hallPoly, p.x, p.z); };
+    struct SideWall { Vec3 p0, p1; float ya, yb, ca, cb; Vec3 in; bool station, lamp; };
+    std::vector<SideWall> sideWalls;  // buitenwanden van de tunnel
+    std::vector<SideWall> midWalls;   // wanden tussen de tunnelbuizen (in = dwarsrichting)
+    struct Column { Vec3 p, d; float ceil; };
+    std::vector<Column> columns;  // blauwe kolommen op de eilandperrons
     for (size_t k = 0; k + 1 < secs.size(); k++) {
         const Sec& a = secs[k];
         const Sec& b = secs[k + 1];
@@ -222,25 +231,12 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 CONCRETE_DARK, EX_PLAIN);
         Vec3 mid = (a.p + b.p) * 0.5f;
         col.addFloor({mid.x + a.r.x * (a.L + a.R) / 2, mid.z + a.r.z * (a.L + a.R) / 2, a.d.x, a.d.z, 2.1f, (a.R - a.L) / 2, (a.y + b.y) / 2, (a.y + b.y) / 2, 0});
-        // buitenwanden: tegels in het station, anders beton
+        // buitenwanden (later: niet waar een trappenhuis in een nis naast het perron staat)
         for (int side = 0; side < 2; side++) {
             Vec3 p0 = side ? aR : aL, p1 = side ? bR : bL;
             p0.y = 0;
             p1.y = 0;
-            float c0 = a.ceil, c1 = b.ceil;
-            if (st) {
-                B.wall(p0, p1, a.y - 0.45f, a.y + 3.2f, b.y - 0.45f, b.y + 3.2f, TILE_BEIGE, EX_TILEWALL);
-                B.wall(p0, p1, a.y + 3.2f, c0, b.y + 3.2f, c1, CONCRETE_DARK, EX_PLAIN);
-            } else {
-                B.wall(p0, p1, a.y - 0.45f, c0, b.y - 0.45f, c1, CONCRETE * 0.85f, EX_PLAIN);
-            }
-            B.solid(p0, p1, 0.4f, a.y - 1, c0);
-            // groene lichtlijn (station) / tunnelverlichting
-            if (st) B.beam(p0 + Vec3(0, a.y + 4.6f, 0) + (side ? a.r * -0.06f : a.r * 0.06f), p1 + Vec3(0, b.y + 4.6f, 0) + (side ? b.r * -0.06f : b.r * 0.06f), 0.05f, 0.09f, GREEN_LIGHT, EX_LIGHT);
-            else if (k % 6 == 0) {
-                Vec3 lp = p0 + Vec3(0, a.y + 4.8f, 0) + (side ? a.r * -0.1f : a.r * 0.1f);
-                op.box(lp, {0.25f, 0.12f, 0.25f}, Vec3(1.0f, 0.95f, 0.85f), EX_LIGHT);
-            }
+            sideWalls.push_back({p0, p1, a.y, b.y, a.ceil, b.ceil, side ? a.r * -1.0f : a.r, st, !st && k % 6 == 0});
         }
         // plafond (niet onder de hal: daar is de halvloer het plafond)
         if (!underHall(mid)) {
@@ -264,12 +260,9 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 if (iv.first < m + 0.5f && iv.second > m - 0.5f) platformBetween = true;
             Vec3 p0 = a.p + a.r * m, p1 = b.p + b.r * m;
             if (!platformBetween) {
-                for (float off : {-0.4f, 0.4f}) B.wall(p0 + a.r * off, p1 + b.r * off, a.y - 0.45f, a.ceil, b.y - 0.45f, b.ceil, CONCRETE * 0.8f, EX_PLAIN);
-                B.solid(p0, p1, 0.8f, a.y - 1, a.ceil);
+                midWalls.push_back({p0, p1, a.y, b.y, a.ceil, b.ceil, a.r, false, false});  // later, niet door een trap
             } else if (k % 2 == 0) {
-                float pf = platformY;
-                op.box(Vec3(p0.x, (pf + a.ceil) / 2, p0.z), {0.55f, a.ceil - pf, 0.55f}, BLUE_STEEL, EX_PLAIN);
-                col.addBox({p0.x, p0.z, a.d.x, a.d.z, 0.3f, 0.3f, pf - 1, a.ceil});
+                columns.push_back({p0, a.d, a.ceil});  // later, niet in een trap of liftschacht
             }
         }
         // plafondlampen boven de perrons
@@ -341,67 +334,165 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
     }
 
     // ================= TRAPPEN EN BORDESSEN =================
+    // OSM: elke opgang is een groep trappen (highway=steps) die om de lift heen draaien (U-vorm, west en noord) of uit
+    // twee bovenste trappen op een tussenbordes komen (oost). De lift staat naast de trappen, niet in het trapgat.
     std::vector<Flight> flights;
     for (const WorldFeature& f : world.features)
         if (f.kind == FEAT_STEPS && f.pts.size() >= 2 && std::hypot(f.pts.front().x - stationPt.x, f.pts.front().z - stationPt.z) < 120) {
             Flight fl;
             fl.a = f.pts.front();
             fl.b = f.pts.back();
+            fl.level = f.a;
             flights.push_back(fl);
         }
-    // ketens: begin bij een trap met een uiteinde op een perron, volg aansluitende trappen (bordes) naar boven
-    struct Chain { std::vector<int> fl; std::vector<bool> flip; };
-    std::vector<Chain> chains;
-    for (int i = 0; i < (int)flights.size(); i++) {
-        Flight& f = flights[i];
-        if (f.used) continue;
-        bool aOn = onPlatform(f.a.x, f.a.z, 1.2f), bOn = onPlatform(f.b.x, f.b.z, 1.2f);
-        if (aOn == bOn) continue;
-        Chain c;
-        c.fl.push_back(i);
-        c.flip.push_back(bOn);  // flip: b is het lage uiteinde
-        f.used = true;
-        Vec3 top = bOn ? f.a : f.b;
-        for (int guard = 0; guard < 4; guard++) {
-            int next = -1;
-            bool nflip = false;
-            float bd = 4.5f;
-            for (int j = 0; j < (int)flights.size(); j++) {
-                if (flights[j].used) continue;
-                float da = std::hypot(flights[j].a.x - top.x, flights[j].a.z - top.z), db = std::hypot(flights[j].b.x - top.x, flights[j].b.z - top.z);
-                if (da < bd) { bd = da; next = j; nflip = false; }
-                if (db < bd) { bd = db; next = j; nflip = true; }
+    const float W = 2.2f;      // trapbreedte
+    const float LINK = 4.5f;   // trapuiteinden die bij elkaar horen (bordes)
+    auto d2 = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    // groepen: trappen met uiteinden bij elkaar
+    std::vector<int> grp(flights.size());
+    for (size_t i = 0; i < flights.size(); i++) grp[i] = (int)i;
+    std::function<int(int)> root = [&](int i) { return grp[i] == i ? i : grp[i] = root(grp[i]); };
+    for (size_t i = 0; i < flights.size(); i++)
+        for (size_t j = i + 1; j < flights.size(); j++) {
+            const Flight &f = flights[i], &g = flights[j];
+            if (std::min({d2(f.a, g.a), d2(f.a, g.b), d2(f.b, g.a), d2(f.b, g.b)}) < LINK) grp[root((int)i)] = root((int)j);
+        }
+    struct Part { float s0, s1, t0, t1; };  // rechthoek in het assenstelsel van de groep
+    struct Group {
+        std::vector<int> fl;
+        Vec3 O, U, R;
+        float y0 = 0;
+        std::vector<Part> parts;          // trappen, bordessen, liftschacht: samen het gat in de halvloer
+        std::vector<Vec3> topEnds;        // bovenkant van de bovenste trappen (daar geen balustrade)
+        std::vector<Vec3> bottomEnds;     // onderkant van de onderste trappen (daar geen nismuur)
+        std::vector<std::pair<Vec3, Vec3>> approach;  // looppad vóór de onderste trede (daar geen tunnelwand)
+        bool inApproach(Vec3 p, float r) const {
+            for (auto& a : approach) {
+                Vec3 d = a.second - a.first;
+                float l2 = d.x * d.x + d.z * d.z;
+                float t = l2 > 0 ? std::clamp(((p.x - a.first.x) * d.x + (p.z - a.first.z) * d.z) / l2, 0.0f, 1.0f) : 0;
+                if (std::hypot(p.x - a.first.x - d.x * t, p.z - a.first.z - d.z * t) < r) return true;
             }
-            if (next < 0) break;
-            flights[next].used = true;
-            c.fl.push_back(next);
-            c.flip.push_back(nflip);
-            top = nflip ? flights[next].a : flights[next].b;
+            return false;
         }
-        chains.push_back(c);
+        std::vector<Vec3> liftSquare;     // hoeken van de schacht (geen balustrade langs de schacht)
+        Vec3 toF(Vec3 p) const { Vec3 d = p - O; return Vec3(d.x * U.x + d.z * U.z, 0, d.x * R.x + d.z * R.z); }
+        Vec3 fromF(float s, float t) const { return O + U * s + R * t; }
+        bool inParts(Vec3 p, float m = 0) const {
+            Vec3 f = toF(p);
+            for (const Part& q : parts)
+                if (f.x > q.s0 - m && f.x < q.s1 + m && f.z > q.t0 - m && f.z < q.t1 + m) return true;
+            return false;
+        }
+    };
+    std::vector<Group> groups;
+    {
+        std::map<int, int> gi;
+        for (size_t i = 0; i < flights.size(); i++) {
+            int r = root((int)i);
+            if (!gi.count(r)) { gi[r] = (int)groups.size(); groups.emplace_back(); }
+            groups[gi[r]].fl.push_back((int)i);
+        }
     }
-    std::vector<CBox> openings;  // gaten in de halvloer
-    for (const Chain& c : chains) {
-        int n = (int)c.fl.size();
-        const OsmPlatform* pf = nullptr;
-        {
-            const Flight& f0 = flights[c.fl[0]];
-            Vec3 lo = c.flip[0] ? f0.b : f0.a;
-            pf = onPlatform(lo.x, lo.z, 1.2f);
+    // rail (glas, rode leuning, onderrand) langs a-b behalve waar een trap aansluit (uiteinden in 'open', breedte W)
+    auto railAlong = [&](Vec3 a, Vec3 b, float y, const std::vector<Vec3>& open, bool collide) {
+        Vec3 d = b - a;
+        float L = std::hypot(d.x, d.z);
+        if (L < 0.05f) return;
+        Vec3 u = d * (1.0f / L), n(-u.z, 0, u.x);
+        std::vector<std::pair<float, float>> cut;
+        for (Vec3 e : open) {
+            float t = (e.x - a.x) * u.x + (e.z - a.z) * u.z, off = std::fabs((e.x - a.x) * n.x + (e.z - a.z) * n.z);
+            if (off < 0.8f && t > -W / 2 && t < L + W / 2) cut.push_back({t - W / 2 - 0.05f, t + W / 2 + 0.05f});
         }
-        float y0 = pf ? pf->height : platformY;
-        float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
-        Vec3 axis;
-        for (int s = 0; s < n; s++) {
-            const Flight& f = flights[c.fl[s]];
-            Vec3 lo = c.flip[s] ? f.b : f.a, hi = c.flip[s] ? f.a : f.b;
-            float ylo = y0 + (hallY - y0) * s / n, yhi = y0 + (hallY - y0) * (s + 1) / n;
-            Vec3 d = hi - lo;
+        std::sort(cut.begin(), cut.end());
+        float t = 0;
+        auto piece = [&](float t0, float t1) {
+            if (t1 - t0 < 0.1f) return;
+            Vec3 p0 = a + u * t0, p1 = a + u * t1;
+            gl.quad(Vec3(p0.x, y, p0.z), Vec3(p1.x, y, p1.z), Vec3(p1.x, y + 1.05f, p1.z), Vec3(p0.x, y + 1.05f, p0.z), n, Vec3(0.55f, 0.65f, 0.68f), EX_GLASS);
+            op.tube(Vec3(p0.x, y + 1.05f, p0.z), Vec3(p1.x, y + 1.05f, p1.z), 0.035f, 6, RED_RAIL, EX_PLAIN);
+            if (collide) B.solid(p0, p1, 0.1f, y, y + 1.1f);
+        };
+        for (auto& c : cut) {
+            piece(t, std::min(L, c.first));
+            t = std::max(t, c.second);
+        }
+        piece(t, L);
+    };
+    struct Placed { Vec3 lo, hi; int depth; };
+    for (Group& G : groups) {
+        // diepte per trap. Begin: trappen op level -1 met een los uiteinde (geen andere trap ernaast) = het perron;
+        // zonder levels: een uiteinde op het perron en het andere niet
+        std::vector<Placed> pl;
+        std::vector<bool> done(G.fl.size(), false);
+        const OsmPlatform* pf = nullptr;
+        auto linked = [&](size_t k, Vec3 e) {
+            for (size_t j = 0; j < G.fl.size(); j++) {
+                if (j == k) continue;
+                const Flight& g = flights[G.fl[j]];
+                if (std::min(d2(g.a, e), d2(g.b, e)) < LINK) return true;
+            }
+            return false;
+        };
+        float minLevel = 1e9f;
+        for (int k : G.fl) minLevel = std::min(minLevel, flights[k].level);
+        for (size_t k = 0; k < G.fl.size(); k++) {
+            const Flight& f = flights[G.fl[k]];
+            if (f.level != minLevel || minLevel >= 0) continue;
+            bool la = linked(k, f.a), lb = linked(k, f.b);
+            if (la == lb) continue;
+            Vec3 lo = la ? f.b : f.a, hi = la ? f.a : f.b;
+            pl.push_back({lo, hi, 0});
+            done[k] = true;
+            if (!pf) pf = onPlatform(lo.x, lo.z, 3.0f);
+        }
+        if (pl.empty())
+            for (size_t k = 0; k < G.fl.size(); k++) {
+                const Flight& f = flights[G.fl[k]];
+                const OsmPlatform *pa = onPlatform(f.a.x, f.a.z, 1.2f), *pb = onPlatform(f.b.x, f.b.z, 1.2f);
+                if ((pa != nullptr) == (pb != nullptr)) continue;
+                pl.push_back({pa ? f.a : f.b, pa ? f.b : f.a, 0});
+                done[k] = true;
+                if (!pf) pf = pa ? pa : pb;
+            }
+        if (pl.empty()) continue;
+        for (size_t it = 0; it < pl.size(); it++)
+            for (size_t k = 0; k < G.fl.size(); k++) {
+                if (done[k]) continue;
+                const Flight& f = flights[G.fl[k]];
+                float da = d2(f.a, pl[it].hi), db = d2(f.b, pl[it].hi);
+                if (std::min(da, db) >= LINK) continue;
+                pl.push_back({da < db ? f.a : f.b, da < db ? f.b : f.a, pl[it].depth + 1});
+                done[k] = true;
+            }
+        int K = 0;
+        for (auto& q : pl) K = std::max(K, q.depth + 1);
+        G.y0 = pf ? pf->height : platformY;
+        auto yAt = [&](int d) { return G.y0 + (hallY - G.y0) * d / K; };
+        {
+            Vec3 d = pl[0].hi - pl[0].lo;
+            float l = std::max(0.01f, std::hypot(d.x, d.z));
+            G.U = Vec3(d.x / l, 0, d.z / l);
+            G.R = Vec3(-G.U.z, 0, G.U.x);
+            G.O = pl[0].lo;
+        }
+        auto partOf = [&](std::initializer_list<Vec3> pts) {
+            Part q{1e9f, -1e9f, 1e9f, -1e9f};
+            for (Vec3 p : pts) { Vec3 f = G.toF(p); q.s0 = std::min(q.s0, f.x); q.s1 = std::max(q.s1, f.x); q.t0 = std::min(q.t0, f.z); q.t1 = std::max(q.t1, f.z); }
+            return q;
+        };
+        auto partBox = [&](const Part& q, float y, float th, Vec3 c, float ex) {
+            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
+            op.orientedBox(Vec3(m.x, y - th / 2, m.z), {q.t1 - q.t0, th, q.s1 - q.s0}, std::atan2(G.U.x, G.U.z), c, ex);
+        };
+        // trappen
+        for (const Placed& f : pl) {
+            float ylo = yAt(f.depth), yhi = yAt(f.depth + 1);
+            Vec3 lo = f.lo, hi = f.hi, d = hi - lo;
             float len = std::hypot(d.x, d.z);
             if (len < 0.5f) continue;
-            Vec3 u = Vec3(d.x / len, 0, d.z / len), r(-u.z, 0, u.x);
-            if (s == 0) axis = u;
-            const float W = 2.2f;
+            Vec3 u(d.x / len, 0, d.z / len), r(-u.z, 0, u.x);
             int steps = std::max(3, (int)std::round((yhi - ylo) / 0.175f));
             float run = len / steps, rise = (yhi - ylo) / steps;
             float hd = std::atan2(u.x, u.z);
@@ -412,7 +503,6 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 op.orientedBox(Vec3(c0.x, top + 0.003f, c0.z) - u * (run / 2 - 0.03f), {W, 0.006f, 0.05f}, hd, NSYEL * 0.9f, EX_PLAIN);
             }
             col.addFloor({(lo.x + hi.x) / 2, (lo.z + hi.z) / 2, u.x, u.z, len / 2, W / 2, ylo, yhi, 0});
-            // glazen balustrade met rode leuning, wangen
             for (int side = -1; side <= 1; side += 2) {
                 Vec3 o = r * (side * (W / 2 + 0.05f));
                 Vec3 a0 = lo + o, a1 = hi + o;
@@ -420,36 +510,51 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                         Vec3(0.55f, 0.65f, 0.68f), EX_GLASS);
                 op.tube(Vec3(a0.x, ylo + 1.05f, a0.z), Vec3(a1.x, yhi + 1.05f, a1.z), 0.035f, 6, RED_RAIL, EX_PLAIN);
                 B.wall(a0, a1, ylo - 0.35f, ylo + 0.1f, yhi - 0.35f, yhi + 0.1f, CONCRETE_DARK, EX_PLAIN);
-                col.addBox({(a0.x + a1.x) / 2, (a0.z + a1.z) / 2, u.x, u.z, len / 2, 0.05f, ylo, yhi + 1.1f});
-            }
-            // bordes boven deze trap (behalve de bovenste)
-            if (s + 1 < n) {
-                const Flight& f2 = flights[c.fl[s + 1]];
-                Vec3 lo2 = c.flip[s + 1] ? f2.b : f2.a;
-                Vec3 m = (hi + lo2) * 0.5f;
-                float span = std::hypot(hi.x - lo2.x, hi.z - lo2.z) + W + 0.6f;
-                op.orientedBox(Vec3(m.x, yhi - 0.15f, m.z), {span, 0.3f, 2.4f}, hd + PI / 2, STEP * 0.95f, EX_PLAIN);
-                Vec3 ax(std::cos(hd), 0, -std::sin(hd));
-                col.addFloor({m.x, m.z, ax.x, ax.z, span / 2, 1.3f, yhi, yhi, 0});
-                // blauwe stalen steunen
-                op.box(Vec3(m.x, (y0 + yhi) / 2, m.z), {0.25f, yhi - y0, 0.25f}, BLUE_STEEL, EX_PLAIN);
-            }
-            for (Vec3 p : {lo, hi}) { minx = std::min(minx, p.x); maxx = std::max(maxx, p.x); minz = std::min(minz, p.z); maxz = std::max(maxz, p.z); }
-        }
-        // opening in de halvloer rond de hele trapketen (vide)
-        if (axis.x != 0 || axis.z != 0) {
-            Vec3 cc((minx + maxx) / 2, 0, (minz + maxz) / 2);
-            float ha = 0, hb = 0;
-            Vec3 r(-axis.z, 0, axis.x);
-            for (int s = 0; s < n; s++) {
-                const Flight& f = flights[c.fl[s]];
-                for (Vec3 p : {f.a, f.b}) {
-                    ha = std::max(ha, std::fabs((p.x - cc.x) * axis.x + (p.z - cc.z) * axis.z));
-                    hb = std::max(hb, std::fabs((p.x - cc.x) * r.x + (p.z - cc.z) * r.z));
+                // leuning als schuine wand: van de onderkant tot 1,1 m boven de trede, niet tot de bovenkant over de hele lengte
+                int nb = std::max(1, (int)(len / 0.8f));
+                for (int k = 0; k < nb; k++) {
+                    Vec3 b0 = a0 + (a1 - a0) * ((float)k / nb), b1 = a0 + (a1 - a0) * ((float)(k + 1) / nb);
+                    float yy = ylo + (yhi - ylo) * (k + 1.0f) / nb;
+                    B.solid(b0, b1, 0.1f, yy - 2.5f, yy + 1.1f);
                 }
             }
-            openings.push_back({cc.x, cc.z, axis.x, axis.z, ha + 0.3f, hb + 1.6f, hallY - 0.5f, hallY + 0.5f});
+            G.parts.push_back(partOf({lo + r * (W / 2 + 0.1f), lo - r * (W / 2 + 0.1f), hi + r * (W / 2 + 0.1f), hi - r * (W / 2 + 0.1f)}));
+            if (f.depth == K - 1) G.topEnds.push_back(hi);
+            if (f.depth == 0) {
+                G.bottomEnds.push_back(lo);
+                G.approach.push_back({lo, lo + normalize(lo - hi) * 2.5f});
+            }
         }
+        // bordessen: waar de bovenkant van een trap en de onderkant van de volgende(n) samenkomen
+        for (size_t i = 0; i < pl.size(); i++) {
+            if (pl[i].depth == K - 1) continue;
+            std::vector<Vec3> ends{pl[i].hi};
+            std::vector<Vec3> dirs{normalize(pl[i].hi - pl[i].lo)};
+            for (size_t j = 0; j < pl.size(); j++)
+                if (pl[j].depth == pl[i].depth + 1 && d2(pl[j].lo, pl[i].hi) < LINK) { ends.push_back(pl[j].lo); dirs.push_back(normalize(pl[j].hi - pl[j].lo)); }
+            Part q{1e9f, -1e9f, 1e9f, -1e9f};
+            for (size_t k = 0; k < ends.size(); k++) {
+                Vec3 r(-dirs[k].z, 0, dirs[k].x);
+                for (float sg : {-1.0f, 1.0f}) {
+                    Vec3 f = G.toF(ends[k] + r * (sg * (W / 2 + 0.1f)));
+                    q.s0 = std::min(q.s0, f.x); q.s1 = std::max(q.s1, f.x); q.t0 = std::min(q.t0, f.z); q.t1 = std::max(q.t1, f.z);
+                }
+            }
+            float y = yAt(pl[i].depth + 1);
+            partBox(q, y, 0.3f, STEP * 0.95f, EX_PLAIN);
+            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
+            col.addFloor({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, y, y, 0});
+            // balustrade rondom, behalve waar trappen aansluiten
+            Vec3 c[4] = {G.fromF(q.s0, q.t0), G.fromF(q.s1, q.t0), G.fromF(q.s1, q.t1), G.fromF(q.s0, q.t1)};
+            for (int k = 0; k < 4; k++) railAlong(c[k], c[(k + 1) % 4], y, ends, true);
+            // blauwe stalen steun
+            if (y - G.y0 > 2.4f) {
+                op.box(Vec3(m.x, (G.y0 + y - 0.3f) / 2, m.z), {0.25f, y - 0.3f - G.y0, 0.25f}, BLUE_STEEL, EX_PLAIN);
+                col.addBox({m.x, m.z, 1, 0, 0.15f, 0.15f, G.y0 - 0.5f, y - 0.35f});
+            }
+            G.parts.push_back(q);
+        }
+        printf("Best: trapgroep met %zu trappen (%d niveaus)\n", pl.size(), K);
     }
 
     // ================= LIFTEN =================
@@ -459,23 +564,284 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
         if (std::hypot(p.x - stationPt.x, p.z - stationPt.z) > 120) continue;
         const OsmPlatform* pf = onPlatform(p.x, p.z, 4.0f);
         float yb = pf ? pf->height : platformY;
-        // blauwe stalen schacht met glas, tot boven de halvloer
-        float y1 = hallY + 3.2f;
-        for (int cx = -1; cx <= 1; cx += 2)
-            for (int cz = -1; cz <= 1; cz += 2) op.box(Vec3(p.x + cx * 0.95f, (yb + y1) / 2, p.z + cz * 0.95f), {0.14f, y1 - yb, 0.14f}, BLUE_STEEL, EX_PLAIN);
-        for (float y = yb + 2.6f; y < y1; y += 2.6f) {
-            op.box(Vec3(p.x, y, p.z + 0.95f), {2.0f, 0.1f, 0.1f}, BLUE_STEEL, EX_PLAIN);
-            op.box(Vec3(p.x, y, p.z - 0.95f), {2.0f, 0.1f, 0.1f}, BLUE_STEEL, EX_PLAIN);
+        // bij de dichtstbijzijnde trapgroep: zelfde richting, de schacht hoort bij het gat in de halvloer
+        Group* G = nullptr;
+        float gd = 6.0f;
+        for (Group& g : groups) {
+            if (g.parts.empty()) continue;
+            for (const Part& q : g.parts) {
+                Vec3 fp = g.toF(p);
+                float ds = std::max({q.s0 - fp.x, fp.x - q.s1, 0.0f}), dt = std::max({q.t0 - fp.z, fp.z - q.t1, 0.0f});
+                if (std::hypot(ds, dt) < gd) { gd = std::hypot(ds, dt); G = &g; }
+            }
         }
-        gl.box(Vec3(p.x, (yb + y1) / 2, p.z), {1.85f, y1 - yb, 1.85f}, Vec3(0.55f, 0.65f, 0.68f), EX_GLASS);
-        op.box(Vec3(p.x, y1 + 0.1f, p.z), {2.1f, 0.2f, 2.1f}, BLUE_STEEL, EX_PLAIN);
+        Vec3 U = G ? G->U : Vec3(1, 0, 0), R(-U.z, 0, U.x);
+        const float S = 1.0f;  // halve schachtbreedte
+        // de schacht mag niet in een trap of bordes staan: zo nodig iets opschuiven (OSM-punt ligt soms op de rand)
+        if (G)
+            for (int it = 0; it < 12; it++) {
+                Vec3 fp = G->toF(p);
+                bool hit = false;
+                for (const Part& q : G->parts) {
+                    float os = std::min(fp.x + S - q.s0, q.s1 - (fp.x - S)), ot = std::min(fp.z + S - q.t0, q.t1 - (fp.z - S));
+                    if (os <= 0.02f || ot <= 0.02f) continue;
+                    hit = true;
+                    float cs = (q.s0 + q.s1) / 2, ct = (q.t0 + q.t1) / 2;
+                    if (os < ot) p += U * ((fp.x < cs ? -1.0f : 1.0f) * (os + 0.03f));
+                    else p += R * ((fp.z < ct ? -1.0f : 1.0f) * (ot + 0.03f));
+                    break;
+                }
+                if (!hit) break;
+            }
+        float y1 = hallY + 3.2f;
+        float hd = std::atan2(U.x, U.z);
+        for (int cx = -1; cx <= 1; cx += 2)
+            for (int cz = -1; cz <= 1; cz += 2) {
+                Vec3 q = p + U * (cx * 0.95f) + R * (cz * 0.95f);
+                op.box(Vec3(q.x, (yb + y1) / 2, q.z), {0.14f, y1 - yb, 0.14f}, BLUE_STEEL, EX_PLAIN);
+            }
+        for (float y = yb + 2.6f; y < y1; y += 2.6f)
+            for (float sg : {-1.0f, 1.0f}) {
+                Vec3 q = p + R * (sg * 0.95f);
+                op.orientedBox(Vec3(q.x, y, q.z), {0.1f, 0.1f, 2.0f}, hd, BLUE_STEEL, EX_PLAIN);
+            }
+        gl.orientedBox(Vec3(p.x, (yb + y1) / 2, p.z), {1.85f, y1 - yb, 1.85f}, hd, Vec3(0.55f, 0.65f, 0.68f), EX_GLASS);
+        op.orientedBox(Vec3(p.x, y1 + 0.1f, p.z), {2.1f, 0.2f, 2.1f}, hd, BLUE_STEEL, EX_PLAIN);
+        // dichte schacht (je stapt in en uit met E aan de deurkant)
+        Vec3 c4[4] = {p - U * S - R * S, p + U * S - R * S, p + U * S + R * S, p - U * S + R * S};
+        for (int k = 0; k < 4; k++) B.solid(c4[k], c4[(k + 1) % 4], 0.12f, yb - 0.5f, y1);
+        // deurkant: boven naar vrije halvloer, beneden naar het perron (niet in de trap)
+        auto freeTop = [&](Vec3 q) { return inPoly(hallPoly, q.x, q.z) && !(G && G->inParts(q, 0.3f)); };
+        auto freeBot = [&](Vec3 q) { return onPlatform(q.x, q.z, 0.0f) && !(G && G->inParts(q, 0.3f)); };
+        Vec3 dirs[4] = {U, U * -1.0f, R, R * -1.0f};
+        Vec3 dTop = dirs[0], dBot = dirs[0];
+        bool okT = false, okB = false;
+        for (Vec3 dd : dirs) {
+            if (!okT && freeTop(p + dd * 1.6f)) { dTop = dd; okT = true; }
+            if (!okB && freeBot(p + dd * 1.6f)) { dBot = dd; okB = true; }
+        }
+        for (auto [dd, y] : {std::make_pair(dTop, hallY), std::make_pair(dBot, yb)}) {
+            // deur: blauwe sponning met een glazen schuifdeur
+            Vec3 q = p + dd * (S + 0.02f), r(-dd.z, 0, dd.x);
+            op.orientedBox(Vec3(q.x, y + 2.15f, q.z), {1.2f, 0.12f, 0.06f}, std::atan2(r.x, r.z) + PI / 2, BLUE_STEEL, EX_PLAIN);
+            op.orientedBox(Vec3(q.x, y + 1.05f, q.z) + dd * 0.01f, {0.04f, 2.1f, 0.06f}, std::atan2(r.x, r.z), Vec3(0.75f, 0.75f, 0.78f), EX_PLAIN);
+        }
         Elevator e;
-        e.bottom = Vec3(p.x, yb, p.z);
-        e.top = Vec3(p.x, hallY, p.z);
+        e.bottom = Vec3(p.x + dBot.x * 1.45f, yb, p.z + dBot.z * 1.45f);
+        e.top = Vec3(p.x + dTop.x * 1.45f, hallY, p.z + dTop.z * 1.45f);
         e.label = "de stationshal";
         e.topLabel = "het perron";
         elevators.push_back(e);
-        openings.push_back({p.x, p.z, 1, 0, 1.0f, 1.0f, hallY - 0.5f, hallY + 0.5f});
+        printf("Best: lift bij x %.1f z %.1f, uitstappen boven %.1f %.1f, beneden %.1f %.1f%s\n", p.x, p.z, e.top.x, e.top.z, e.bottom.x, e.bottom.z,
+               okT && okB ? "" : " (geen vrije deurkant gevonden)");
+        if (G) {
+            Vec3 fp = G->toF(p);
+            G->parts.push_back({fp.x - S, fp.x + S, fp.z - S, fp.z + S});
+            for (Vec3 c : c4) G->liftSquare.push_back(c);
+        } else {
+            Group solo;
+            solo.O = p; solo.U = U; solo.R = R;
+            solo.parts.push_back({-S, S, -S, S});
+            for (Vec3 c : c4) solo.liftSquare.push_back(c);
+            groups.push_back(solo);
+        }
+    }
+
+    auto dbgNear = [&](const char* what, Vec3 a, Vec3 b) {
+        static const char* e = getenv("OV_BESTDBG");
+        if (!e) return;
+        float x = 0, z = 0; sscanf(e, "%f %f", &x, &z);
+        Vec3 m = (a + b) * 0.5f;
+        if (std::hypot(m.x - x, m.z - z) < 3.0f) printf("BESTDBG %s %.2f %.2f -> %.2f %.2f\n", what, a.x, a.z, b.x, b.z);
+    };
+    // buitenwanden van de tunnel: tegels in het station, anders beton; open waar een trappenhuis in een nis staat
+    for (const SideWall& w : sideWalls) {
+        Vec3 d = w.p1 - w.p0;
+        float L = std::hypot(d.x, d.z);
+        if (L < 0.01f) continue;
+        bool nearStairs = false;
+        for (const Group& G : groups) nearStairs |= G.inParts(w.p0 + d * 0.5f, L / 2 + 1.0f) || G.inApproach(w.p0 + d * 0.5f, L / 2 + W);
+        int n = nearStairs ? std::max(1, (int)std::ceil(L / 0.25f)) : 1;
+        for (int i = 0; i < n; i++) {
+            float t0 = (float)i / n, t1 = (float)(i + 1) / n;
+            Vec3 q0 = w.p0 + d * t0, q1 = w.p0 + d * t1;
+            bool open = false;
+            for (const Group& G : groups) open |= G.inParts((q0 + q1) * 0.5f - w.in * 0.25f, 0.2f) || G.inParts((q0 + q1) * 0.5f + w.in * 0.25f, 0.2f) ||
+                                         G.inApproach((q0 + q1) * 0.5f, W / 2 + 0.2f);
+            if (open) continue;
+            float y0 = w.ya + (w.yb - w.ya) * t0, y1 = w.ya + (w.yb - w.ya) * t1, c0 = w.ca + (w.cb - w.ca) * t0, c1 = w.ca + (w.cb - w.ca) * t1;
+            if (w.station) {
+                B.wall(q0, q1, y0 - 0.45f, y0 + 3.2f, y1 - 0.45f, y1 + 3.2f, TILE_BEIGE, EX_TILEWALL);
+                B.wall(q0, q1, y0 + 3.2f, c0, y1 + 3.2f, c1, CONCRETE_DARK, EX_PLAIN);
+                B.beam(q0 + Vec3(0, y0 + 4.6f, 0) + w.in * 0.06f, q1 + Vec3(0, y1 + 4.6f, 0) + w.in * 0.06f, 0.05f, 0.09f, GREEN_LIGHT, EX_LIGHT);
+            } else {
+                B.wall(q0, q1, y0 - 0.45f, c0, y1 - 0.45f, c1, CONCRETE * 0.85f, EX_PLAIN);
+                if (w.lamp && i == 0) op.box(q0 + Vec3(0, y0 + 4.8f, 0) + w.in * 0.1f, {0.25f, 0.12f, 0.25f}, Vec3(1.0f, 0.95f, 0.85f), EX_LIGHT);
+            }
+            B.solid(q0, q1, 0.4f, y0 - 1, c0);
+            dbgNear("side", q0, q1);
+        }
+    }
+
+    // wanden tussen de tunnelbuizen, behalve waar een trap staat (daar is het eilandperron in OSM onderbroken)
+    for (const SideWall& w : midWalls) {
+        Vec3 d = w.p1 - w.p0;
+        float L = std::hypot(d.x, d.z);
+        if (L < 0.01f) continue;
+        int n = std::max(1, (int)std::ceil(L / 0.25f));
+        for (int i = 0; i < n; i++) {
+            float t0 = (float)i / n, t1 = (float)(i + 1) / n;
+            Vec3 q0 = w.p0 + d * t0, q1 = w.p0 + d * t1;
+            bool open = false;
+            for (const Group& G : groups) open |= G.inParts((q0 + q1) * 0.5f, 0.6f) || G.inApproach((q0 + q1) * 0.5f, W / 2 + 0.2f);
+            if (open) continue;
+            float y0 = w.ya + (w.yb - w.ya) * t0, y1 = w.ya + (w.yb - w.ya) * t1, c0 = w.ca + (w.cb - w.ca) * t0, c1 = w.ca + (w.cb - w.ca) * t1;
+            for (float off : {-0.4f, 0.4f}) B.wall(q0 + w.in * off, q1 + w.in * off, y0 - 0.45f, c0, y1 - 0.45f, c1, CONCRETE * 0.8f, EX_PLAIN);
+            B.solid(q0, q1, 0.8f, y0 - 1, c0);
+            dbgNear("mid", q0, q1);
+        }
+    }
+
+    // blauwe kolommen, behalve waar een trap of liftschacht staat
+    for (const Column& c : columns) {
+        bool blocked = false;
+        for (const Group& G : groups) blocked |= G.inParts(c.p, 0.5f);
+        if (blocked) continue;
+        float pf = platformY;
+        op.box(Vec3(c.p.x, (pf + c.ceil) / 2, c.p.z), {0.55f, c.ceil - pf, 0.55f}, BLUE_STEEL, EX_PLAIN);
+        col.addBox({c.p.x, c.p.z, c.d.x, c.d.z, 0.3f, 0.3f, pf - 1, c.ceil});
+    }
+
+    // omtrek van de vereniging van de delen van een groep (rechthoekig in het assenstelsel van de groep) via een raster
+    // van 10 cm; binnenkant links. clipHall: alleen binnen de hal.
+    auto contours = [&](const Group& G, bool clipHall) {
+        std::vector<std::vector<Vec3>> rings;
+        float s0 = 1e9f, s1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
+        for (const Part& q : G.parts) { s0 = std::min(s0, q.s0); s1 = std::max(s1, q.s1); t0 = std::min(t0, q.t0); t1 = std::max(t1, q.t1); }
+        const float C = 0.1f;
+        s0 -= 2 * C; t0 -= 2 * C;
+        int ns = (int)std::ceil((s1 - s0) / C) + 3, nt = (int)std::ceil((t1 - t0) / C) + 3;
+        std::vector<char> cell((size_t)ns * nt, 0);
+        auto at = [&](int i, int j) -> char { return i < 0 || j < 0 || i >= ns || j >= nt ? 0 : cell[(size_t)j * ns + i]; };
+        for (int j = 0; j < nt; j++)
+            for (int i = 0; i < ns; i++) {
+                float s = s0 + (i + 0.5f) * C, t = t0 + (j + 0.5f) * C;
+                if (clipHall) {
+                    // alleen binnen de hal (een trap die onder de gevel door naar buiten loopt: daar is geen halvloer)
+                    Vec3 w = G.fromF(s, t);
+                    if (hallPoly.empty() || !inPoly(hallPoly, w.x, w.z)) continue;
+                    bool nearEdge = false;
+                    for (size_t k = 0; k < hallPoly.size() && !nearEdge; k++) {
+                        auto A = hallPoly[k], Bq = hallPoly[(k + 1) % hallPoly.size()];
+                        float dx = Bq.first - A.first, dz = Bq.second - A.second, l2 = dx * dx + dz * dz;
+                        float tt = l2 > 0 ? clampf(((w.x - A.first) * dx + (w.z - A.second) * dz) / l2, 0, 1) : 0;
+                        nearEdge = std::hypot(w.x - A.first - dx * tt, w.z - A.second - dz * tt) < 0.15f;
+                    }
+                    if (nearEdge) continue;
+                }
+                for (const Part& q : G.parts)
+                    if (s > q.s0 && s < q.s1 && t > q.t0 && t < q.t1) { cell[(size_t)j * ns + i] = 1; break; }
+            }
+        std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> next;
+        for (int j = 0; j < nt; j++)
+            for (int i = 0; i < ns; i++) {
+                if (!at(i, j)) continue;
+                if (!at(i, j - 1)) next[{i, j}].push_back({i + 1, j});
+                if (!at(i + 1, j)) next[{i + 1, j}].push_back({i + 1, j + 1});
+                if (!at(i, j + 1)) next[{i + 1, j + 1}].push_back({i, j + 1});
+                if (!at(i - 1, j)) next[{i, j + 1}].push_back({i, j});
+            }
+        while (!next.empty()) {
+            auto it = next.begin();
+            std::pair<int, int> start = it->first, cur = start;
+            std::vector<std::pair<int, int>> loop;
+            for (int guard = 0; guard < 200000; guard++) {
+                auto f = next.find(cur);
+                if (f == next.end() || f->second.empty()) break;
+                std::pair<int, int> nx = f->second.back();
+                f->second.pop_back();
+                if (f->second.empty()) next.erase(f);
+                loop.push_back(cur);
+                cur = nx;
+                if (cur == start) break;
+            }
+            std::vector<std::pair<int, int>> simp;
+            for (size_t k = 0; k < loop.size(); k++) {
+                auto pv = loop[(k + loop.size() - 1) % loop.size()], c = loop[k], nx = loop[(k + 1) % loop.size()];
+                if ((c.first - pv.first) * (nx.second - c.second) - (c.second - pv.second) * (nx.first - c.first) != 0) simp.push_back(c);
+            }
+            if (simp.size() < 4) continue;
+            float area = 0;
+            for (size_t k = 0; k < simp.size(); k++) {
+                auto a2 = simp[k], b2 = simp[(k + 1) % simp.size()];
+                area += (float)a2.first * b2.second - (float)b2.first * a2.second;
+            }
+            if (area <= 0) continue;  // binnenrand (eiland): niet nodig
+            std::vector<Vec3> ring;
+            for (auto& c : simp) ring.push_back(G.fromF(s0 + c.first * C, t0 + c.second * C));
+            rings.push_back(ring);
+        }
+        return rings;
+    };
+    // nissen naast de zijperrons (west, noord): wanden waar achter de rand grond zit (geen perron, geen tunnel)
+    std::vector<const RailLine*> nearTracks;
+    for (const RailLine& r : world.rails)
+        for (const RailPoint& p : r.pts)
+            if (std::hypot(p.x - stationPt.x, p.z - stationPt.z) < 300) { nearTracks.push_back(&r); break; }
+    auto trackDist = [&](Vec3 q) {
+        float b = 1e9f;
+        for (const RailLine* r : nearTracks)
+            for (size_t k = 0; k + 1 < r->pts.size(); k++) {
+                const RailPoint &A = r->pts[k], &Bq = r->pts[k + 1];
+                float dx = Bq.x - A.x, dz = Bq.z - A.z, l2 = dx * dx + dz * dz;
+                float t = l2 > 0 ? clampf(((q.x - A.x) * dx + (q.z - A.z) * dz) / l2, 0, 1) : 0;
+                b = std::min(b, std::hypot(q.x - A.x - dx * t, q.z - A.z - dz * t));
+            }
+        return b;
+    };
+    for (const Group& G : groups) {
+        if (G.parts.empty()) continue;
+        for (const std::vector<Vec3>& ring : contours(G, false))
+            for (size_t k = 0; k < ring.size(); k++) {
+                Vec3 p0 = ring[k], p1 = ring[(k + 1) % ring.size()], d = p1 - p0;
+                float L = std::hypot(d.x, d.z);
+                if (L < 0.05f) continue;
+                Vec3 out(d.z / L, 0, -d.x / L);  // rechts van de rand = buiten
+                int n = std::max(1, (int)std::ceil(L / 0.5f));
+                for (int i = 0; i < n; i++) {
+                    Vec3 q0 = p0 + d * ((float)i / n), q1 = p0 + d * ((float)(i + 1) / n), m = (q0 + q1) * 0.5f + out * 0.4f;
+                    if (onPlatform(m.x, m.z, 0.2f) || trackDist(m) < 3.5f) continue;
+                    bool atBottom = false;  // niet dwars voor de onderste trede
+                    for (Vec3 e : G.bottomEnds) atBottom |= std::hypot(m.x - e.x, m.z - e.z) < W / 2 + 0.6f;
+                    if (atBottom) continue;
+                    float top = (!hallPoly.empty() && inPoly(hallPoly, m.x, m.z)) ? hallY - 0.9f : hallY - 0.4f;
+                    Vec3 a0 = q0 + out * 0.05f, a1 = q1 + out * 0.05f;
+                    B.wall(a1, a0, G.y0 - 0.5f, G.y0 + 3.2f, G.y0 - 0.5f, G.y0 + 3.2f, TILE_BEIGE, EX_TILEWALL);
+                    B.wall(a1, a0, G.y0 + 3.2f, top, G.y0 + 3.2f, top, CONCRETE_DARK, EX_PLAIN);
+                    B.solid(q0 + out * 0.25f, q1 + out * 0.25f, 0.4f, G.y0 - 1.0f, top);
+                    dbgNear("niche", q0, q1);
+                }
+            }
+    }
+
+    // gaten in de halvloer: per groep de omtrek (binnen de hal), botsingsgaten per deel
+    struct Hole { std::vector<Vec3> ring; std::vector<CBox> cuts; std::vector<Vec3> open; std::vector<Vec3> lift; };
+    std::vector<Hole> openings;
+    for (const Group& G : groups) {
+        if (G.parts.empty()) continue;
+        const size_t firstHole = openings.size();
+        for (std::vector<Vec3>& ring : contours(G, true)) {
+            Hole h;
+            h.ring = ring;
+            h.open = G.topEnds;
+            h.lift = G.liftSquare;
+            openings.push_back(h);
+        }
+        for (const Part& q : G.parts) {
+            if (openings.size() == firstHole) break;
+            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
+            openings[firstHole].cuts.push_back({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, hallY - 0.5f, hallY + 0.5f});
+        }
     }
 
     // ================= STATIONSHAL =================
@@ -485,24 +851,28 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
         std::vector<std::vector<P2>> poly(1);
         std::vector<Vec3> flat;
         for (auto& q : hallPoly) { poly[0].push_back({q.first, q.second}); flat.push_back(Vec3(q.first, 0, q.second)); }
-        for (const CBox& o : openings) {
-            Vec3 a(o.ax, 0, o.az), r(-o.az, 0, o.ax);
-            Vec3 c(o.cx, 0, o.cz);
-            Vec3 cs[4] = {c - a * o.ha - r * o.hb, c + a * o.ha - r * o.hb, c + a * o.ha + r * o.hb, c - a * o.ha + r * o.hb};
+        for (const Hole& o : openings) {
             bool inside = true;
-            for (Vec3 q : cs) if (!inPoly(hallPoly, q.x, q.z)) inside = false;
-            if (!inside) continue;
+            for (Vec3 q : o.ring) if (!inPoly(hallPoly, q.x, q.z)) inside = false;
+            if (!inside) { printf("Best: trapgat bij x %.1f z %.1f valt buiten de hal, overgeslagen\n", o.ring[0].x, o.ring[0].z); continue; }
             std::vector<P2> h;
-            for (Vec3 q : cs) { h.push_back({q.x, q.z}); flat.push_back(q); }
+            for (Vec3 q : o.ring) { h.push_back({q.x, q.z}); flat.push_back(q); }
             poly.push_back(h);
-            col.addCutout(o);
-            // rand van de vide: glazen balustrade
-            for (int k = 0; k < 4; k++) {
-                Vec3 p0 = cs[k], p1 = cs[(k + 1) % 4];
-                gl.quad(Vec3(p0.x, hallY, p0.z), Vec3(p1.x, hallY, p1.z), Vec3(p1.x, hallY + 1.05f, p1.z), Vec3(p0.x, hallY + 1.05f, p0.z), Vec3(0, 0, 1),
-                        Vec3(0.55f, 0.65f, 0.68f), EX_GLASS);
-                op.tube(Vec3(p0.x, hallY + 1.05f, p0.z), Vec3(p1.x, hallY + 1.05f, p1.z), 0.035f, 6, RED_RAIL, EX_PLAIN);
-                op.box(Vec3((p0.x + p1.x) / 2, hallY - 0.45f, (p0.z + p1.z) / 2), {0.1f, 0.9f, 0.1f}, CONCRETE_DARK, EX_PLAIN);
+            for (const CBox& c : o.cuts) col.addCutout(c);
+            // rand van de vide: glazen balustrade (niet bij de trapopgangen en niet langs de liftschacht), betonrand
+            for (size_t k = 0; k < o.ring.size(); k++) {
+                Vec3 p0 = o.ring[k], p1 = o.ring[(k + 1) % o.ring.size()];
+                Vec3 m = (p0 + p1) * 0.5f;
+                bool alongLift = false;
+                if (o.lift.size() == 4) {
+                    Vec3 lc = (o.lift[0] + o.lift[2]) * 0.5f, lu = normalize(o.lift[1] - o.lift[0]), lr = normalize(o.lift[3] - o.lift[0]);
+                    float a = (m.x - lc.x) * lu.x + (m.z - lc.z) * lu.z, b = (m.x - lc.x) * lr.x + (m.z - lc.z) * lr.z;
+                    alongLift = std::fabs(a) < 1.05f && std::fabs(b) < 1.05f;
+                }
+                if (!alongLift) railAlong(p0, p1, hallY, o.open, true);
+                Vec3 d = p1 - p0;
+                float L = std::hypot(d.x, d.z);
+                if (L > 0.05f) op.orientedBox(Vec3(m.x, hallY - 0.45f, m.z), {0.1f, 0.9f, L}, std::atan2(d.x, d.z), CONCRETE_DARK, EX_PLAIN);
             }
         }
         std::vector<uint32_t> idx = mapbox::earcut<uint32_t>(poly);

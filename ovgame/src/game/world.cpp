@@ -623,7 +623,6 @@ bool World::load(const std::string& dataDir, std::string& error) {
     fixSteelBridges();
     levelStationTracks();
     alignStationTracks();
-    coverBestTunnel();
     uint32_t nh = 0;
     readT(f, nh);
     for (uint32_t i = 0; i < nh; i++) {
@@ -654,6 +653,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
         for (auto& q : ft.pts) { readT(f, q.x); readT(f, q.y); readT(f, q.z); }
         features.push_back(std::move(ft));
     }
+    coverBestTunnel();  // na de features: de stationshal van Best
     auto rstr = [&](std::string& s) {
         uint16_t len = 0;
         readT(f, len);
@@ -1399,6 +1399,23 @@ void World::coverBestTunnel() {
                 pn++;
             }
     }
+    // onder de stationshal juist geen maaiveld: daar zijn de trapgaten naar de perrons (in beeld is het terrein er al
+    // weggesneden, maar heightAt telde het nog als grond: dan liep je op een onzichtbare vloer boven het trapgat)
+    bestHall_.clear();
+    for (const WorldFeature& f : features)
+        if (f.kind == FEAT_STATION_HALL)
+            for (const Vec3& q : f.pts) bestHall_.push_back({q.x, q.z});
+    bestHallLow_ = 1e9f;
+    for (const RailLine* r : nearRails)
+        for (const RailPoint& p : r->pts)
+            if (std::hypot(p.x - bx, p.z - bz) < 200) bestHallLow_ = std::min(bestHallLow_, p.y - 1.0f);
+    if (!bestHall_.empty()) {
+        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (auto& q : bestHall_) { x0 = std::min(x0, q.first); x1 = std::max(x1, q.first); z0 = std::min(z0, q.second); z1 = std::max(z1, q.second); }
+        int ta0 = (int)std::floor(rdX(x0) / TILE), ta1 = (int)std::floor(rdX(x1) / TILE), tb0 = (int)std::floor(rdY(z1) / TILE), tb1 = (int)std::floor(rdY(z0) / TILE);
+        for (int a2 = ta0; a2 <= ta1; a2++)
+            for (int b2 = tb0; b2 <= tb1; b2++) cover_[((int64_t)(a2 * TILE) << 32) | (uint32_t)(b2 * TILE)];  // tegel meenemen
+    }
     printf("Tunnel Best: maaiveld dicht boven %d sporen (%d punten) en %d perronpunten\n", lines, n, pn);
 }
 
@@ -1416,6 +1433,23 @@ void World::shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) con
                     if (std::hypot(i - fx, j - fy) * sp > R) continue;
                     float& hh = h[(size_t)j * n + i];
                     if (hh < ts.y + 6.4f) hh = ts.y + 6.9f;
+                }
+        }
+        if (bestHall_.size() >= 3 && bestHallLow_ < 1e8f) {
+            // binnen de hal (meer dan 1,5 m van de gevel: alleen weggesneden terreinvlakjes) het maaiveld onder het spoor
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) {
+                    float x = (float)gameX(tileX + i * sp), z = (float)gameZ(tileY + TILE - j * sp);
+                    bool in = false;
+                    float edge = 1e9f;
+                    for (size_t k = 0, m = bestHall_.size() - 1; k < bestHall_.size(); m = k++) {
+                        auto A = bestHall_[m], Bq = bestHall_[k];
+                        if ((Bq.second > z) != (A.second > z) && x < (A.first - Bq.first) * (z - Bq.second) / (A.second - Bq.second) + Bq.first) in = !in;
+                        float dx = Bq.first - A.first, dz = Bq.second - A.second, l2 = dx * dx + dz * dz;
+                        float t = l2 > 0 ? clampf(((x - A.first) * dx + (z - A.second) * dz) / l2, 0, 1) : 0;
+                        edge = std::min(edge, std::hypot(x - A.first - dx * t, z - A.second - dz * t));
+                    }
+                    if (in && edge > 1.5f) h[(size_t)j * n + i] = bestHallLow_;
                 }
         }
     }
