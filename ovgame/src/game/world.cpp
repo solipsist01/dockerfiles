@@ -474,6 +474,7 @@ unsigned long __stdcall World::threadMain(void* p) {
                             size_t b = (size_t)j * Q + i;
                             if (!holes.empty() && b / 8 < holes.size() && (holes[b / 8] >> (b % 8) & 1)) continue;
                             if (zw && Zwolle::cut(t.x + (i + 0.5) * sp, t.y + TILE - (j + 0.5) * sp, 0.0f)) continue;
+                            if (w->inBestHall((float)gameX(t.x + (i + 0.5) * sp), (float)gameZ(t.y + TILE - (j + 0.5) * sp))) continue;
                             if (!w->bestCut_.empty() && w->inBestCut((float)gameX(t.x + (i + 0.5) * sp), (float)gameZ(t.y + TILE - (j + 0.5) * sp), 1.1f)) continue;
                             uint32_t a = j * n + i, bb = a + 1, c = a + n, d = c + 1;
                             r->ti.insert(r->ti.end(), {a, c, bb, bb, c, d});
@@ -1413,6 +1414,7 @@ void World::coverBestTunnel() {
     if (!bestHall_.empty()) {
         float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
         for (auto& q : bestHall_) { x0 = std::min(x0, q.first); x1 = std::max(x1, q.first); z0 = std::min(z0, q.second); z1 = std::max(z1, q.second); }
+        bestHallBox_[0] = x0; bestHallBox_[1] = x1; bestHallBox_[2] = z0; bestHallBox_[3] = z1;
         int ta0 = (int)std::floor(rdX(x0) / TILE), ta1 = (int)std::floor(rdX(x1) / TILE), tb0 = (int)std::floor(rdY(z1) / TILE), tb1 = (int)std::floor(rdY(z0) / TILE);
         for (int a2 = ta0; a2 <= ta1; a2++)
             for (int b2 = tb0; b2 <= tb1; b2++) cover_[((int64_t)(a2 * TILE) << 32) | (uint32_t)(b2 * TILE)];  // tegel meenemen
@@ -1434,23 +1436,6 @@ void World::shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) con
                     if (std::hypot(i - fx, j - fy) * sp > R) continue;
                     float& hh = h[(size_t)j * n + i];
                     if (hh < ts.y + 6.4f) hh = ts.y + 6.9f;
-                }
-        }
-        if (bestHall_.size() >= 3 && bestHallLow_ < 1e8f) {
-            // binnen de hal (meer dan 1,5 m van de gevel: alleen weggesneden terreinvlakjes) het maaiveld onder het spoor
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++) {
-                    float x = (float)gameX(tileX + i * sp), z = (float)gameZ(tileY + TILE - j * sp);
-                    bool in = false;
-                    float edge = 1e9f;
-                    for (size_t k = 0, m = bestHall_.size() - 1; k < bestHall_.size(); m = k++) {
-                        auto A = bestHall_[m], Bq = bestHall_[k];
-                        if ((Bq.second > z) != (A.second > z) && x < (A.first - Bq.first) * (z - Bq.second) / (A.second - Bq.second) + Bq.first) in = !in;
-                        float dx = Bq.first - A.first, dz = Bq.second - A.second, l2 = dx * dx + dz * dz;
-                        float t = l2 > 0 ? clampf(((x - A.first) * dx + (z - A.second) * dz) / l2, 0, 1) : 0;
-                        edge = std::min(edge, std::hypot(x - A.first - dx * t, z - A.second - dz * t));
-                    }
-                    if (in && edge > 1.5f) h[(size_t)j * n + i] = bestHallLow_;
                 }
         }
     }
@@ -1512,6 +1497,16 @@ const World::HeightTile* World::heightTile(int idx) const {
     return &(heights_[idx] = std::move(ht));
 }
 
+bool World::inBestHall(float x, float z) const {
+    if (bestHall_.size() < 3 || x < bestHallBox_[0] || x > bestHallBox_[1] || z < bestHallBox_[2] || z > bestHallBox_[3]) return false;
+    bool in = false;
+    for (size_t k = 0, m = bestHall_.size() - 1; k < bestHall_.size(); m = k++) {
+        auto A = bestHall_[m], Bq = bestHall_[k];
+        if ((Bq.second > z) != (A.second > z) && x < (A.first - Bq.first) * (z - Bq.second) / (A.second - Bq.second) + Bq.first) in = !in;
+    }
+    return in;
+}
+
 bool World::inBestCut(float x, float z, float margin) const {
     for (const CutRect& r : bestCut_) {
         float dx = x - r.cx, dz = z - r.cz;
@@ -1525,6 +1520,8 @@ float World::heightAt(float x, float z) const {
     double rx = rdX(x), ry = rdY(z);
     // Best: in de trappenhuizen geen terrein (anders liep je over schuine terreinvlakjes omhoog naast de trap)
     if (!bestCut_.empty() && inBestCut(x, z, 0.3f)) return -10.0f;
+    // onder de stationshal van Best: geen grond (de hal heeft een eigen vloer, daaronder liggen tunnel en perrons)
+    if (inBestHall(x, z)) return -10.0f;
     // Zwolle: in de trapgaten en opgangen is geen terrein (daar lopen trappen en roltrappen naar de tunnel)
     if (Zwolle::isNear(rx, ry, 0) && Zwolle::cut(rx, ry, 0.0f)) return -10.0f;
     int idx = findTile(rx, ry);

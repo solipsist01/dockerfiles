@@ -96,6 +96,7 @@ public:
     struct CutRect { float cx, cz, ax, az, ha, hb; };
     void addBestCut(const CutRect& r) const { bestCut_.push_back(r); }
     bool inBestCut(float x, float z, float margin) const;
+    bool inBestHall(float x, float z) const;
     std::vector<HallRing> halls;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
@@ -171,6 +172,7 @@ private:
     std::unordered_map<int64_t, std::vector<TrackShift>> cover_;
     std::vector<std::pair<float, float>> bestHall_;  // stationshal Best: daaronder geen maaiveld (trapgaten)
     float bestHallLow_ = 1e9f;
+    float bestHallBox_[4] = {0, 0, 0, 0};
     mutable std::vector<CutRect> bestCut_;
     void shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const;  // terrein mee met het verlegde spoor
     mutable std::mutex heightMx_;  // heightAt mag uit meerdere threads (spoornet en stations worden tegelijk opgebouwd)

@@ -18,6 +18,10 @@ package main
 //   chat <id> <naam> <tekst>       id 0 = server
 //   clock <klok> <weekdag>         elke 5 s; klok = seconden na middernacht (spelklok), weekdag 0 = zondag
 //   pong <ms> <klok>
+//
+// zelf neergezette voertuigen (spawnmenu); de server onthoudt ze voor wie later binnenkomt
+//   client -> server: vadd <nr> <soort> <type> <x> <y> <z> <dx> <dz>  |  vst <nr> <velden...>  |  vdel <nr>
+//   server -> client: vadd <id> <nr> ...  |  vst <id> <nr> ...  |  vdel <id> <nr>
 
 import (
 	"fmt"
@@ -81,6 +85,11 @@ type Player struct {
 	lastSt  []byte
 	lastMsg time.Time
 	chatT   []time.Time
+	veh     map[int]*Veh // zelf neergezette voertuigen (op nummer)
+}
+
+type Veh struct {
+	add, st []byte
 }
 
 type Hub struct {
@@ -262,11 +271,20 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		id     int
 		look   string
 		lastSt []byte
+		veh    [][]byte
 	}
 	others := make([]known, 0, len(h.players))
 	for _, o := range h.players {
-		others = append(others, known{o.id, o.look, o.lastSt})
+		k := known{o.id, o.look, o.lastSt, nil}
+		for _, v := range o.veh {
+			k.veh = append(k.veh, v.add)
+			if v.st != nil {
+				k.veh = append(k.veh, v.st)
+			}
+		}
+		others = append(others, k)
 	}
+	p.veh = map[int]*Veh{}
 	h.players[p.id] = p
 	h.mu.Unlock()
 
@@ -278,6 +296,9 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 		if o.lastSt != nil {
 			p.send <- o.lastSt
 		}
+		for _, m := range o.veh {
+			p.send <- m
+		}
 	}
 	h.broadcast(msg("join", strconv.Itoa(p.id), p.look), p.id)
 	h.broadcastSystem(p.name + " doet mee")
@@ -288,8 +309,15 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	delete(h.players, p.id)
 	left := len(h.players)
+	var gone []int
+	for nr := range p.veh {
+		gone = append(gone, nr)
+	}
 	h.mu.Unlock()
 	close(p.send)
+	for _, nr := range gone {
+		h.broadcast(msg("vdel", strconv.Itoa(p.id), strconv.Itoa(nr)), 0)
+	}
 	h.broadcast(msg("leave", strconv.Itoa(p.id)), 0)
 	h.broadcastSystem(p.name + " is weg")
 	log.Printf("%s is weg (na %d min), %d speler(s)", p.name, int(time.Since(p.joined).Minutes()), left)
@@ -341,6 +369,38 @@ func (h *Hub) reader(p *Player) {
 			p.lastSt = out
 			h.mu.Unlock()
 			h.broadcast(out, p.id)
+		case "vadd", "vst", "vdel":
+			if len(f) < 2 || len(data) > 400 {
+				continue
+			}
+			nr, err := strconv.Atoi(f[1])
+			if err != nil || nr < 0 || nr >= 1000 {
+				continue
+			}
+			out := msg(append([]string{f[0], idS}, f[1:]...)...)
+			h.mu.Lock()
+			v := p.veh[nr]
+			ok := true
+			switch f[0] {
+			case "vadd":
+				if len(f) < 9 || (v == nil && len(p.veh) >= 20) {
+					ok = false
+				} else {
+					p.veh[nr] = &Veh{add: out}
+				}
+			case "vst":
+				if v == nil {
+					ok = false
+				} else {
+					v.st = out
+				}
+			case "vdel":
+				delete(p.veh, nr)
+			}
+			h.mu.Unlock()
+			if ok {
+				h.broadcast(out, p.id)
+			}
 		case "look":
 			if len(f) < 2 {
 				continue

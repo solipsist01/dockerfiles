@@ -240,8 +240,18 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             sideWalls.push_back({p0, p1, a.y, b.y, a.ceil, b.ceil, side ? a.r * -1.0f : a.r, st, !st && k % 6 == 0});
         }
         // plafond (niet onder de hal: daar is de halvloer het plafond)
+        {
+            // in stroken over de breedte: de gevel van de hal loopt schuin over de tunnel, dan blijft er naast de hal
+            // anders een gat in het plafond
+            int nstrip = std::max(1, (int)std::ceil((a.R - a.L) / 0.5f));
+            for (int j = 0; j < nstrip; j++) {
+                float f0 = (float)j / nstrip, f1 = (float)(j + 1) / nstrip;
+                Vec3 a0 = aL + (aR - aL) * f0, a1 = aL + (aR - aL) * f1, b0 = bL + (bR - bL) * f0, b1 = bL + (bR - bL) * f1;
+                if (underHall((a0 + a1 + b0 + b1) * 0.25f)) continue;
+                op.quad(Vec3(a0.x, a.ceil, a0.z), Vec3(a1.x, a.ceil, a1.z), Vec3(b1.x, b.ceil, b1.z), Vec3(b0.x, b.ceil, b0.z), Vec3(0, -1, 0), st ? CEIL_DARK : CONCRETE * 0.7f, EX_PLAIN);
+            }
+        }
         if (!underHall(mid)) {
-            op.quad(Vec3(aL.x, a.ceil, aL.z), Vec3(aR.x, a.ceil, aR.z), Vec3(bR.x, b.ceil, bR.z), Vec3(bL.x, b.ceil, bL.z), Vec3(0, -1, 0), st ? CEIL_DARK : CONCRETE * 0.7f, EX_PLAIN);
             if (st) {
                 // geribbeld plafond: dwarsribben
                 for (float t = 0; t < 1.0f; t += 0.5f) {
@@ -542,7 +552,13 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 }
             }
             float y = yAt(pl[i].depth + 1);
-            partBox(q, y, 0.3f, STEP * 0.95f, EX_TILEFLOOR);
+            partBox(q, y, 0.3f, STEP * 0.95f, EX_PLAIN);
+            {   // loopvlak met tegels (alleen de bovenkant)
+                Vec3 c0 = G.fromF(q.s0, q.t0), c1 = G.fromF(q.s1, q.t0), c2 = G.fromF(q.s1, q.t1), c3 = G.fromF(q.s0, q.t1);
+                float yt = y + 0.004f;
+                op.quad(Vec3(c0.x, yt, c0.z), Vec3(c1.x, yt, c1.z), Vec3(c2.x, yt, c2.z), Vec3(c3.x, yt, c3.z), Vec3(0, 1, 0), HALL_FLOOR, EX_TILEFLOOR);
+                op.quad(Vec3(c0.x, yt, c0.z), Vec3(c3.x, yt, c3.z), Vec3(c2.x, yt, c2.z), Vec3(c1.x, yt, c1.z), Vec3(0, 1, 0), HALL_FLOOR, EX_TILEFLOOR);
+            }
             Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
             col.addFloor({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, y, y, 0});
             // balustrade rondom, behalve waar trappen aansluiten
@@ -655,17 +671,6 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
         Vec3 m = (a + b) * 0.5f;
         if (std::hypot(m.x - x, m.z - z) < r) printf("BESTDBG %s %.2f %.2f -> %.2f %.2f\n", what, a.x, a.z, b.x, b.z);
     };
-    // vloer in de nissen (onder en naast de trappen; het perronvlak loopt er niet altijd door)
-    for (const Group& G : groups)
-        for (const Part& q : G.parts) {
-            Vec3 c0 = G.fromF(q.s0, q.t0), c1 = G.fromF(q.s1, q.t0), c2 = G.fromF(q.s1, q.t1), c3 = G.fromF(q.s0, q.t1);
-            float yf = G.y0 - 0.012f;
-            Vec3 nUp(0, 1, 0);
-            op.quad(Vec3(c0.x, yf, c0.z), Vec3(c1.x, yf, c1.z), Vec3(c2.x, yf, c2.z), Vec3(c3.x, yf, c3.z), nUp, NICHE_FLOOR, EX_PAVER);
-            op.quad(Vec3(c0.x, yf, c0.z), Vec3(c3.x, yf, c3.z), Vec3(c2.x, yf, c2.z), Vec3(c1.x, yf, c1.z), nUp, NICHE_FLOOR, EX_PAVER);
-            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
-            col.addFloor({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, G.y0, G.y0, 0});
-        }
     // geen terrein in de trappenhuizen (ook niet in de 2m-cellen die over de gevel van de hal heen liggen)
     for (const Group& G : groups)
         for (const Part& q : G.parts) {
@@ -687,6 +692,8 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             auto a = hallPoly[k], b = hallPoly[(k + 1) % hallPoly.size()];
             printf("BESTDBG hall %.2f %.2f -> %.2f %.2f\n", a.first, a.second, b.first, b.second);
         }
+        for (const Group& G : groups)
+            for (size_t k = 0; k < G.liftSquare.size(); k++) dbgNear("lift", G.liftSquare[k], G.liftSquare[(k + 1) % G.liftSquare.size()]);
         for (const Group& G : groups) for (Vec3 e : G.bottomEnds) dbgNear("bottom", e, e + Vec3(0.05f, 0, 0.05f));
         for (const Group& G : groups)
             for (const Part& q : G.parts)
@@ -852,6 +859,38 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             }
         return b;
     };
+    // vloer in de nissen: overal rond de trappen (ook tussen lift en perronrand), behalve op het perron (eigen vloer)
+    // en boven het spoor; per rij van 25 cm in stroken
+    for (const Group& G : groups) {
+        if (G.parts.empty()) continue;
+        float s0 = 1e9f, s1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
+        for (const Part& q : G.parts) { s0 = std::min(s0, q.s0); s1 = std::max(s1, q.s1); t0 = std::min(t0, q.t0); t1 = std::max(t1, q.t1); }
+        s0 -= 1.5f; s1 += 1.5f; t0 -= 1.5f; t1 += 1.5f;
+        const float C = 0.25f;
+        int ns = (int)std::ceil((s1 - s0) / C), nt = (int)std::ceil((t1 - t0) / C);
+        float yf = G.y0 - 0.012f;
+        for (int j = 0; j < nt; j++) {
+            float ta = t0 + j * C, tb = ta + C;
+            int run = -1;
+            for (int i = 0; i <= ns; i++) {
+                bool fill = false;
+                if (i < ns) {
+                    Vec3 p = G.fromF(s0 + (i + 0.5f) * C, ta + C / 2);
+                    fill = G.inParts(p, 0.6f) && (G.inParts(p, 0) || (trackDist(p) > 2.6f && !onPlatform(p.x, p.z, 0.0f)));
+                }
+                if (fill && run < 0) run = i;
+                if (!fill && run >= 0) {
+                    float sa = s0 + run * C, sb = s0 + i * C;
+                    Vec3 c0 = G.fromF(sa, ta), c1 = G.fromF(sb, ta), c2 = G.fromF(sb, tb), c3 = G.fromF(sa, tb);
+                    op.quad(Vec3(c0.x, yf, c0.z), Vec3(c1.x, yf, c1.z), Vec3(c2.x, yf, c2.z), Vec3(c3.x, yf, c3.z), Vec3(0, 1, 0), NICHE_FLOOR, EX_PAVER);
+                    op.quad(Vec3(c0.x, yf, c0.z), Vec3(c3.x, yf, c3.z), Vec3(c2.x, yf, c2.z), Vec3(c1.x, yf, c1.z), Vec3(0, 1, 0), NICHE_FLOOR, EX_PAVER);
+                    Vec3 m = G.fromF((sa + sb) / 2, (ta + tb) / 2);
+                    col.addFloor({m.x, m.z, G.U.x, G.U.z, (sb - sa) / 2 + 0.01f, C / 2 + 0.01f, G.y0, G.y0, 0});
+                    run = -1;
+                }
+            }
+        }
+    }
     for (const Group& G : groups) {
         if (G.parts.empty()) continue;
         for (const std::vector<Vec3>& ring : contours(G, false))
@@ -941,6 +980,18 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 B.wall(a0, a1, y0 + 3.2f, top, y0 + 3.2f, top, CONCRETE_DARK, EX_PLAIN);
                 B.solid(q0 + out * 0.25f, q1 + out * 0.25f, 0.4f, y0 - 1.0f, top);
                 dbgNear("pedge", q0, q1);
+                // plafond over de strook tussen deze wand en de tunnelwand (anders keek je omhoog tegen de onderkant van het maaiveld)
+                float wd = 1e9f;
+                for (const SideWall& w : sideWalls) {
+                    Vec3 sd = w.p1 - w.p0;
+                    float l2 = sd.x * sd.x + sd.z * sd.z;
+                    float t = l2 > 0 ? clampf(((mid.x - w.p0.x) * sd.x + (mid.z - w.p0.z) * sd.z) / l2, 0, 1) : 0;
+                    wd = std::min(wd, std::hypot(mid.x - w.p0.x - sd.x * t, mid.z - w.p0.z - sd.z * t));
+                }
+                wd = std::min(wd + 0.5f, 8.0f);
+                Vec3 c0 = q0 + out * 0.05f, c1 = q1 + out * 0.05f, c2 = q1 - out * wd, c3 = q0 - out * wd;
+                op.quad(Vec3(c0.x, top, c0.z), Vec3(c1.x, top, c1.z), Vec3(c2.x, top, c2.z), Vec3(c3.x, top, c3.z), Vec3(0, -1, 0), CEIL_DARK, EX_PLAIN);
+                op.quad(Vec3(c0.x, top, c0.z), Vec3(c3.x, top, c3.z), Vec3(c2.x, top, c2.z), Vec3(c1.x, top, c1.z), Vec3(0, -1, 0), CEIL_DARK, EX_PLAIN);
             }
         }
 
@@ -1003,6 +1054,14 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             for (uint32_t k : idx) op.i.push_back(base + k);
         }
         col.addPolyFloor(hallPoly, hallY);
+        // rand van de halvloer rondom (beide kanten): sluit de trap tussen het tunnelplafond onder de hal (hallY - 0,9)
+        // en daarbuiten (hoger), en de naad tussen nismuren en gevel
+        for (size_t k = 0; k < hallPoly.size(); k++) {
+            Vec3 p0(hallPoly[k].first, 0, hallPoly[k].second), p1(hallPoly[(k + 1) % hallPoly.size()].first, 0, hallPoly[(k + 1) % hallPoly.size()].second);
+            float yb = hallY - 0.95f;
+            B.wall(p0, p1, yb, hallY + 0.02f, yb, hallY + 0.02f, CONCRETE_DARK, EX_PLAIN);
+            B.wall(p1, p0, yb, hallY + 0.02f, yb, hallY + 0.02f, CONCRETE_DARK, EX_PLAIN);
+        }
 
         // hoofdassen van de hal
         float cx = 0, cz = 0;

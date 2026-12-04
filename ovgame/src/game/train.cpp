@@ -199,6 +199,23 @@ void Train::update(float dt, double clock, float authority, const Collision& col
     for (int e = 0; e < 2; e++) cabDoor_[e] = clampf(cabDoor_[e] + (cabDoorTarget_[e] > 0.5f ? dt : -dt) / 0.9f, 0, 1);
     cabMsgT_ = std::max(0.0f, cabMsgT_ - dt);
     snd_.speed = v_;
+    if (remote_) {
+        // kopie: doorrijden met de ontvangen snelheid en bijsturen naar de ontvangen plek (vooruit langs het pad)
+        state_ = RUN;
+        if (netHave_) {
+            netD_ += v_ * dt;
+            float err = netD_ - d_;
+            if (std::fabs(err) > 30.0f) d_ = netD_;
+            else d_ += v_ * dt + err * std::min(1.0f, dt * 3.0f);
+        }
+        d_ = clampf(d_, halfLen_, path().length - halfLen_);
+        float dd = netDoor_ - doorOpen_;
+        if (std::fabs(dd) > 0.001f) snd_.doorMove = 1;
+        doorOpen_ = clampf(doorOpen_ + clampf(dd, -dt / 2.5f, dt / 2.5f), 0, 1);
+        snd_.doors = doorOpen_;
+        snd_.effort = effort_;
+        return;
+    }
     if (state_ == DWELL) {
         dwellStep(dt, clock, authority, col);
         return;
@@ -306,7 +323,7 @@ bool Train::driverEye(float& lx, float& ly, float& lz) const {
 }
 
 bool Train::entryPoint(Vec3& p) const {
-    if (!isFreeTrain() || driverIn_ || std::fabs(v_) > 0.3f || rs_->cab.deskZ <= 0) return false;
+    if (!isFreeTrain() || remote_ || driverIn_ || std::fabs(v_) > 0.3f || rs_->cab.deskZ <= 0) return false;
     int car = leadCar();
     float z = rs_->cab.seatZ * (rs_->cabSign(car) < 0 ? -1.0f : 1.0f);
     p = carToWorld(car, rs_->halfW + 0.02f, rs_->floorY + 0.5f, z);
@@ -665,7 +682,7 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
         float hx = c.doorX + c.doorW / 2 - 0.12f;
         loc(hx, c.passFloor + 1.05f, c.wallZ - 0.06f, 0.30f, 100 + end, lab, Hotspot::DOOR);
         loc(hx, c.floorY + 1.05f, c.wallZ + 0.06f, 0.30f, 100 + end, lab, Hotspot::DOOR);
-        if (car == leadCar() && !driverIn_)
+        if (car == leadCar() && !driverIn_ && !remote_)
             loc(c.leverX, c.leverY + 0.10f, c.leverZ, 0.32f, 0, "E / klik: plaatsnemen achter de lessenaar - zelf rijden", Hotspot::DRIVE);
     }
 }

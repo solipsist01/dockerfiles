@@ -136,6 +136,14 @@ public:
     int id = 0;
     bool free_ = false;      // zelf neergezet (spawnmenu): geen chauffeur, blijft staan
     bool freeNear_ = false;  // speler vlakbij (deuren open)
+    // multiplayer: eigen bus van een andere speler (kopie), volgt alleen wat die speler stuurt
+    bool remote_ = false;
+    int netId = -1;          // kopie: wereldwijde id (1000000 + eigenaar * 1000 + nummer)
+    Vec3 spawnP;
+    float spawnH = 0;
+    bool spawnArt = false;
+    void netTarget(Vec3 r, Vec3 r2, float h, float v, float door, float steer) { netR_ = r; netR2_ = r2; netH_ = h; v_ = v; netDoor_ = door; steer_ = steer; netHave_ = true; }
+    void netState(Vec3& r, Vec3& r2, float& h, float& v, float& door, float& steer) const { r = mR_; r2 = mR2_; h = mh_; v = v_; door = door_; steer = steer_; }
 
 private:
     friend class BusFleet;
@@ -168,6 +176,10 @@ private:
     float reverseHold_ = 0;
     Vec3 mF_, mR_, mR2_;
     float mh_ = 0;
+    Vec3 netR_, netR2_;
+    float netH_ = 0, netDoor_ = 0;
+    bool netHave_ = false;
+    void updateRemote(float dt);
     bool duty_ = false;
     int dutyAt_ = -1;               // dienst: halte waar de bus staat
     mutable float offRoute_ = 0;
@@ -223,7 +235,10 @@ public:
     CityBus* startDuty(int tripIdx, double clock);
     // eigen bus (spawnmenu): midden van de bus op p, rijrichting heading; geen chauffeur, staat stil met open deuren
     CityBus* spawnFree(Vec3 p, float heading, bool articulated);
-    void removeFree(const Vehicle* keep);
+    void removeFree(const Vehicle* keep);   // eigen neergezette bussen weg (niet de kopieën van anderen)
+    CityBus* spawnRemote(int netId, Vec3 p, float heading, bool articulated);  // multiplayer: bus van een ander
+    CityBus* findNet(int netId) const;
+    void removeNet(int netId);
     DutyStats duty;
 
 private:

@@ -50,6 +50,19 @@ struct RemotePlayer {
     double lastSeen = 0;
 };
 
+// Zelf neergezette trein of bus (spawnmenu) van een speler; bij de anderen staat er een kopie die meebeweegt.
+// Wereldwijde id: 1000000 + eigenaar * 1000 + nummer (nummer < 1000, per eigenaar).
+struct NetVehicle {
+    int owner = 0, uid = 0;
+    int kind = 1;            // 1 trein, 2 bus
+    int type = 0;            // trein: materieel-index; bus: 1 = geleed
+    Vec3 p, dir;             // waar neergezet en richting
+    std::vector<float> st;   // laatste toestand (zie main.cpp)
+    bool stNew = false;
+    double retryAt = 0;      // neerzetten mislukt: later opnieuw
+    int gid() const { return 1000000 + owner * 1000 + uid; }
+};
+
 struct ChatLine {
     std::string name, text;
     bool system = false;
@@ -74,6 +87,10 @@ public:
     void sendPose(double now, const NetPose& p);   // stuurt zelf maximaal ~10x per seconde
     void sendLook(const Appearance& a);
     void sendChat(const std::string& text);
+    void sendVehAdd(int uid, int kind, int type, Vec3 p, Vec3 dir);
+    void sendVehState(int uid, const std::vector<float>& st);
+    void sendVehDel(int uid);
+    std::map<int, NetVehicle>& vehicles() { return vehicles_; }  // van anderen, op wereldwijde id
 
     // Klok van de server (s na middernacht, loopt door tussen de berichten), weekdag 0 = zondag
     double serverClock(double now) const;
@@ -92,6 +109,7 @@ private:
     Net::WebSocket ws_;
     bool connected_ = false;
     std::map<int, RemotePlayer> players_;
+    std::map<int, NetVehicle> vehicles_;
     std::vector<ChatLine> chat_;
     double clock_ = 0, clockAt_ = 0;  // klok van de server en wanneer (Platform::time) die binnenkwam
     int weekday_ = 0;

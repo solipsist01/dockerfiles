@@ -70,7 +70,10 @@ public:
     Train* trainOf(int serviceId) const;
     // Zelf neergezette treinen (spawnmenu): zonder machinist, stilstaand met open deuren, alleen de speler rijdt.
     // stock: index in stockNames(); p: punt op het spoor (midden van de trein), dir: rijrichting. nullptr + err bij mislukken.
-    Train* spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err);
+    Train* spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err, int netId = 0);
+    // multiplayer: eigen trein van een andere speler (kopie, service-id = netId >= 1000000)
+    Train* spawnRemote(int netId, int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err);
+    void removeNet(int netId);
     void removeFree(const Vehicle* keep);  // alle eigen treinen weg (behalve waar de speler in zit)
     std::vector<std::string> stockNames() const;
     float stockLength(int stock) const;

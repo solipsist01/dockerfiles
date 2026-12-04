@@ -415,7 +415,7 @@ float CityBus::projectS(Vec3 p, float guess) const {
 void CityBus::hotspots(std::vector<Hotspot>& out) const {
     if (driverAboard_) return;
     const Vec3& p = model_->wheelPos;
-    out.push_back({Hotspot::DRIVE, 0, p.x, p.y, p.z, 0.32f, 0, "E / klik: stuur - zelf rijden"});
+    if (!remote_) out.push_back({Hotspot::DRIVE, 0, p.x, p.y, p.z, 0.32f, 0, "E / klik: stuur - zelf rijden"});
     if (inService())
         for (size_t i = 0; i < model_->stopButtons.size(); i++) {
             const BusModel::Spot& b = model_->stopButtons[i];
@@ -480,6 +480,26 @@ void CityBus::poseFromManual() {
         Vec3 c2 = J - d2 * r.axleF;
         pose_[1] = {c2.x, (mR_.y + mR2_.y) / 2, c2.z, std::atan2(d2.x, d2.z)};
     }
+}
+
+void CityBus::updateRemote(float dt) {
+    // kopie: met de ontvangen snelheid door, en bijsturen naar de ontvangen plek
+    if (netHave_) {
+        Vec3 d(std::sin(mh_), 0, std::cos(mh_));
+        netR_ = netR_ + Vec3(std::sin(netH_), 0, std::cos(netH_)) * (v_ * dt);
+        netR2_ = netR2_ + Vec3(std::sin(netH_), 0, std::cos(netH_)) * (v_ * dt);
+        float k = std::min(1.0f, dt * 4.0f);
+        Vec3 e = netR_ - mR_;
+        if (std::hypot(e.x, e.z) > 20.0f) { mR_ = netR_; mR2_ = netR2_; mh_ = netH_; }
+        else {
+            mR_ = mR_ + d * (v_ * dt) + Vec3(e.x, 0, e.z) * k;
+            mR2_ = mR2_ + (netR2_ - mR2_) * k;
+            mh_ += std::remainder(netH_ - mh_, 6.2831853f) * k;
+        }
+    }
+    float dd = netDoor_ - door_;
+    door_ = clampf(door_ + clampf(dd, -dt / 1.2f, dt / 1.2f), 0, 1);
+    poseFromManual();
 }
 
 void CityBus::updateManual(float dt, bool playerInside) {
@@ -1103,6 +1123,10 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         if (b.duty_) {
             if (!aboard) b.driverAboard_ = false;
             updateDuty(b, dt, clock, aboard);
+            continue;
+        }
+        if (b.remote_) {
+            b.updateRemote(dt);
             continue;
         }
         if (b.manual_) {
@@ -1778,6 +1802,9 @@ CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
     b.mR_ = p + d * f.axleR;
     b.mR2_ = b.mR_ - d * (f.length + (b.model_->articulated ? b.model_->jointGap + b.model_->sec[1].length : 0));
     b.seatTaken_.assign(b.model_->seats.size(), 0);
+    b.spawnP = p;
+    b.spawnH = heading;
+    b.spawnArt = articulated;
     b.poseFromManual();
     if (b.model_->articulated)
         for (int k = 0; k < 20; k++) b.poseFromManual();
@@ -1785,9 +1812,27 @@ CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
     return &b;
 }
 
+CityBus* BusFleet::spawnRemote(int netId, Vec3 p, float heading, bool articulated) {
+    CityBus* b = spawnFree(p, heading, articulated);
+    b->remote_ = true;
+    b->netId = netId;
+    return b;
+}
+
+CityBus* BusFleet::findNet(int netId) const {
+    for (auto& b : buses_)
+        if (b->remote_ && b->netId == netId) return b.get();
+    return nullptr;
+}
+
+void BusFleet::removeNet(int netId) {
+    for (size_t i = 0; i < buses_.size(); i++)
+        if (buses_[i]->remote_ && buses_[i]->netId == netId) { buses_.erase(buses_.begin() + i); return; }
+}
+
 void BusFleet::removeFree(const Vehicle* keep) {
     for (size_t i = 0; i < buses_.size();) {
-        if (buses_[i]->free_ && buses_[i].get() != keep) buses_.erase(buses_.begin() + i);
+        if (buses_[i]->free_ && !buses_[i]->remote_ && buses_[i].get() != keep) buses_.erase(buses_.begin() + i);
         else i++;
     }
 }

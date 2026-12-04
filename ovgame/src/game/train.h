@@ -97,6 +97,13 @@ public:
     // eigen trein (spawnmenu) op vrije baan: van buitenaf instappen bij de cabinedeur
     bool entryPoint(Vec3& p) const override;
     bool isFreeTrain() const { return svc_ && svc_->id >= 900000; }
+    // multiplayer: eigen trein van een andere speler (kopie): volgt alleen wat die speler stuurt
+    bool remote() const { return remote_; }
+    void setRemote() { remote_ = true; manual_ = true; }
+    void netTarget(float d, float v, float door, int side, float effort) { netD_ = d; v_ = v; netDoor_ = door; doorSide_ = side; effort_ = effort; netHave_ = true; }
+    void netState(float& d, float& v, float& door, int& side, float& effort) const { d = d_; v = v_; door = doorOpen_; side = doorSide_; effort = effort_; }
+    Vec3 spawnP, spawnDir;  // waar en hoe neergezet (spawnmenu), voor de kopieën bij de andere spelers
+    int spawnStock = 0;
     int leadCar() const { return flipped_ ? rs_->cars - 1 : 0; }
     bool manual() const { return manual_; }
     bool driverIn() const { return driverIn_; }
@@ -170,6 +177,8 @@ private:
     TrainSoundState snd_;
     // zelf rijden
     bool manual_ = false, driverIn_ = false, dutyMode_ = false;
+    bool remote_ = false, netHave_ = false;
+    float netD_ = 0, netDoor_ = 0;
     int realism_ = 1;
     DriveControls ctl_;
     int notch_ = 0;

@@ -420,6 +420,27 @@ int main(int argc, char** argv) {
     std::thread railThread([&]() { railways.build(world); });
     Stations stations;
     stations.build(world, collision, atlas);
+    if (const char* sc = getenv("OV_TERRSCAN")) {
+        // test: plekken waar het terrein net boven een beloopbare vloer ligt (daar loop je onzichtbaar omhoog)
+        float cx = 0, cz = 0, r = 60;
+        sscanf(sc, "%f %f %f", &cx, &cz, &r);
+        for (float x = cx - r; x <= cx + r; x += 0.5f)
+            for (float z = cz - r; z <= cz + r; z += 0.5f) {
+                float fl = collision.floorAt(x, z, 40.0f);
+                if (fl < -1e8f) continue;
+                float lowest = collision.floorAt(x, z, fl - 0.5f);  // ook een lagere vloer (perron onder de hal)?
+                float g = world.heightAt(x, z);
+                for (float f : {fl, lowest})
+                    if (f > -1e8f && g > f + 0.03f && g < f + 2.5f) printf("TERRSCAN %.1f %.1f vloer %.2f terrein %.2f\n", x, z, f, g);
+            }
+        for (float x = cx - r; x <= cx + r; x += 0.25f)
+            for (float z = cz - r; z <= cz + r; z += 0.25f) {
+                // gat: op perronhoogte geen vloer en geen grond (daar val je door)
+                float f = collision.floorAt(x, z, 11.0f), g = world.heightAt(x, z);
+                if (f < 8.0f && g < 8.0f) printf("GATSCAN %.2f %.2f\n", x, z);
+            }
+        fflush(stdout);
+    }
     printf("[tijd] stations %.1f s\n", since());
     railThread.join();
     railways.upload();
@@ -1834,12 +1855,116 @@ int main(int argc, char** argv) {
     Mat4 lastVP = Mat4::identity();
     menu.mpUrl = !serverArg.empty() ? Net::normalizeBase(serverArg) : setServer;
     menu.mpPassword = passwordArg;
+    // multiplayer: eigen neergezette voertuigen hebben bij iedereen het nummer 1000000 + speler * 1000 + nr
+    auto ownTrainUid = [](const Train* t) { return (t->service().id - 900000) % 500; };
+    auto ownBusUid = [](const CityBus* b) { return 500 + b->id % 500; };
     auto findVehicle = [&](int kind, int id) -> Vehicle* {
+        if (id >= 1000000 && (id - 1000000) / 1000 == net.myId) {
+            int uid = (id - 1000000) % 1000;
+            if (kind == 1 && trainOk)
+                for (Train* t : traffic.trains())
+                    if (Traffic::isFree(t) && !t->remote() && ownTrainUid(t) == uid) return t;
+            if (kind == 2)
+                for (CityBus* b : buses.buses())
+                    if (b->free_ && !b->remote_ && ownBusUid(b) == uid) return b;
+            return nullptr;
+        }
         if (kind == 1) return trainOk ? traffic.trainOf(id) : nullptr;
-        if (kind == 2)
+        if (kind == 2) {
+            if (id >= 1000000) return buses.findNet(id);
             for (CityBus* b : buses.buses())
                 if (b->block() == id) return b;
+        }
         return nullptr;
+    };
+    // eigen voertuigen die de anderen al kennen (soort * 10000 + nr)
+    std::set<int> netAnnounced;
+    double netVehSent = 0;
+    auto syncNetVehicles = [&](double now) {
+        // ---- kopieën van de voertuigen van anderen ----
+        auto& nv = net.vehicles();
+        // weg wat niet meer bestaat (of niet meer verbonden)
+        if (trainOk) {
+            std::vector<int> gone;
+            for (Train* t : traffic.trains())
+                if (t->remote() && (!net.connected() || !nv.count(t->service().id))) gone.push_back(t->service().id);
+            for (int id : gone) {
+                if (Train* t = traffic.trainOf(id)) if (player.vehicle == t) { player.alight(player.pos); player.seat = -1; player.driving = false; }
+                traffic.removeNet(id);
+            }
+        }
+        {
+            std::vector<int> gone;
+            for (CityBus* b : buses.buses())
+                if (b->remote_ && (!net.connected() || !nv.count(b->netId))) gone.push_back(b->netId);
+            for (int id : gone) {
+                if (CityBus* b = buses.findNet(id)) if (player.vehicle == b) { player.alight(player.pos); player.seat = -1; player.driving = false; }
+                buses.removeNet(id);
+            }
+        }
+        if (!net.connected()) { netAnnounced.clear(); return; }
+        for (auto& kv : nv) {
+            NetVehicle& v = kv.second;
+            Vehicle* local = nullptr;
+            if (v.kind == 1 && trainOk) {
+                Train* t = traffic.trainOf(v.gid());
+                if (!t && now >= v.retryAt) {
+                    std::string err;
+                    t = traffic.spawnRemote(v.gid(), v.type, v.p, v.dir, railways, collision, err);
+                    if (!t) { v.retryAt = now + 5; printf("Multiplayer: trein van speler %d niet neergezet: %s\n", v.owner, err.c_str()); }
+                    else { v.stNew = !v.st.empty(); printf("Multiplayer: trein van speler %d neergezet (%d)\n", v.owner, v.gid()); fflush(stdout); }
+                }
+                if (t && v.stNew && v.st.size() >= 5) t->netTarget(v.st[0], v.st[1], v.st[2], (int)v.st[3], v.st[4]);
+                local = t;
+            } else if (v.kind == 2) {
+                CityBus* b = buses.findNet(v.gid());
+                if (!b) { b = buses.spawnRemote(v.gid(), v.p, std::atan2(v.dir.x, v.dir.z), v.type == 1); v.stNew = !v.st.empty(); }
+                if (b && v.stNew && v.st.size() >= 8)
+                    b->netTarget(Vec3(v.st[0], 0, v.st[1]), Vec3(v.st[2], 0, v.st[3]), v.st[4], v.st[5], v.st[6], v.st[7]);
+                local = b;
+            }
+            if (local) v.stNew = false;
+        }
+        // ---- eigen voertuigen naar de anderen (~8x per seconde) ----
+        if (now - netVehSent < 0.12) return;
+        netVehSent = now;
+        static const bool vlog = getenv("OV_NETVEHLOG") != nullptr;  // test: posities van eigen voertuigen en kopieën
+        static double vlogAt = 0;
+        if (vlog && now - vlogAt > 1.0 && trainOk) {
+            vlogAt = now;
+            for (Train* t : traffic.trains())
+                if (Traffic::isFree(t)) { CarPose p = t->carPose(0); printf("NETVEH %s trein %d %.1f %.1f %.1f km/h\n", t->remote() ? "kopie" : "eigen", t->service().id, p.x, p.z, t->speed() * 3.6f); }
+            fflush(stdout);
+        }
+        std::set<int> present;
+        if (trainOk)
+            for (Train* t : traffic.trains()) {
+                if (!Traffic::isFree(t) || t->remote()) continue;
+                int uid = ownTrainUid(t), key = 10000 + uid;
+                present.insert(key);
+                if (!netAnnounced.count(key)) { net.sendVehAdd(uid, 1, t->spawnStock, t->spawnP, t->spawnDir); netAnnounced.insert(key); }
+                float d, v, door, effort;
+                int side;
+                t->netState(d, v, door, side, effort);
+                net.sendVehState(uid, {d, v, door, (float)side, effort});
+            }
+        for (CityBus* b : buses.buses()) {
+            if (!b->free_ || b->remote_) continue;
+            int uid = ownBusUid(b), key = 20000 + uid;
+            present.insert(key);
+            if (!netAnnounced.count(key)) {
+                net.sendVehAdd(uid, 2, b->spawnArt ? 1 : 0, b->spawnP, Vec3(std::sin(b->spawnH), 0, std::cos(b->spawnH)));
+                netAnnounced.insert(key);
+            }
+            Vec3 r, r2;
+            float h, v, door, steer;
+            b->netState(r, r2, h, v, door, steer);
+            net.sendVehState(uid, {r.x, r.z, r2.x, r2.z, h, v, door, steer});
+        }
+        for (auto it = netAnnounced.begin(); it != netAnnounced.end();) {
+            if (!present.count(*it)) { net.sendVehDel(*it % 10000); it = netAnnounced.erase(it); }
+            else ++it;
+        }
     };
     auto doConnect = [&]() {
         std::string url = Net::normalizeBase(menu.mpUrl);
@@ -2054,6 +2179,8 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (menu.gameRunning) syncNetVehicles(now);  // multiplayer: neergezette voertuigen (eigen en van anderen)
+
         // ---------- simulatie ----------
         // spawnmenu: plaatsen (voor de simulatie, zodat E/klik niet ook iets anders doet)
         if (spawner.placing() && !uiMode && state == PLAYING) {
@@ -2086,6 +2213,41 @@ int main(int argc, char** argv) {
             in.lClick = false;
         }
         if (spawner.msgT > 0) spawner.msgT -= dt;
+        {
+            // test (OV_MPTHROTTLE=s): na 5 s zo lang gas geven, daarna remmen (multiplayer-test met --spawntest)
+            static const char* thr = getenv("OV_MPTHROTTLE");
+            static double t0 = now;
+            static bool spawned = false;
+            if (thr && !spawned && net.connected() && trainOk && now - t0 > 2) {
+                // eerst neerzetten (na het verbinden): eerste materieel op het dichtstbijzijnde hoofdspoor
+                spawned = true;
+                Vec3 tp;
+                float bd = 1e9f;
+                for (const RailLine& r : world.rails)
+                    for (const RailPoint& q : r.pts) {
+                        float d = std::hypot(q.x - player.pos.x, q.z - player.pos.z);
+                        if (d < bd && r.main) { bd = d; tp = Vec3(q.x, q.y, q.z); }
+                    }
+                std::string err;
+                Vehicle* v = traffic.spawnFree(0, tp, railways.trackDir(tp, Vec3(1, 0, 0)), railways, collision, err);
+                printf("MPTEST neergezet: %d %s\n", v != nullptr, err.c_str());
+                if (v) {
+                    float ex, ey, ez;
+                    v->driverEye(ex, ey, ez);
+                    player.board(v, v->driverCar(), ex, ez);
+                    player.driving = true;
+                    v->setDriver(true);
+                }
+                t0 = now;
+            }
+            if (thr && player.driving) {
+                double e = now - t0, T = atof(thr);
+                in.down['W'] = e > 5 && e < 5 + T;
+                in.pressed['W'] = in.down['W'] && std::fmod(e, 1.0) < 0.1 && e < 9;
+                in.down['S'] = e >= 5 + T;
+                in.pressed['S'] = in.down['S'] && std::fmod(e, 1.0) < 0.1;
+            }
+        }
         simulate(dt, uiMode ? noInput : in);
         net.place(now, dt, findVehicle);  // andere spelers op de plek van deze frame (mee in treinen en bussen)
         if (!uiMode && in.pressed['O'] && !tpeople.prompt.empty()) {
@@ -2524,12 +2686,15 @@ int main(int argc, char** argv) {
                         if (player.vehicle && (inTrain || inBus)) {
                             np.vkind = inTrain ? 1 : 2;
                             np.vid = inTrain ? inTrain->service().id : inBus->block();
+                            // eigen neergezette trein/bus: het nummer dat de anderen ervan kennen
+                            if (inTrain && Traffic::isFree(inTrain) && !inTrain->remote()) np.vid = 1000000 + net.myId * 1000 + ownTrainUid(inTrain);
+                            if (inBus && inBus->free_) np.vid = inBus->remote_ ? inBus->netId : 1000000 + net.myId * 1000 + ownBusUid(inBus);
                             np.car = player.driving ? player.vehicle->driverCar() : player.seat >= 0 ? player.vehicle->seat(player.seat).car : player.car;
                             CarPose cp = player.vehicle->carPose(np.car);
                             player.vehicle->worldToCar(np.car, pd.pos, np.lx, np.lz);
                             np.ly = pd.pos.y - cp.y;
                             np.lh = pd.h - cp.h;
-                            if (inBus && inBus->block() < 0) np.vkind = 0;  // eigen bus (zelf rijden buiten dienst): alleen wereldpositie
+                            if (inBus && inBus->block() < 0 && !inBus->free_) np.vkind = 0;  // zelf rijden buiten dienst: alleen wereldpositie
                         }
                         net.sendPose(now, np);
                     }

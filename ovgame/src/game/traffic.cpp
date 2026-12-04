@@ -1695,7 +1695,27 @@ std::vector<std::string> Traffic::stockNames() const {
 
 float Traffic::stockLength(int stock) const { return stock >= 0 && stock < (int)stock_.size() ? stock_[stock]->totalLength() : 0; }
 
-Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err) {
+Train* Traffic::spawnRemote(int netId, int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err) {
+    if (trainOf(netId)) return trainOf(netId);
+    Train* t = spawnFree(stock, p, dir, rail, col, err, netId);
+    if (t) t->setRemote();
+    return t;
+}
+
+void Traffic::removeNet(int netId) {
+    for (size_t i = 0; i < runs_.size(); i++) {
+        Train* t = runs_[i].train;
+        if (t->remote() && t->service().id == netId) {
+            if (onLeave) onLeave(t);
+            active_.erase(std::find(active_.begin(), active_.end(), t));
+            delete t;
+            runs_.erase(runs_.begin() + i);
+            return;
+        }
+    }
+}
+
+Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, const Collision& col, std::string& err, int netId) {
     if (stock < 0 || stock >= (int)stock_.size()) { err = "Onbekend materieel"; return nullptr; }
     RollingStock* rs = stock_[stock].get();
     float L = rs->totalLength();
@@ -1717,7 +1737,7 @@ Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, con
     pat->number = "";
     pat->dest = "Eigen trein";
     auto svc = std::make_unique<Service>();
-    svc->id = FREE_ID0 + freeCount_++;
+    svc->id = netId > 0 ? netId : FREE_ID0 + freeCount_++;
     svc->rs = rs;
     svc->number = "";
     svc->dest = "Eigen trein";
@@ -1733,8 +1753,11 @@ Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, con
     Train* t = new Train();
     t->start(svc.get(), col);
     int i0 = std::max(0, (int)(t->rear() / SAMPLE) - 1), i1 = std::min((int)pat->samples.size() - 1, (int)(t->front() / SAMPLE) + 2);
-    for (int k = i0; k <= i1; k++)
+    for (int k = i0; k <= i1 && netId <= 0; k++)  // kopie van een ander: die heeft het al gecontroleerd
         if (conflict(pat->samples[k], nullptr)) { delete t; err = "Hier staat al een trein"; return nullptr; }
+    t->spawnP = p;
+    t->spawnDir = dir;
+    t->spawnStock = stock;
     t->setManual(true, Train::defaultRealism, true);  // geen machinist: blijft staan tot de speler rijdt
     Run r{t, pat.get(), 0, 0, {}, {}};
     r.i1 = i1;
@@ -1749,7 +1772,7 @@ Train* Traffic::spawnFree(int stock, Vec3 p, Vec3 dir, const Railways& rail, con
 void Traffic::removeFree(const Vehicle* keep) {
     for (size_t i = 0; i < runs_.size();) {
         Train* t = runs_[i].train;
-        if (isFree(t) && t != keep) {
+        if (isFree(t) && !t->remote() && t != keep) {
             if (onLeave) onLeave(t);
             active_.erase(std::find(active_.begin(), active_.end(), t));
             delete t;

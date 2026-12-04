@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -102,7 +103,27 @@ void NetPlay::disconnect() {
     connected_ = false;
     for (auto& kv : players_) destroyCharacter(kv.second.model);
     players_.clear();
+    vehicles_.clear();
     clockAt_ = 0;
+}
+
+void NetPlay::sendVehAdd(int uid, int kind, int type, Vec3 p, Vec3 dir) {
+    if (!connected_) return;
+    char b[256];
+    snprintf(b, sizeof b, "vadd\t%d\t%d\t%d\t%.3f\t%.3f\t%.3f\t%.5f\t%.5f", uid, kind, type, p.x, p.y, p.z, dir.x, dir.z);
+    ws_.send(b);
+}
+
+void NetPlay::sendVehState(int uid, const std::vector<float>& st) {
+    if (!connected_) return;
+    std::string m = "vst\t" + std::to_string(uid);
+    char b[32];
+    for (float x : st) { snprintf(b, sizeof b, "\t%.3f", x); m += b; }
+    ws_.send(m);
+}
+
+void NetPlay::sendVehDel(int uid) {
+    if (connected_) ws_.send("vdel\t" + std::to_string(uid));
 }
 
 double NetPlay::serverClock(double now) const {
@@ -150,6 +171,27 @@ void NetPlay::handle(const std::string& raw, double now) {
         r.target = p;
         r.hasPose = true;
         r.lastSeen = now;
+    } else if (t == "vadd" && f.size() >= 10) {
+        NetVehicle v;
+        v.owner = atoi(f[1].c_str());
+        v.uid = atoi(f[2].c_str());
+        v.kind = atoi(f[3].c_str());
+        v.type = atoi(f[4].c_str());
+        v.p = Vec3((float)atof(f[5].c_str()), (float)atof(f[6].c_str()), (float)atof(f[7].c_str()));
+        v.dir = Vec3((float)atof(f[8].c_str()), 0, (float)atof(f[9].c_str()));
+        if (v.owner == myId || v.uid < 0 || v.uid >= 1000 || (v.kind != 1 && v.kind != 2)) return;
+        auto old = vehicles_.find(v.gid());
+        if (old != vehicles_.end()) { v.st = old->second.st; v.stNew = old->second.stNew; }
+        vehicles_[v.gid()] = v;
+    } else if (t == "vst" && f.size() >= 3) {
+        int gid = 1000000 + atoi(f[1].c_str()) * 1000 + atoi(f[2].c_str());
+        auto it = vehicles_.find(gid);
+        if (it == vehicles_.end()) return;
+        it->second.st.clear();
+        for (size_t k = 3; k < f.size(); k++) it->second.st.push_back((float)atof(f[k].c_str()));
+        it->second.stNew = true;
+    } else if (t == "vdel" && f.size() >= 3) {
+        vehicles_.erase(1000000 + atoi(f[1].c_str()) * 1000 + atoi(f[2].c_str()));
     } else if (t == "join" && f.size() >= 3) {
         int id = atoi(f[1].c_str());
         RemotePlayer& r = players_[id];
@@ -173,6 +215,9 @@ void NetPlay::handle(const std::string& raw, double now) {
             destroyCharacter(it->second.model);
             players_.erase(it);
         }
+        int owner = atoi(f[1].c_str());
+        for (auto v = vehicles_.begin(); v != vehicles_.end();)
+            v = v->second.owner == owner ? vehicles_.erase(v) : std::next(v);
     } else if (t == "chat" && f.size() >= 4) {
         addChat(f[2], f[3], f[1] == "0", now);
     } else if (t == "clock" && f.size() >= 3) {
