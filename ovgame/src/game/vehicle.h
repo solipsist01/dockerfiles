@@ -28,6 +28,14 @@ struct Hotspot {
     std::string label; // tekst bij het richtkruis
 };
 
+// Deurknop buiten op een deur (trein op het perron): richtkruis erop en E / klik = die deur open
+struct DoorButton {
+    int car, k;
+    Vec3 p;        // wereldpositie van de knop
+    bool released; // deuren vrijgegeven: de knop werkt
+    bool open;     // deur staat al (bijna) open
+};
+
 // Bediening als de speler zelf rijdt (bus, trein)
 struct DriveControls {
     float throttle = 0;   // 0..1 (W)
@@ -105,6 +113,10 @@ public:
     virtual bool inDoorway(int car, float lz, int side) const = 0; // staat lz voor een deur?
     virtual float doorOpen() const = 0;                            // 0..1
     virtual int doorSide() const = 0;                              // +1 = lokale +x, -1 = lokale -x
+    virtual float doorOpenAt(int car, float lz) const { (void)car; (void)lz; return doorOpen(); }  // deur bij lz
+    virtual void requestDoor(int car, float lz) { (void)car; (void)lz; }                          // op de deurknop drukken
+    virtual void doorButtons(std::vector<DoorButton>& out) const { (void)out; }                  // knoppen buiten (stilstaand)
+    virtual void pressDoorButton(int car, int k) { (void)car; (void)k; }
     virtual float halfWidth() const = 0;
     virtual float jointGap() const = 0;                            // ruimte tussen de bakken
     virtual float floorHeight() const = 0;                         // vloer bij de deuren (boven spoor/weg)

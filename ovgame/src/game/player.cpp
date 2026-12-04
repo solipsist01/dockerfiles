@@ -240,7 +240,9 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
         }
         int side = v->doorSide();
         float hw = v->halfWidth();
-        bool doorOk = v->doorOpen() > 0.8f && v->inDoorway(car, nlz, side) && nlx * side > hw - 0.6f;
+        // binnen: bij een vrijgegeven deur naar de deur lopen = op de knop binnen drukken
+        if (v->doorOpen() > 0.8f && v->inDoorway(car, nlz, side) && nlx * side > hw - 1.0f) v->requestDoor(car, nlz);
+        bool doorOk = v->doorOpen() > 0.8f && v->doorOpenAt(car, nlz) > 0.8f && v->inDoorway(car, nlz, side) && nlx * side > hw - 0.6f;
         if (doorOk) {
             if (nlx * side > hw + 0.35f) {
                 // uitstappen: de deur door, naar buiten
@@ -316,6 +318,32 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
     pos.x = np.x;
     pos.z = np.z;
     col.pushOut(pos, RADIUS, 1.8f);
+
+    // deurknop buiten op een treindeur: richtkruis op de knop en E / klik = die deur gaat open
+    {
+        Vec3 e = eye(), f = forward();
+        float bestT = 1e9f;
+        Vehicle* bv = nullptr;
+        DoorButton bb{};
+        std::vector<DoorButton> btn;
+        for (Vehicle* v : vehicles) {
+            CarPose c0 = v->carPose(0);
+            if (std::hypot(c0.x - pos.x, c0.z - pos.z) > 400.0f) continue;
+            btn.clear();
+            v->doorButtons(btn);
+            for (const DoorButton& b : btn) {
+                Vec3 d = b.p - e;
+                float t = dot(d, f);
+                if (t < 0.2f || t > 2.8f) continue;
+                if (length(b.p - (e + f * t)) < 0.06f + 0.06f * t && t < bestT) { bestT = t; bv = v; bb = b; }
+            }
+        }
+        if (bv && !bb.open) {
+            hasTarget = true;
+            targetLabel = bb.released ? "E / klik: deurknop (deur openen)" : "Deurknop: de deuren zijn (nog) niet vrijgegeven";
+            if (bb.released && (in.pressed['E'] || (in.captured && in.lClick))) bv->pressDoorButton(bb.car, bb.k);
+        }
+    }
 
     // auto (taxi): het bestuurdersportier aankijken en E / klik = instappen en zelf rijden
     {

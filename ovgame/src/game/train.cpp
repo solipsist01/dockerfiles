@@ -46,6 +46,9 @@ void Train::start(const Service* s, const Collision& col) {
         doorOpen_ = 0;
         opened_ = aired_ = whistled_ = true;
     }
+    door_.assign(rs_->cars * 2, 0.0f);
+    doorWant_.assign(rs_->cars * 2, 0);
+    released_ = doorOpen_ > 0.5f;
     snd_ = TrainSoundState();
     snd_.id = s->id;
     snd_.doors = doorOpen_;
@@ -125,7 +128,7 @@ void Train::dwellStep(float dt, double clock, float authority, const Collision& 
     float closeIn = manual_ ? std::max(timer - 6.0f, 18.0f - dwellElapsed_) : timer - 6.0f;
     effort_ = 0;
     if (!aired_ && dwellElapsed_ > 0.8f) { aired_ = true; snd_.airEvents++; }
-    if (!opened_ && dwellElapsed_ > 2.0f) { opened_ = true; snd_.doorOpenEvents++; }
+    if (!opened_ && dwellElapsed_ > 2.0f) opened_ = true;  // deuren vrijgegeven: openen per deur met de knop
     if (!whistled_ && closeIn < 4.0f && opened_) { whistled_ = true; snd_.whistleEvents++; }  // conducteur fluit
     snd_.beeping = closeIn < 2.5f && doorOpen_ > 0.02f;  // deursluitsignaal
     bool wantOpen = opened_ && closeIn > 0;
@@ -188,7 +191,100 @@ void Train::dwellStep(float dt, double clock, float authority, const Collision& 
     }
 }
 
+// ---------- deuren per stuk ----------
+int Train::doorIndex(int car, float lz) const {
+    if (car < 0 || car >= rs_->cars) return -1;
+    int best = -1;
+    float bd = rs_->doorW / 2 + 0.3f;
+    for (int k = 0; k < 2; k++) {
+        float d = std::fabs(lz - rs_->doorZ[car][k]);
+        if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+}
+
+float Train::doorOpenAt(int car, float lz) const {
+    int k = doorIndex(car, lz);
+    return k < 0 ? 0.0f : doorValue(car, k);
+}
+
+bool Train::pressDoor(int car, int k) {
+    size_t i = (size_t)(car * 2 + k);
+    if (!released_ || i >= doorWant_.size()) return false;
+    if (!doorWant_[i]) {
+        doorWant_[i] = 1;
+        int o = car * 2 + (1 - k);  // eenzelfde deur twee keer in de lijst (rijtuig met een deur)
+        if (std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) doorWant_[o] = 1;
+        if (doorSndT_ <= 0) { snd_.doorOpenEvents++; doorSndT_ = 1.5f; }
+    }
+    return true;
+}
+
+void Train::requestDoor(int car, float lz) {
+    int k = doorIndex(car, lz);
+    if (k >= 0) pressDoor(car, k);
+}
+
+Vec3 Train::doorButton(int car, int k) const {
+    // knop uit het Train Simulator-model (buiten zie je dat model), anders de vaste plek van dit materieel
+    int cs = rs_->cabSign(car);
+    float sg = cs < 0 ? -1.0f : 1.0f;              // canoniek -> lokaal (gedraaid eindrijtuig)
+    float zc = sg * rs_->doorZ[car][k];
+    int meshSide = cs < 0 ? -doorSide_ : doorSide_;
+    Vec3 b;
+    bool ts = false;
+    if (!rs_->tsModel.empty()) {
+        TsModel* tm = tsModel(rs_->tsModel);
+        ts = tm->ready() && tm->cars() == rs_->cars && tm->doorButton(car, meshSide > 0 ? 0 : 1, zc, b);
+    }
+    if (!ts) {
+        float y = rs_->buttonY > 0 ? rs_->buttonY : rs_->floorY + 0.40f, off = meshSide * rs_->buttonOff;
+        if (meshSide < 0 && rs_->buttonYm > -900) y = rs_->buttonYm;
+        if (meshSide < 0 && rs_->buttonOffm > -900) off = rs_->buttonOffm;
+        b = Vec3(meshSide * (rs_->halfW + 0.03f), y, zc + off);
+    }
+    b.x += (b.x > 0 ? 0.02f : -0.02f);
+    return carToWorld(car, sg * b.x, b.y, sg * b.z);
+}
+
+void Train::doorButtons(std::vector<DoorButton>& out) const {
+    if (std::fabs(v_) > 0.05f || door_.empty()) return;  // alleen als de trein stilstaat
+    for (int c = 0; c < rs_->cars; c++)
+        for (int k = 0; k < 2; k++) {
+            if (k == 1 && std::fabs(rs_->doorZ[c][0] - rs_->doorZ[c][1]) < 0.1f) continue;
+            out.push_back({c, k, doorButton(c, k), released_, doorValue(c, k) > 0.3f || doorWant_[c * 2 + k] != 0});
+        }
+}
+
+std::vector<float> Train::doorsForDraw() const {
+    // per rijtuig de deuren in canonieke volgorde (zoals doorC_ in de modellen): bij het gedraaide eindrijtuig omgekeerd
+    std::vector<float> out((size_t)rs_->cars * 2, 0.0f);
+    for (int c = 0; c < rs_->cars; c++)
+        for (int k = 0; k < 2; k++) out[c * 2 + k] = doorValue(c, rs_->cabSign(c) < 0 ? 1 - k : k);
+    return out;
+}
+
 void Train::update(float dt, double clock, float authority, const Collision& col) {
+    float before = doorOpen_;
+    updateInner(dt, clock, authority, col);
+    // vrijgave: de hoofdwaarde gaat open (of staat open); bij sluiten gaan alle deuren dicht
+    released_ = doorOpen_ > 0.5f && doorOpen_ >= before;
+    doorSndT_ = std::max(0.0f, doorSndT_ - dt);
+    if (door_.size() != (size_t)rs_->cars * 2) { door_.assign(rs_->cars * 2, 0.0f); doorWant_.assign(rs_->cars * 2, 0); }
+    bool moving = false;
+    float mx = 0;
+    for (size_t i = 0; i < door_.size(); i++) {
+        if (!released_) doorWant_[i] = 0;
+        float o = door_[i];
+        door_[i] = clampf(door_[i] + (doorWant_[i] ? dt / 2.5f : -dt / 2.8f), 0, 1);
+        if (door_[i] != o) moving = true;
+        mx = std::max(mx, door_[i]);
+    }
+    snd_.doorMove = moving ? 1.0f : 0.0f;
+    snd_.doors = mx;
+}
+
+void Train::updateInner(float dt, double clock, float authority, const Collision& col) {
     clock_ = clock;
     // tussendeuren: openen/sluiten (1 s), na 8 s vanzelf dicht als er niemand in de opening staat
     for (size_t g = 0; g < gang_.size(); g++) {
@@ -535,16 +631,18 @@ void Train::addCollision(Collision& col) const {
         };
         float HW = rs.halfW;
         for (int side = -1; side <= 1; side += 2) {
-            bool open = side == doorSide_ && doorOpen_ > 0.8f;
+            // per deur: alleen een opening waar die deur echt open staat
+            bool openK[2];
+            for (int k = 0; k < 2; k++) openK[k] = side == doorSide_ && doorValue(i, k) > 0.8f;
             std::vector<float> cuts{-L / 2, L / 2};
-            if (open)
-                for (float dz : rs.doorZ[i]) { cuts.push_back(dz - rs.doorW / 2 + 0.1f); cuts.push_back(dz + rs.doorW / 2 - 0.1f); }
+            for (int k = 0; k < 2; k++)
+                if (openK[k]) { float dz = rs.doorZ[i][k]; cuts.push_back(dz - rs.doorW / 2 + 0.1f); cuts.push_back(dz + rs.doorW / 2 - 0.1f); }
             std::sort(cuts.begin(), cuts.end());
             for (size_t k = 0; k + 1 < cuts.size(); k++) {
                 float a = cuts[k], b = cuts[k + 1], m = (a + b) / 2;
                 bool gap = false;
-                if (open)
-                    for (float dz : rs.doorZ[i]) if (std::fabs(m - dz) < rs.doorW / 2) gap = true;
+                for (int q = 0; q < 2; q++)
+                    if (openK[q] && std::fabs(m - rs.doorZ[i][q]) < rs.doorW / 2) gap = true;
                 if (!gap && b > a) box(side * (HW - 0.06f), m, 0.08f, (b - a) / 2);
             }
         }
@@ -582,6 +680,15 @@ bool Train::drawTs(World& world, int pass) const {
             int worldSide = cs < 0 ? -meshSide : meshSide;
             st.doorOpen[side] = worldSide == doorSide_ ? doorOpen_ : 0.0f;
         }
+        // per deur (canonieke z van het model): bladen schuiven alleen bij een deur die open is
+        float dz[2], dv[2];
+        for (int k = 0; k < 2; k++) {
+            dz[k] = cs < 0 ? -rs_->doorZ[i][k] : rs_->doorZ[i][k];
+            dv[k] = doorValue(i, k);
+        }
+        st.doorZ = dz;
+        st.doorVal = dv;
+        st.nDoor = 2;
         bool leading = cs != 0 && (cs > 0) == !flipped_;
         st.head = cs != 0 && leading;
         st.tail = cs != 0 && !leading;
@@ -616,6 +723,8 @@ void Train::drawOpaque(World& world) const {
     }
     if (next < 0) next = svc_->destIdx;
     StockDraw sd{this, doorOpen_, doorSide_, svc_->destIdx, richScreens ? -1 : next, flipped_ ? 1 : 0, gang_.empty() ? nullptr : gang_.data()};
+    std::vector<float> dv = doorsForDraw();
+    sd.doors = dv.data();
     sd.cabDoor[0] = cabDoor_[0];
     sd.cabDoor[1] = cabDoor_[1];
     sd.lever = manual_ ? (notch_ > 0 ? notch_ / 4.0f : notch_ / 7.0f) : 0.0f;
@@ -625,6 +734,8 @@ void Train::drawOpaque(World& world) const {
 void Train::drawGlass(World& world) const {
     if (drawTs(world, 1)) return;
     StockDraw sd{this, doorOpen_, doorSide_, svc_->destIdx, 0, flipped_ ? 1 : 0};
+    std::vector<float> dv = doorsForDraw();
+    sd.doors = dv.data();
     rs_->drawGlass(world, sd);
 }
 

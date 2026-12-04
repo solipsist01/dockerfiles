@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // Een trein die een rit uit de dienstregeling rijdt (zie traffic.h). Het materieel (FLIRT, VIRM) bepaalt vorm en maten.
 // De trein rijdt altijd in de richting van toenemende d langs het pad; rijtuig 0 rijdt voorop.
 // De beveiliging (traffic.cpp) geeft per stap een 'rijtoestemming': hoe ver de kop maximaal mag rijden.
@@ -73,8 +73,18 @@ public:
     float floorAt(int car, float lz) const override { return rs_->floorAt(car, lz); }
     bool walkable(int car, float lx, float lz) const override { return rs_->walkable(car, lx, lz); }
     bool inDoorway(int car, float lz, int side) const override { (void)side; return rs_->inDoorway(car, lz); }
-    float doorOpen() const override { return doorOpen_; }
+    float doorOpen() const override { return doorOpen_; }   // vrijgave (alle deuren): 0 dicht .. 1 vrijgegeven
     int doorSide() const override { return doorSide_; }
+    // deuren per stuk: alleen open als iemand op de knop drukt (zolang de deuren vrijgegeven zijn)
+    float doorOpenAt(int car, float lz) const override;
+    void requestDoor(int car, float lz) override;
+    int doorIndex(int car, float lz) const;                  // dichtstbijzijnde deur k (0/1) binnen de deurbreedte, -1 = geen
+    float doorValue(int car, int k) const { size_t i = (size_t)(car * 2 + k); return i < door_.size() ? door_[i] : 0.0f; }
+    bool doorsReleased() const { return released_; }
+    bool pressDoor(int car, int k);                          // knop buiten op deur k: true = gaat open
+    Vec3 doorButton(int car, int k) const;                   // wereldpositie van de knop (aan de deurzijde)
+    void doorButtons(std::vector<DoorButton>& out) const override;
+    void pressDoorButton(int car, int k) override { pressDoor(car, k); }
     float halfWidth() const override { return rs_->halfW; }
     float jointGap() const override { return rs_->gap; }
     float floorHeight() const override { return rs_->floorY; }
@@ -171,6 +181,12 @@ private:
     bool parked_ = false;  // eindpunt zonder vervolgrit: naar het opstelterrein
     float dwellElapsed_ = 0;
     float doorOpen_ = 0;
+    std::vector<float> door_;       // per deur (rijtuig*2+k): 0 dicht .. 1 open
+    std::vector<char> doorWant_;    // per deur: knop ingedrukt
+    bool released_ = false;         // deuren vrijgegeven (knoppen werken)
+    float doorSndT_ = 0;
+    std::vector<float> doorsForDraw() const;  // per deur (rijtuig*2+k, canoniek) voor het eigen model
+    void updateInner(float dt, double clock, float authority, const Collision& col);
     bool signalHold_ = false;
     int doorSide_ = 1;
     bool whistled_ = false, opened_ = true, aired_ = true;

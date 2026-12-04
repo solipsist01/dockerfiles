@@ -682,12 +682,13 @@ void IcngStock::buildCar(int i, SignAtlas& atlas) {
     carGlass_[i] = gl.upload();
 
     // ---- deurbladen: geel met groot raam, groene drukknop ----
+    for (int dk = 0; dk < 2; dk++)  // per deur een eigen mesh (deuren gaan los open)
     for (int s = 0; s < 2; s++)
         for (int leaf = 0; leaf < 2; leaf++) {
             MeshBuilder dm;
             float side = s ? 1.0f : -1.0f;
             float zc = (leaf ? 1.0f : -1.0f) * DOOR_W / 4;
-            for (float d : doorC_[i]) {
+            for (float d : {doorC_[i][dk]}) {
                 float z = d + zc, x = side * (HW - 0.02f), w = DOOR_W / 2 - 0.015f;
                 dm.box({x, (FLOOR_Y + 1.25f) / 2, z}, {0.05f, 1.25f - FLOOR_Y, w}, YELLOW, MAT_PAINT);
                 dm.box({x, (2.45f + DOOR_TOP) / 2, z}, {0.05f, DOOR_TOP - 2.45f, w}, YELLOW, MAT_PAINT);
@@ -696,7 +697,7 @@ void IcngStock::buildCar(int i, SignAtlas& atlas) {
                 dm.box({x + side * 0.03f, 1.80f, z + (leaf ? -1.0f : 1.0f) * (w / 2 - 0.01f)}, {0.012f, 1.95f, 0.02f}, RUBBER, MAT_RUBBER);
                 if (leaf) dm.box({x + side * 0.03f, 1.20f, z - w / 2 + 0.12f}, {0.02f, 0.08f, 0.08f}, Vec3(0.1f, 0.85f, 0.25f), MAT_LIGHT);
             }
-            leaf_[i * 4 + s * 2 + leaf] = dm.upload();
+            leaf_[(i * 4 + s * 2 + leaf) * 4 + dk] = dm.upload();
         }
 }
 
@@ -705,7 +706,7 @@ void IcngStock::build(SignAtlas& atlas, const std::vector<std::string>& names) {
     car_.resize(CARS);
     carInt_.resize(CARS);
     carGlass_.resize(CARS);
-    leaf_.resize(CARS * 4);
+    leaf_.resize(CARS * 16);
     seats.clear();
     for (int i = 0; i < CARS; i++) buildCar(i, atlas);
     cabDoor_ = cabin::doorLeaf(cab.doorW - 0.02f, 2.0f, Vec3(0.45f, 0.46f, 0.48f));
@@ -786,16 +787,17 @@ void IcngStock::drawOpaque(World& world, const StockDraw& sd) const {
         world.setModel(m);
         drawMesh(car_[i]);
         if (std::hypot(c.x - cam.x, c.z - cam.z) < world.nearDistance) drawMesh(carInt_[i]);  // interieur alleen dichtbij
+        for (int dk = 0; dk < 4; dk++)
         for (int s = 0; s < 2; s++)
             for (int leaf = 0; leaf < 2; leaf++) {
                 int meshSide = s ? 1 : -1;
                 int worldSide = cs < 0 ? -meshSide : meshSide;
-                float open = worldSide == sd.doorSide ? sd.doorOpen : 0;
+                float open = sd.doorFor(i, dk, worldSide);
                 float out = std::min(1.0f, open * 4.0f) * 0.07f;
                 float slide = clampf((open - 0.12f) / 0.88f, 0, 1);
                 float off = (leaf ? 1.0f : -1.0f) * (DOOR_W / 2 - 0.03f) * slide;
                 world.setModel(m * Mat4::translation(meshSide * out, 0, off));
-                drawMesh(leaf_[i * 4 + s * 2 + leaf]);
+                drawMesh(leaf_[(i * 4 + s * 2 + leaf) * 4 + dk]);
             }
         if (cs) {
             world.setModel(m * Mat4::translation(0, 0, len[i] / 2 - NOSE - 1.6f));

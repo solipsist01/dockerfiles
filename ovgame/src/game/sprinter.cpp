@@ -401,6 +401,7 @@ SprinterStock::SprinterStock(const SprinterSpec* s) : S_(*s) {
     typeName = S_.typeName;
     if (S_.soundSet) soundSet = S_.soundSet;
     if (S_.tsModel) tsModel = S_.tsModel;
+    if (tsModel == "icm") { buttonY = 1.92f; buttonOff = -1.54f; }  // deurknop op de bak rechts naast de deur (gemeten)
     cars = (int)S_.cars.size();
     halfW = pr_.outerX(1.5f);
     gap = S_.gap;
@@ -686,12 +687,13 @@ void SprinterStock::buildCar(int i, SignAtlas& atlas) {
     carGlass_[i] = gl.upload();
 
     // deurbladen: met groot raam en groene drukknop
+    for (int dk = 0; dk < std::min(4, (int)C.doors.size()); dk++)  // per deur een eigen mesh (deuren gaan los open)
     for (int s = 0; s < 2; s++)
         for (int leaf = 0; leaf < 2; leaf++) {
             MeshBuilder dm;
             float side = s ? 1.0f : -1.0f;
             float zc = (leaf ? 1.0f : -1.0f) * S_.doorW / 4;
-            for (float d : C.doors) {
+            for (float d : {C.doors[dk]}) {
                 float z = d + zc, x = side * (HW - 0.02f), w = S_.doorW / 2 - 0.015f;
                 dm.box({x, (FY + 1.25f) / 2, z}, {0.05f, 1.25f - FY, w}, S_.doorC, MAT_PAINT);
                 dm.box({x, (FY + 2.0f + S_.doorTop) / 2, z}, {0.05f, S_.doorTop - FY - 2.0f + 0.04f, w}, S_.doorC, MAT_PAINT);
@@ -700,7 +702,7 @@ void SprinterStock::buildCar(int i, SignAtlas& atlas) {
                 dm.box({x + side * 0.03f, FY + 1.0f, z + (leaf ? -1.0f : 1.0f) * (w / 2 - 0.01f)}, {0.012f, 1.95f, 0.02f}, RUBBER, MAT_RUBBER);
                 if (leaf) dm.box({x + side * 0.03f, FY + 0.40f, z - w / 2 + 0.12f}, {0.02f, 0.08f, 0.08f}, Vec3(0.1f, 0.85f, 0.25f), MAT_LIGHT);
             }
-            leaf_[i * 4 + s * 2 + leaf] = dm.upload();
+            leaf_[(i * 4 + s * 2 + leaf) * 4 + dk] = dm.upload();
         }
 }
 
@@ -709,7 +711,7 @@ void SprinterStock::build(SignAtlas& atlas, const std::vector<std::string>& name
     car_.resize(cars);
     carInt_.resize(cars);
     carGlass_.resize(cars);
-    leaf_.resize(cars * 4);
+    leaf_.resize(cars * 16);
     seats.clear();
     for (int i = 0; i < cars; i++) buildCar(i, atlas);
     cabDoor_ = cabin::doorLeaf(cab.doorW - 0.02f, 2.0f, Vec3(0.45f, 0.46f, 0.48f));
@@ -791,16 +793,17 @@ void SprinterStock::drawOpaque(World& world, const StockDraw& sd) const {
         world.setModel(m);
         drawMesh(car_[i]);
         if (std::hypot(c.x - cam.x, c.z - cam.z) < world.nearDistance) drawMesh(carInt_[i]);
+        for (int dk = 0; dk < 4; dk++)
         for (int s = 0; s < 2; s++)
             for (int leaf = 0; leaf < 2; leaf++) {
                 int meshSide = s ? 1 : -1;
                 int worldSide = cs < 0 ? -meshSide : meshSide;
-                float open = worldSide == sd.doorSide ? sd.doorOpen : 0;
+                float open = sd.doorFor(i, dk, worldSide);
                 float out = std::min(1.0f, open * 4.0f) * 0.07f;
                 float slide = clampf((open - 0.12f) / 0.88f, 0, 1);
                 float off = (leaf ? 1.0f : -1.0f) * (S_.doorW / 2 - 0.03f) * slide;
                 world.setModel(m * Mat4::translation(meshSide * out, 0, off));
-                drawMesh(leaf_[i * 4 + s * 2 + leaf]);
+                drawMesh(leaf_[(i * 4 + s * 2 + leaf) * 4 + dk]);
             }
         if (!S_.jacobs) {  // gewone draaistellen, twee per rijtuig
             for (int e = -1; e <= 1; e += 2) {

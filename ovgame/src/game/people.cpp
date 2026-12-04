@@ -1,5 +1,6 @@
-#include "people.h"
+﻿#include "people.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 
 namespace {
@@ -160,6 +161,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
             c.doorZ = bz;
             c.side = t->doorSide();
             c.mode = 1;
+            t->requestDoor(c.car, bz);  // conducteur drukt op de knop
             c.whistled = false;
         }
         switch (c.mode) {
@@ -219,6 +221,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
         }
         case 1: {
             float tx = c.side * (hw - 0.35f);
+            t->requestDoor(c.car, c.doorZ);
             if (std::fabs(c.lz - c.doorZ) > 0.05f) walkL(c.lx, c.lz, c.lh, 0, c.doorZ, 1.1f, dt, c.speed);
             else if (walkL(c.lx, c.lz, c.lh, tx, c.doorZ, 1.0f, dt, c.speed)) {
                 CarPose cp = t->carPose(c.car);
@@ -248,6 +251,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
             break;
         }
         case 3: {
+            t->requestDoor(c.car, c.doorZ);
             float tx = std::fabs(c.lx) > hw - 0.42f ? c.side * (hw - 0.40f) : 0.0f;
             if (walkL(c.lx, c.lz, c.lh, tx, c.doorZ, 1.2f, dt, c.speed) && tx == 0.0f) c.mode = 0;
             c.ly = t->floorAt3(c.car, std::max(-hw + 0.3f, std::min(hw - 0.3f, c.lx)), c.lz, c.ly);
@@ -337,6 +341,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
         }
     }
 
+    static const bool noPaxDoor = getenv("OV_NOPAXDOOR") != nullptr;  // test: reizigers drukken niet op deurknoppen
     // ---- reizigers bewegen ----
     for (Pax& p : pax_) {
         Train* t = p.t;
@@ -360,7 +365,8 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
             }
             if (dw && t->doorOpen() > 0.95f) {
                 p.delay -= dt;
-                if (p.delay <= 0) {
+                if (p.delay <= 1.0f && !noPaxDoor) t->requestDoor(p.car, p.doorZ);  // op de deurknop drukken
+                if (p.delay <= 0 && t->doorOpenAt(p.car, p.doorZ) > 0.9f) {
                     p.st = Pax::BOARD;
                     Vec3 o = t->carToWorld(p.car, p.side * (hw + 0.45f), 0, p.doorZ);
                     Vec3 in = t->carToWorld(p.car, p.side * (hw - 0.55f), rs.floorY, p.doorZ);
@@ -386,7 +392,8 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
             break;
         case Pax::ALIGHT: {
             if (p.delay > 0) { p.delay -= dt; break; }
-            bool open = t->doorOpen() > 0.8f;
+            if (t->doorOpen() > 0.8f && p.path.size() <= 2 && !noPaxDoor) t->requestDoor(p.car, p.doorZ);  // bij de deur: knop binnen
+            bool open = t->doorOpen() > 0.8f && t->doorOpenAt(p.car, p.doorZ) > 0.8f;
             if (p.path.size() == 1 && !open) break;
             if (!p.path.empty()) {
                 Vec3 tg = p.path.front();

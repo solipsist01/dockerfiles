@@ -558,6 +558,10 @@ VirmStock::VirmStock(bool ddz) {
     gangwayDoors = true;  // schuifdeuren in de kopwanden tussen de rijtuigen
     halfW = HW;
     floorY = BAL_Y;
+    // deurknop buiten op de bak naast de deur (Train Simulator-model, gemeten): VIRM links, DDZ rechts van de deur
+    buttonY = ddz ? 1.86f : 1.88f;
+    buttonOff = ddz ? -1.72f : 1.66f;
+    if (ddz) { buttonYm = 2.10f; buttonOffm = 0.99f; }  // DDZ-model is aan de -x-kant anders
     doorW = DOOR_W;
     height = H;
     nose = NOSE;
@@ -928,12 +932,13 @@ void VirmStock::buildCar(int i, SignAtlas& atlas) {
     carGlass_[i] = gl.upload();
 
     // ---- deurbladen (draai-schuifdeuren): geel met smal raam per blad ----
+    for (int dk = 0; dk < 2; dk++)  // per deur een eigen mesh (deuren gaan los open)
     for (int s = 0; s < 2; s++)
         for (int leaf = 0; leaf < 2; leaf++) {
             MeshBuilder dm;
             float side = s ? 1.0f : -1.0f;
             float zc = (leaf ? 1.0f : -1.0f) * DOOR_W / 4;
-            for (float d : doorC_[i]) {
+            for (float d : {doorC_[i][dk]}) {
                 float z = d + zc, x = side * (HW + 0.005f);
                 float w = DOOR_W / 2 - 0.015f;
                 dm.box({x, (BAL_Y + 1.65f) / 2, z}, {0.05f, 1.65f - BAL_Y, w}, YELLOW, MAT_PAINT);
@@ -945,7 +950,7 @@ void VirmStock::buildCar(int i, SignAtlas& atlas) {
                 dm.box({x + side * 0.03f, 1.10f + BAL_Y * 0.0f + 0.62f, z + (leaf ? -1.0f : 1.0f) * (w / 2 - 0.02f)}, {0.012f, 1.0f, 0.02f}, RUBBER, MAT_RUBBER);  // rubber sluitrand
                 if (leaf) dm.box({x + side * 0.03f, 1.75f, z - w / 2 + 0.12f}, {0.02f, 0.08f, 0.08f}, Vec3(0.1f, 0.85f, 0.25f), MAT_LIGHT);  // drukknop
             }
-            leaf_[i * 4 + s * 2 + leaf] = dm.upload();
+            leaf_[(i * 4 + s * 2 + leaf) * 4 + dk] = dm.upload();
         }
 }
 
@@ -954,7 +959,7 @@ void VirmStock::build(SignAtlas& atlas, const std::vector<std::string>& names) {
     car_.resize(cars);
     carInt_.resize(cars);
     carGlass_.resize(cars);
-    leaf_.resize(cars * 4);
+    leaf_.resize(cars * 16);
     seats.clear();
     for (int i = 0; i < cars; i++) {
         size_t before = seats.size();
@@ -1067,17 +1072,18 @@ void VirmStock::drawOpaque(World& world, const StockDraw& sd) const {
         world.setModel(m);
         drawMesh(car_[i]);
         if (std::hypot(c.x - world.camPos().x, c.z - world.camPos().z) < world.nearDistance) drawMesh(carInt_[i]);  // interieur alleen dichtbij
+        for (int dk = 0; dk < 4; dk++)
         for (int s = 0; s < 2; s++)
             for (int leaf = 0; leaf < 2; leaf++) {
                 int meshSide = s ? 1 : -1;
                 int worldSide = cs < 0 ? -meshSide : meshSide;
-                float open = worldSide == sd.doorSide ? sd.doorOpen : 0;
+                float open = sd.doorFor(i, dk, worldSide);
                 // draai-schuifdeur: eerst naar buiten (12 cm), dan opzij
                 float out = std::min(1.0f, open * 4.0f) * 0.12f;
                 float slide = clampf((open - 0.15f) / 0.85f, 0, 1);
                 float off = (leaf ? 1.0f : -1.0f) * (DOOR_W / 2 - 0.02f) * slide;
                 world.setModel(m * Mat4::translation(meshSide * out, 0, off));
-                drawMesh(leaf_[i * 4 + s * 2 + leaf]);
+                drawMesh(leaf_[(i * 4 + s * 2 + leaf) * 4 + dk]);
             }
         const CarSpec& sp = spec_[i];
         float L = sp.len;

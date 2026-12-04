@@ -24,6 +24,9 @@ public:
 
     struct DrawState {
         float doorOpen[2] = {0, 0};  // deuren aan lokale +x / -x: 0 dicht .. 1 open
+        const float* doorZ = nullptr;   // per deur: z in het model (canoniek)
+        const float* doorVal = nullptr; // per deur: 0 dicht .. 1 open (alleen aan de zijde met doorOpen > 0)
+        int nDoor = 0;
         float wheel = 0;             // wielhoek (rad)
         bool lit = false;            // binnenverlichting aan (avond)
         bool head = false, tail = false;  // koplampen / sluitseinen van dit rijtuig aan
@@ -33,6 +36,10 @@ public:
     void drawCar(const World& w, int car, const Mat4& m, const DrawState& s, int pass) const;
 
     static void beginFrame();  // shader opnieuw instellen bij de volgende drawCar
+
+    // deurknop buiten (klein vierkantje op een deurblad, uit het model gehaald): dichtstbij zc aan zijde side (0 = +x, 1 = -x)
+    // p = positie in het model (canoniek rijtuig); false = dit model heeft geen herkenbare knoppen
+    bool doorButton(int car, int side, float zc, Vec3& p) const;
 
     // Loopvloer uit het model (walk.bin, tools/ts/walkgrid.py): per cel van 10 cm de vloeren waarop je kunt staan
     // (balkons, treden, beide dekken). Alleen als het model getekend wordt (anders de eigen looplogica).
@@ -48,13 +55,14 @@ private:
         float color[4];
         GLsizei first, count;
     };
-    struct Leaf { int node; int side; float slideZ; float outX; };  // deurblad: schuift slideZ (m), naar buiten outX
+    struct Leaf { int node; int side; float slideZ; float outX; float z = 0; };  // deurblad: schuift slideZ (m), naar buiten outX
     struct Car {
         std::string name;
         float front, back, zmin, zmax, ymax;
         std::vector<Node> nodes;
         std::vector<Batch> batches;
         std::vector<Leaf> leaves;
+        std::vector<Vec3> buttons; // deurknoppen (canoniek), zie doorButton
         std::vector<int> wheels;   // knopen die om x draaien
         std::vector<int> moving;   // knopen met een eigen matrix (batch.node), in volgorde
         GLuint vao = 0, vbo = 0, ibo = 0;

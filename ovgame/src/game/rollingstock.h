@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // Treinmaterieel: vorm, maten, deuren en meshes van een treintype (gedeeld door alle treinen van dat type).
 //  - FLIRT (NS Sprinter, 4-delig)      flirt.cpp
 //  - VIRM  (NS Intercity dubbeldekker)  virm.cpp
@@ -25,6 +25,12 @@ struct StockDraw {
     float cabDoor[2] = {0, 0};    // cabinedeuren (rijtuig 0 / laatste rijtuig): 0 dicht .. 1 open
     float lever = 0;              // rijremschakelaar in de voorste cabine: -1 (snelrem) .. 1 (vol vermogen)
     float travel = 0;             // afgelegde weg (m), voor draaiende wielen
+    const float* doors = nullptr; // per deur (rijtuig*2+k, canonieke volgorde van het model): 0 dicht .. 1 open; nullptr = doorOpen
+    float doorFor(int car, int dk, int worldSide) const {
+        if (worldSide != doorSide) return 0.0f;
+        if (!doors) return doorOpen;
+        return doors[car * 2 + (dk < 1 ? 0 : 1)];
+    }
 };
 
 // Cabine in canonieke coordinaten van een eindrijtuig (cabine aan +z)
@@ -58,6 +64,10 @@ public:
     std::vector<float> len;                    // lengte per rijtuig
     std::vector<std::array<float, 2>> doorZ;   // deurposities per rijtuig (lokale z)
     float halfW = 1.41f, gap = 0.6f, floorY = 0.80f, doorW = 1.30f, height = 4.12f, nose = 2.4f;
+    // deurknop buiten (als het Train Simulator-model er geen herkenbare heeft): hoogte boven het spoor (-1 = floorY + 0,40)
+    // en verschuiving langs de deur (canoniek z, aan de +x-kant; aan de -x-kant gespiegeld: model is 180 graden symmetrisch)
+    float buttonY = -1, buttonOff = 0.13f;
+    float buttonYm = -999, buttonOffm = -999;  // -x-kant apart (niet-symmetrisch model, DDZ); -999 = gespiegeld van +x
     float vmax = 26.0f, acc = 0.9f, dec = 0.8f;  // m/s, m/s2
 
     int cabSign(int car) const { return car == 0 ? 1 : (car == cars - 1 ? -1 : 0); }

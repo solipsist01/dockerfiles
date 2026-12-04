@@ -1,4 +1,4 @@
-// Treinmodellen uit Train Simulator: zie tsmodel.h en tools/ts/tsmodel.py (bestandsformaat)
+﻿// Treinmodellen uit Train Simulator: zie tsmodel.h en tools/ts/tsmodel.py (bestandsformaat)
 #include "tsmodel.h"
 #include <algorithm>
 #include <cmath>
@@ -212,6 +212,28 @@ bool TsModel::parse(const std::string& path) {
             idx.resize(ia + ni);
             r.bytes(idx.data() + ia, (size_t)ni * 4);
             for (size_t q = ia; q < idx.size(); q++) idx[q] += base;
+            if (nv % 4 == 0 && nv <= 400 && (b.node < 0 || b.node < (int)nn)) {
+                // deurknop: los vierkantje van 5-13 cm aan de buitenkant; op een deurblad (1,2-2,4 m) of op de bak
+                // naast de deur (1,4-2,0 m; ICNG) - welke bij een deur hoort beslist doorButton (dichtstbij)
+                bool onDoor = b.node >= 0 && lower(c.nodes[b.node].name).compare(0, 4, "door") == 0;
+                bool bodyButtons = name_ == "icng";
+                Mat4 W = b.node >= 0 ? rest[b.node] : Mat4::identity();
+                for (uint32_t q0 = 0; q0 < nv; q0 += 4) {
+                    Vec3 a(1e9f, 1e9f, 1e9f), z(-1e9f, -1e9f, -1e9f);
+                    for (uint32_t q = q0; q < q0 + 4; q++) {
+                        const float* p = &vtx[at + q * 8];
+                        Vec3 w(W.m[0] * p[0] + W.m[4] * p[1] + W.m[8] * p[2] + W.m[12], W.m[1] * p[0] + W.m[5] * p[1] + W.m[9] * p[2] + W.m[13],
+                               W.m[2] * p[0] + W.m[6] * p[1] + W.m[10] * p[2] + W.m[14]);
+                        a = Vec3(std::min(a.x, w.x), std::min(a.y, w.y), std::min(a.z, w.z));
+                        z = Vec3(std::max(z.x, w.x), std::max(z.y, w.y), std::max(z.z, w.z));
+                    }
+                    Vec3 sz = z - a, ctr = (a + z) * 0.5f;
+                    bool square = sz.x < 0.02f && sz.y > 0.05f && sz.y < 0.13f && sz.z > 0.05f && sz.z < 0.13f && std::fabs(ctr.x) > 1.2f;
+                    // deurblad: los vierkantje (SNG, SLT, FLIRT); op de bak alleen bij de ICNG (bij andere modellen zijn dat stickers)
+                    if (square && (onDoor ? (nv == 4 && ctr.y > 1.2f && ctr.y < 2.0f) : (bodyButtons && nv <= 200 && ctr.y > 1.4f && ctr.y < 2.0f)))
+                        c.buttons.push_back(ctr);
+                }
+            }
             if (b.node >= 0 && b.node < (int)nn) {
                 const Mat4& W = rest[b.node];
                 for (uint32_t q = 0; q < nv; q++) {
@@ -253,6 +275,7 @@ bool TsModel::parse(const std::string& path) {
             lf.side = l.c.x > 0 ? 0 : 1;
             lf.slideZ = dir * std::max(0.3f, l.w * 0.92f);
             lf.outX = (l.c.x > 0 ? 1.0f : -1.0f) * 0.06f;
+            lf.z = mid;
             c.leaves.push_back(lf);
         }
         vtx_.push_back(std::move(vtx));
@@ -425,6 +448,18 @@ bool TsModel::walkFloor(int car, float x, float z, float curY, float& y, float t
     return true;
 }
 
+bool TsModel::doorButton(int car, int side, float zc, Vec3& p) const {
+    if (state_ != 2 || car < 0 || car >= (int)cars_.size()) return false;
+    float bd = 1.5f;
+    bool found = false;
+    for (const Vec3& b : cars_[car].buttons) {
+        if ((b.x > 0) != (side == 0)) continue;
+        float d = std::fabs(b.z - zc);
+        if (d < bd) { bd = d; p = b; found = true; }
+    }
+    return found;
+}
+
 Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
     Mat4 m = Mat4::identity();
     std::vector<int> chain;
@@ -435,6 +470,13 @@ Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
         for (const Leaf& lf : c.leaves)
             if (lf.node == n) {
                 float o = s.doorOpen[lf.side];
+                if (o > 0 && s.nDoor > 0) {
+                    // alleen de deur waar dit blad bij hoort (dichtstbijzijnde deurpositie)
+                    int k = 0;
+                    for (int q = 1; q < s.nDoor; q++)
+                        if (std::fabs(s.doorZ[q] - lf.z) < std::fabs(s.doorZ[k] - lf.z)) k = q;
+                    o = std::min(o, s.doorVal[k]);
+                }
                 float out = std::min(1.0f, o * 4.0f);
                 float slide = clampf((o - 0.12f) / 0.88f, 0, 1);
                 l = Mat4::translation(lf.outX * out, 0, lf.slideZ * slide) * l;

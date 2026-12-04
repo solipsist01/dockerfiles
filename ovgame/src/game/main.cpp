@@ -1,4 +1,4 @@
-#include <atomic>
+﻿#include <atomic>
 #include <chrono>
 #include <thread>
 // OV Game - Eindhoven
@@ -1742,6 +1742,94 @@ int main(int argc, char** argv) {
             if (pick >= 0) tv[0] = (float)pick;
             if (tv[0] < 0) printf("Geen trein van type %s gevonden\n", tvType.c_str());
         }
+        if (const char* dtf = getenv("OV_DOORTEST"); dtf && !tvIn && tv[0] >= 0 && (int)tv[0] < (int)traffic.trains().size()) {
+            // test: op het perron naar de deurknop van (rijtuig tv[1], deur 0) kijken, E drukken, kijken welke deuren opengaan;
+            // OV_DOORWALK=1: daarna de trein in lopen
+            Train* t = traffic.trains()[(int)tv[0]];
+            int car = std::min((int)tv[1], t->carCount() - 1), k = 0;
+            if (const char* dc = getenv("OV_DOORCAR")) car = atoi(dc) < 0 ? t->carCount() - 1 : std::min(atoi(dc), t->carCount() - 1);
+            FILE* wf = fopen(dtf, "w");
+            player.fly = false;
+            if (!t->stock().tsModel.empty()) tsModel(t->stock().tsModel)->loadNow();
+            Input fake;
+            fake.captured = true;
+            float waitMax = getenv("OV_DOORWAIT") ? (float)atof(getenv("OV_DOORWAIT")) : 30.0f;
+            auto alive = [&]() { for (Train* q : traffic.trains()) if (q == t) return true; return false; };
+            for (float s = 0; s < waitMax && !(t->doorsReleased() && t->speed() < 0.01f); s += 0.05f) {
+                simulate(0.05f, fake);
+                if (!alive()) {  // trein klaar en weggehaald: een andere van hetzelfde type die stilstaat
+                    t = nullptr;
+                    for (Train* q : traffic.trains()) if (q->stock().typeName == tvType && q->stopped()) { t = q; break; }
+                    if (!t) for (Train* q : traffic.trains()) if (q->stock().typeName == tvType) { t = q; break; }
+                    if (!t) break;
+                    car = std::min(car, t->carCount() - 1);
+                    if (!t->stock().tsModel.empty()) tsModel(t->stock().tsModel)->loadNow();
+                }
+            }
+            if (!t) { if (wf) { fprintf(wf, "geen trein meer\n"); fclose(wf); } tv[0] = -1; }
+            else {
+            auto place = [&]() {
+                float hw = t->halfWidth();
+                int side = t->doorSide();
+                float dz = t->stock().doorZ[car][k];
+                Vec3 p = t->carToWorld(car, side * (hw + 1.3f), 0, dz + 0.4f);
+                float fl = collision.floorAt(p.x, p.z, t->carPose(car).y + 3.0f);
+                p.y = fl > -1e8f ? fl : t->carPose(car).y + t->floorHeight();
+                player.pos = p;
+                Vec3 b = t->doorButton(car, k), e = player.eye();
+                if (getenv("OV_DOORWIDE")) {  // test: van verder weg recht op de deur (deurknop zoeken)
+                    p = t->carToWorld(car, side * (hw + 3.2f), 0, dz);
+                    p.y = player.pos.y;
+                    player.pos = p;
+                    e = player.eye();
+                    b = t->carToWorld(car, side * hw, t->floorHeight() + 1.0f, dz);
+                }
+                player.yaw = std::atan2(b.x - e.x, -(b.z - e.z));
+                player.pitch = std::atan2(b.y - e.y, std::hypot(b.x - e.x, b.z - e.z));
+            };
+            place();
+            simulate(0.05f, fake);
+            place();
+            simulate(0.05f, fake);
+            if (wf) fprintf(wf, "vrijgegeven=%d snelheid=%.2f doel: %s (rijtuig %d, zijde %d)\n", (int)t->doorsReleased(), t->speed(), player.hasTarget ? player.targetLabel.c_str() : "(geen)", car, t->doorSide());
+            if (wf) for (int c = 0; c < t->carCount(); c++) fprintf(wf, "voor: rijtuig %d: deur0=%.2f deur1=%.2f\n", c, t->doorValue(c, 0), t->doorValue(c, 1));
+            fake.pressed['E'] = !getenv("OV_DOORNOPRESS");
+            simulate(0.05f, fake);
+            fake.pressed['E'] = false;
+            for (float s = 0; s < 3.5f; s += 0.05f) { place(); simulate(0.05f, fake); }
+            if (wf) {
+                for (int c = 0; c < t->carCount(); c++) fprintf(wf, "rijtuig %d: deur0=%.2f deur1=%.2f\n", c, t->doorValue(c, 0), t->doorValue(c, 1));
+                fprintf(wf, "doel na drukken: %s\n", player.hasTarget ? player.targetLabel.c_str() : "(geen)");
+            }
+            if (getenv("OV_DOORWALK")) {
+                // eerst tegen een dichte deur (deur 1) in lopen: mag niet lukken; dan door de open deur 0 naar binnen
+                auto walkTo = [&](int kk, float secs) {
+                    float hw = t->halfWidth();
+                    int side = t->doorSide();
+                    Vec3 o = t->carToWorld(car, side * (hw + 1.0f), 0, t->stock().doorZ[car][kk]);
+                    float fl = collision.floorAt(o.x, o.z, t->carPose(car).y + 3.0f);
+                    player.pos = Vec3(o.x, fl > -1e8f ? fl : player.pos.y, o.z);
+                    Vec3 in = t->carToWorld(car, 0, t->floorHeight(), t->stock().doorZ[car][kk]);
+                    for (float s = 0; s < secs && !player.vehicle; s += 0.05f) {
+                        player.yaw = std::atan2(in.x - player.pos.x, -(in.z - player.pos.z));
+                        player.pitch = 0;
+                        fake.down['W'] = true;
+                        simulate(0.05f, fake);
+                    }
+                    fake.down['W'] = false;
+                };
+                if (std::fabs(t->stock().doorZ[car][1] - t->stock().doorZ[car][0]) > 0.5f) {
+                    walkTo(1, 3);
+                    if (wf) fprintf(wf, "dichte deur 1: ingestapt=%s\n", player.vehicle ? "JA (fout)" : "nee (goed)");
+                }
+                if (!player.vehicle) walkTo(0, 4);
+                if (wf) fprintf(wf, "open deur 0: ingestapt=%s\n", player.vehicle ? "ja" : "NEE");
+            }
+            if (wf) fclose(wf);
+            if (!player.vehicle) place();
+            tv[0] = -1;  // opname vanuit de speler (niet de testcamera)
+            }
+        }
         if (tvIn && tv[0] >= 0 && (int)tv[0] < (int)traffic.trains().size()) {
             // in de trein: instappen bij (rijtuig, lz) en kijken in richting 'hoek' (graden t.o.v. de rijrichting)
             Train* t = traffic.trains()[(int)tv[0]];
@@ -2358,8 +2446,8 @@ int main(int argc, char** argv) {
                         float d = std::hypot(std::max(0.0f, std::fabs(lx) - t->halfWidth()), std::max(0.0f, std::fabs(lz) - t->carLen(c) / 2));
                         if (d < dmin) { dmin = d; dy = player.pos.y - t->carPose(c).y; }
                     }
-                    if (dmin < 6.0f && std::fabs(dy - 0.8f) < 1.0f)
-                        prompt = "Deuren open: loop de trein in (" + t->stock().product + " naar " + t->destination() + ")";
+                    if (dmin < 6.0f && std::fabs(dy - 0.8f) < 1.0f && !player.hasTarget)
+                        prompt = "Deuren vrijgegeven: kijk naar de groene knop op een deur en druk E / klik (" + t->stock().product + " naar " + t->destination() + ")";
                 }
                 for (CityBus* b : buses.buses()) {
                     if (b->doorOpen() < 0.9f) continue;
