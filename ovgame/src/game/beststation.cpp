@@ -30,6 +30,7 @@ const Vec3 BRICK(0.66f, 0.32f, 0.19f);
 const Vec3 ROOF_TOP(0.62f, 0.63f, 0.64f);
 const Vec3 ROOF_UNDER(0.82f, 0.80f, 0.74f);
 const Vec3 HALL_FLOOR(0.62f, 0.60f, 0.57f);
+const Vec3 NICHE_FLOOR(0.55f, 0.30f, 0.24f);  // rode klinkers als op de perrons
 const Vec3 STEP(0.50f, 0.48f, 0.47f);
 const Vec3 NSYEL(1.0f, 0.78f, 0.0f);
 const Vec3 NSBLUE(0.0f, 0.13f, 0.43f);
@@ -541,7 +542,7 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
                 }
             }
             float y = yAt(pl[i].depth + 1);
-            partBox(q, y, 0.3f, STEP * 0.95f, EX_PLAIN);
+            partBox(q, y, 0.3f, STEP * 0.95f, EX_TILEFLOOR);
             Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
             col.addFloor({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, y, y, 0});
             // balustrade rondom, behalve waar trappen aansluiten
@@ -650,10 +651,51 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
     auto dbgNear = [&](const char* what, Vec3 a, Vec3 b) {
         static const char* e = getenv("OV_BESTDBG");
         if (!e) return;
-        float x = 0, z = 0; sscanf(e, "%f %f", &x, &z);
+        float x = 0, z = 0, r = 3; sscanf(e, "%f %f %f", &x, &z, &r);
         Vec3 m = (a + b) * 0.5f;
-        if (std::hypot(m.x - x, m.z - z) < 3.0f) printf("BESTDBG %s %.2f %.2f -> %.2f %.2f\n", what, a.x, a.z, b.x, b.z);
+        if (std::hypot(m.x - x, m.z - z) < r) printf("BESTDBG %s %.2f %.2f -> %.2f %.2f\n", what, a.x, a.z, b.x, b.z);
     };
+    // vloer in de nissen (onder en naast de trappen; het perronvlak loopt er niet altijd door)
+    for (const Group& G : groups)
+        for (const Part& q : G.parts) {
+            Vec3 c0 = G.fromF(q.s0, q.t0), c1 = G.fromF(q.s1, q.t0), c2 = G.fromF(q.s1, q.t1), c3 = G.fromF(q.s0, q.t1);
+            float yf = G.y0 - 0.012f;
+            Vec3 nUp(0, 1, 0);
+            op.quad(Vec3(c0.x, yf, c0.z), Vec3(c1.x, yf, c1.z), Vec3(c2.x, yf, c2.z), Vec3(c3.x, yf, c3.z), nUp, NICHE_FLOOR, EX_PAVER);
+            op.quad(Vec3(c0.x, yf, c0.z), Vec3(c3.x, yf, c3.z), Vec3(c2.x, yf, c2.z), Vec3(c1.x, yf, c1.z), nUp, NICHE_FLOOR, EX_PAVER);
+            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
+            col.addFloor({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2, G.y0, G.y0, 0});
+        }
+    // geen terrein in de trappenhuizen (ook niet in de 2m-cellen die over de gevel van de hal heen liggen)
+    for (const Group& G : groups)
+        for (const Part& q : G.parts) {
+            Vec3 m = G.fromF((q.s0 + q.s1) / 2, (q.t0 + q.t1) / 2);
+            world.addBestCut({m.x, m.z, G.U.x, G.U.z, (q.s1 - q.s0) / 2, (q.t1 - q.t0) / 2});
+        }
+    if (getenv("OV_BESTDBG")) {
+        for (const Group& G : groups)
+            for (const Part& q : G.parts) {
+                Vec3 c[4] = {G.fromF(q.s0, q.t0), G.fromF(q.s1, q.t0), G.fromF(q.s1, q.t1), G.fromF(q.s0, q.t1)};
+                for (int k = 0; k < 4; k++) dbgNear("part", c[k], c[(k + 1) % 4]);
+            }
+        for (const OsmPlatform& p : world.platforms)
+            for (size_t k = 0; k < p.pts.size(); k++) {
+                auto a = p.pts[k], b = p.pts[(k + 1) % p.pts.size()];
+                dbgNear("plat", Vec3(a.first, 0, a.second), Vec3(b.first, 0, b.second));
+            }
+        for (size_t k = 0; k < hallPoly.size(); k++) {
+            auto a = hallPoly[k], b = hallPoly[(k + 1) % hallPoly.size()];
+            printf("BESTDBG hall %.2f %.2f -> %.2f %.2f\n", a.first, a.second, b.first, b.second);
+        }
+        for (const Group& G : groups) for (Vec3 e : G.bottomEnds) dbgNear("bottom", e, e + Vec3(0.05f, 0, 0.05f));
+        for (const Group& G : groups)
+            for (const Part& q : G.parts)
+                for (float a = 0.1f; a < 1; a += 0.2f)
+                    for (float b = 0.1f; b < 1; b += 0.2f) {
+                        Vec3 p = G.fromF(q.s0 + (q.s1 - q.s0) * a, q.t0 + (q.t1 - q.t0) * b);
+                        printf("BESTTER %.2f %.2f %.2f %d\n", p.x, p.z, world.heightAt(p.x, p.z), inPoly(hallPoly, p.x, p.z) ? 1 : 0);
+                    }
+    }
     // buitenwanden van de tunnel: tegels in het station, anders beton; open waar een trappenhuis in een nis staat
     for (const SideWall& w : sideWalls) {
         Vec3 d = w.p1 - w.p0;
@@ -668,7 +710,18 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             bool open = false;
             for (const Group& G : groups) open |= G.inParts((q0 + q1) * 0.5f - w.in * 0.25f, 0.2f) || G.inParts((q0 + q1) * 0.5f + w.in * 0.25f, 0.2f) ||
                                          G.inApproach((q0 + q1) * 0.5f, W / 2 + 0.2f);
-            if (open) continue;
+            if (open) {
+                // open naar een trappenhuis: vloer onder de wandlijn door (daar eindigt het perronvlak soms)
+                float y = w.ya + (w.yb - w.ya) * (t0 + t1) / 2;
+                Vec3 a0 = q0 - w.in * 0.8f, a1 = q1 - w.in * 0.8f, b0 = q0 + w.in * 0.8f, b1 = q1 + w.in * 0.8f;
+                float yf = y - 0.012f;
+                Vec3 nUp(0, 1, 0);
+                op.quad(Vec3(a0.x, yf, a0.z), Vec3(b0.x, yf, b0.z), Vec3(b1.x, yf, b1.z), Vec3(a1.x, yf, a1.z), nUp, NICHE_FLOOR, EX_PAVER);
+                op.quad(Vec3(a0.x, yf, a0.z), Vec3(a1.x, yf, a1.z), Vec3(b1.x, yf, b1.z), Vec3(b0.x, yf, b0.z), nUp, NICHE_FLOOR, EX_PAVER);
+                Vec3 m = (q0 + q1) * 0.5f, dd = normalize(q1 - q0);
+                col.addFloor({m.x, m.z, dd.x, dd.z, std::hypot(q1.x - q0.x, q1.z - q0.z) / 2 + 0.02f, 0.8f, y, y, 0});
+                continue;
+            }
             float y0 = w.ya + (w.yb - w.ya) * t0, y1 = w.ya + (w.yb - w.ya) * t1, c0 = w.ca + (w.cb - w.ca) * t0, c1 = w.ca + (w.cb - w.ca) * t1;
             if (w.station) {
                 B.wall(q0, q1, y0 - 0.45f, y0 + 3.2f, y1 - 0.45f, y1 + 3.2f, TILE_BEIGE, EX_TILEWALL);
@@ -824,6 +877,73 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
             }
     }
 
+    // perronranden bij de trappen die achter de tunnelwand liggen (de tunnelwand is daar open voor de trap): daar ook een
+    // tegelwand, anders keek je langs de trap naar buiten
+    auto nearSideWall = [&](Vec3 q, float r) {
+        for (const SideWall& w : sideWalls) {
+            Vec3 d = w.p1 - w.p0;
+            float l2 = d.x * d.x + d.z * d.z;
+            float t = l2 > 0 ? clampf(((q.x - w.p0.x) * d.x + (q.z - w.p0.z) * d.z) / l2, 0, 1) : 0;
+            if (std::hypot(q.x - w.p0.x - d.x * t, q.z - w.p0.z - d.z * t) < r) return true;
+        }
+        return false;
+    };
+    // ligt q (vanaf het dichtstbijzijnde spoor gezien) achter een tunnelwand?
+    auto behindWall = [&](Vec3 q) {
+        float bd = 1e9f;
+        Vec3 T = q;
+        for (const RailLine* r : nearTracks)
+            for (size_t k = 0; k + 1 < r->pts.size(); k++) {
+                const RailPoint &A = r->pts[k], &Bq = r->pts[k + 1];
+                float dx = Bq.x - A.x, dz = Bq.z - A.z, l2 = dx * dx + dz * dz;
+                float t = l2 > 0 ? clampf(((q.x - A.x) * dx + (q.z - A.z) * dz) / l2, 0, 1) : 0;
+                float dd = std::hypot(q.x - A.x - dx * t, q.z - A.z - dz * t);
+                if (dd < bd) { bd = dd; T = Vec3(A.x + dx * t, 0, A.z + dz * t); }
+            }
+        auto cross2 = [](Vec3 a, Vec3 b) { return a.x * b.z - a.z * b.x; };
+        for (const SideWall& w : sideWalls) {
+            Vec3 r = T - q, s2 = w.p1 - w.p0;
+            float den = cross2(r, s2);
+            if (std::fabs(den) < 1e-6f) continue;
+            float t = cross2(w.p0 - q, s2) / den, u = cross2(w.p0 - q, r) / den;
+            if (t > 0 && t < 1 && u >= 0 && u <= 1) return true;
+        }
+        return false;
+    };
+    for (const OsmPlatform* pp : plats)
+        for (size_t k = 0; k < pp->pts.size(); k++) {
+            Vec3 p0(pp->pts[k].first, 0, pp->pts[k].second), p1(pp->pts[(k + 1) % pp->pts.size()].first, 0, pp->pts[(k + 1) % pp->pts.size()].second);
+            Vec3 d = p1 - p0;
+            float L = std::hypot(d.x, d.z);
+            if (L < 0.05f) continue;
+            bool nearG = false;
+            for (const Group& G : groups) nearG |= G.inParts((p0 + p1) * 0.5f, L / 2 + 20.0f);
+            if (!nearG) continue;
+            Vec3 left(-d.z / L, 0, d.x / L);
+            int n = std::max(1, (int)std::ceil(L / 0.5f));
+            for (int i = 0; i < n; i++) {
+                Vec3 q0 = p0 + d * ((float)i / n), q1 = p0 + d * ((float)(i + 1) / n), mid = (q0 + q1) * 0.5f;
+                bool leftIn = inPoly(pp->pts, mid.x + left.x * 0.2f, mid.z + left.z * 0.2f);
+                Vec3 out = leftIn ? left * -1.0f : left;
+                Vec3 m = mid + out * 0.4f;
+                if (onPlatform(m.x, m.z, 0.2f) || trackDist(m) < 3.5f || nearSideWall(mid, 0.7f) || !behindWall(mid)) continue;
+                bool skip = false, close = false;
+                for (const Group& G : groups) {
+                    skip |= G.inParts(m, 0.05f) || G.inApproach(mid, W / 2 + 0.2f);
+                    close |= G.inParts(mid, 20.0f);
+                }
+                if (skip || !close) continue;
+                float y0 = pp->height;
+                float top = (!hallPoly.empty() && inPoly(hallPoly, m.x, m.z)) ? hallY - 0.9f : hallY - 0.4f;
+                Vec3 a0 = q0 + out * 0.05f, a1 = q1 + out * 0.05f;
+                if (!leftIn) std::swap(a0, a1);  // voorkant naar het perron
+                B.wall(a0, a1, y0 - 0.5f, y0 + 3.2f, y0 - 0.5f, y0 + 3.2f, TILE_BEIGE, EX_TILEWALL);
+                B.wall(a0, a1, y0 + 3.2f, top, y0 + 3.2f, top, CONCRETE_DARK, EX_PLAIN);
+                B.solid(q0 + out * 0.25f, q1 + out * 0.25f, 0.4f, y0 - 1.0f, top);
+                dbgNear("pedge", q0, q1);
+            }
+        }
+
     // gaten in de halvloer: per groep de omtrek (binnen de hal), botsingsgaten per deel
     struct Hole { std::vector<Vec3> ring; std::vector<CBox> cuts; std::vector<Vec3> open; std::vector<Vec3> lift; };
     std::vector<Hole> openings;
@@ -879,7 +999,7 @@ void buildBestStation(const World& world, Collision& col, SignAtlas& atlas, Mesh
         for (int side = 0; side < 2; side++) {
             uint32_t base = (uint32_t)op.v.size();
             float y = side ? hallY - 0.9f : hallY;
-            for (const Vec3& q : flat) op.vert(Vec3(q.x, y, q.z), Vec3(0, side ? -1.0f : 1.0f, 0), side ? CEIL_DARK : HALL_FLOOR, EX_PLAIN);
+            for (const Vec3& q : flat) op.vert(Vec3(q.x, y, q.z), Vec3(0, side ? -1.0f : 1.0f, 0), side ? CEIL_DARK : HALL_FLOOR, side ? EX_PLAIN : EX_TILEFLOOR);
             for (uint32_t k : idx) op.i.push_back(base + k);
         }
         col.addPolyFloor(hallPoly, hallY);

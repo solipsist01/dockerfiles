@@ -474,6 +474,7 @@ unsigned long __stdcall World::threadMain(void* p) {
                             size_t b = (size_t)j * Q + i;
                             if (!holes.empty() && b / 8 < holes.size() && (holes[b / 8] >> (b % 8) & 1)) continue;
                             if (zw && Zwolle::cut(t.x + (i + 0.5) * sp, t.y + TILE - (j + 0.5) * sp, 0.0f)) continue;
+                            if (!w->bestCut_.empty() && w->inBestCut((float)gameX(t.x + (i + 0.5) * sp), (float)gameZ(t.y + TILE - (j + 0.5) * sp), 1.1f)) continue;
                             uint32_t a = j * n + i, bb = a + 1, c = a + n, d = c + 1;
                             r->ti.insert(r->ti.end(), {a, c, bb, bb, c, d});
                         }
@@ -1511,8 +1512,19 @@ const World::HeightTile* World::heightTile(int idx) const {
     return &(heights_[idx] = std::move(ht));
 }
 
+bool World::inBestCut(float x, float z, float margin) const {
+    for (const CutRect& r : bestCut_) {
+        float dx = x - r.cx, dz = z - r.cz;
+        float a = dx * r.ax + dz * r.az, b = -dx * r.az + dz * r.ax;
+        if (std::fabs(a) < r.ha + margin && std::fabs(b) < r.hb + margin) return true;
+    }
+    return false;
+}
+
 float World::heightAt(float x, float z) const {
     double rx = rdX(x), ry = rdY(z);
+    // Best: in de trappenhuizen geen terrein (anders liep je over schuine terreinvlakjes omhoog naast de trap)
+    if (!bestCut_.empty() && inBestCut(x, z, 0.3f)) return -10.0f;
     // Zwolle: in de trapgaten en opgangen is geen terrein (daar lopen trappen en roltrappen naar de tunnel)
     if (Zwolle::isNear(rx, ry, 0) && Zwolle::cut(rx, ry, 0.0f)) return -10.0f;
     int idx = findTile(rx, ry);

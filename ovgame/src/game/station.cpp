@@ -1436,11 +1436,14 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         std::vector<uint32_t> idx = mapbox::earcut<uint32_t>(poly);
         uint32_t base = (uint32_t)s.op.v.size();
         Vec3 topCol = PLATFORM_TOP;
+        float topEx = EX_PLAIN;
         for (const MapPoint& mp : world.points)
-            if (mp.kind == POINT_STATION && mp.name == "Best" && std::hypot(mp.x - p.pts[0].first, mp.z - p.pts[0].second) < 350)
+            if (mp.kind == POINT_STATION && mp.name == "Best" && std::hypot(mp.x - p.pts[0].first, mp.z - p.pts[0].second) < 350) {
                 topCol = Vec3(0.55f, 0.30f, 0.24f);  // rode klinkers (Best)
+                topEx = EX_PAVER;
+            }
         const float py = p.height + platOffset(world, p);
-        for (auto& q : flatPts) s.op.vert(Vec3(q.first, py, q.second), Vec3(0, 1, 0), topCol, EX_PLAIN);
+        for (auto& q : flatPts) s.op.vert(Vec3(q.first, py, q.second), Vec3(0, 1, 0), topCol, topEx);
         for (uint32_t k : idx) s.op.i.push_back(base + k);
         for (size_t k = 0; k < p.pts.size(); k++) {
             auto a = p.pts[k], b2 = p.pts[(k + 1) % p.pts.size()];

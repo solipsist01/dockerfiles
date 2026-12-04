@@ -92,6 +92,10 @@ public:
     void levelStationTracks();
     void alignStationTracks();  // spoor langs perrons op 1,65 m van de perronrand (ook in bochten)
     void coverBestTunnel();     // maaiveld boven de Spoortunnel Best dicht (de converter groef het tot perronhoogte af)
+    // trappenhuizen Best (uit beststation, vóór het laden van de tegels): daar geen terrein, in beeld en om op te lopen
+    struct CutRect { float cx, cz, ax, az, ha, hb; };
+    void addBestCut(const CutRect& r) const { bestCut_.push_back(r); }
+    bool inBestCut(float x, float z, float margin) const;
     std::vector<HallRing> halls;
     std::vector<RoadNode> roadNodes;
     std::vector<RoadEdge> roadEdges;
@@ -167,6 +171,7 @@ private:
     std::unordered_map<int64_t, std::vector<TrackShift>> cover_;
     std::vector<std::pair<float, float>> bestHall_;  // stationshal Best: daaronder geen maaiveld (trapgaten)
     float bestHallLow_ = 1e9f;
+    mutable std::vector<CutRect> bestCut_;
     void shiftTerrain(int tileX, int tileY, int n, std::vector<float>& h) const;  // terrein mee met het verlegde spoor
     mutable std::mutex heightMx_;  // heightAt mag uit meerdere threads (spoornet en stations worden tegelijk opgebouwd)
     const HeightTile* heightTile(int tile) const;
