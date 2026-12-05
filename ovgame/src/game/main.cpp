@@ -1742,6 +1742,102 @@ int main(int argc, char** argv) {
             if (pick >= 0) tv[0] = (float)pick;
             if (tv[0] < 0) printf("Geen trein van type %s gevonden\n", tvType.c_str());
         }
+        if (const char* dtf = getenv("OV_DOORTIMER"); dtf && !tvIn && tv[0] >= 0 && (int)tv[0] < (int)traffic.trains().size()) {
+            // test: binnen op de deurknop drukken -> 30 s open -> vanzelf dicht; dan vanuit de stoel de lessenaarknop (alle deuren)
+            Train* t = traffic.trains()[(int)tv[0]];
+            FILE* wf = fopen(dtf, "w");
+            if (!t->stock().tsModel.empty()) tsModel(t->stock().tsModel)->loadNow();
+            Input fake;
+            fake.captured = true;
+            for (float s = 0; s < 40 && t->speed() > 0.01f; s += 0.05f) simulate(0.05f, fake);
+            t->setManual(true, 1, false);
+            int side = t->doorSide(), car = std::min(1, t->carCount() - 1);
+            t->testRelease(side);
+            for (int k = 0; k < 4; k++) simulate(0.05f, fake);  // TS-model klaar -> knoppen gemeten
+            Vec3 bn, b = t->insideButton(car, 0, side, &bn);
+            if (wf) fprintf(wf, "knop binnen lokaal %.2f %.2f %.2f richting %.0f %.0f (halfW %.2f, deur z %.2f, breedte %.2f)\n", b.x, b.y, b.z, bn.x, bn.z, t->halfWidth(), t->stock().doorZ[car][0], t->stock().doorW);
+            player.board(t, car, b.x * 0.3f, b.z + bn.z * 0.8f - (bn.z == 0 ? 0.3f : 0.0f));
+            player.fly = false;
+            auto aim = [&](Vec3 w) {
+                Vec3 e = player.driving ? t->carToWorld(t->driverCar(), 0, 0, 0) : player.eye();
+                if (player.driving) { float ex, ey, ez; t->driverEye(ex, ey, ez); e = t->carToWorld(t->driverCar(), ex, ey, ez); }
+                player.yaw = std::atan2(w.x - e.x, -(w.z - e.z));
+                player.pitch = std::atan2(w.y - e.y, std::hypot(w.x - e.x, w.z - e.z));
+            };
+            Vec3 bw = t->carToWorld(car, b.x, b.y, b.z);
+            for (int k = 0; k < 4; k++) { aim(bw); simulate(0.05f, fake); }
+            if (wf) fprintf(wf, "binnen, rijtuig %d zijde %d: doel '%s' (afstand %.2f m)\n", car, side, player.targetLabel.c_str(), length(bw - player.eye()));
+            fake.pressed['E'] = true;
+            aim(bw);
+            simulate(0.05f, fake);
+            fake.pressed['E'] = false;
+            for (int sec = 1; sec <= 36; sec++) {
+                for (int k = 0; k < 20; k++) { aim(bw); simulate(0.05f, fake); }
+                if (wf && (sec % 3 == 0 || sec > 29)) fprintf(wf, "t=%2d s deur0=%.2f deur1=%.2f\n", sec, t->doorValue(car, 0), t->doorValue(car, 1));
+            }
+            if (const char* sh = getenv("OV_DOORTIMERSHOT")) { aim(bw); (void)sh; }
+            // cabine: achter de lessenaar, kijken naar de knop aan de perronkant, klikken
+            player.board(t, t->driverCar(), 0.0f, 0.0f);
+            player.driving = true;
+            player.car = t->driverCar();
+            t->setDriver(true);
+            std::vector<Hotspot> hs;
+            t->hotspots(hs);
+            Vec3 cb;
+            bool found = false;
+            for (const Hotspot& h : hs)
+                if (h.id == (side > 0 ? 301 : 300) && h.car == t->driverCar()) { cb = t->carToWorld(h.car, h.lx, h.ly, h.lz); found = true; }
+            if (wf) fprintf(wf, "lessenaarknop gevonden=%d\n", (int)found);
+            for (int k = 0; k < 4; k++) { aim(cb); simulate(0.05f, fake); }
+            {
+                float ex, ey, ez;
+                t->driverEye(ex, ey, ez);
+                Vec3 e = t->carToWorld(t->driverCar(), ex, ey, ez), f = player.forward();
+                float tt = dot(cb - e, f);
+                if (wf) fprintf(wf, "stoel: rijdend=%d afstand %.2f t=%.2f mis=%.3f\n", (int)player.driving, length(cb - e), tt, length(cb - (e + f * tt)));
+            }
+            if (wf) fprintf(wf, "stoel: doel '%s'\n", player.targetLabel.c_str());
+            fake.lClick = true;
+            simulate(0.05f, fake);
+            fake.lClick = false;
+            for (int k = 0; k < 60; k++) { aim(cb); simulate(0.05f, fake); }
+            int open = 0;
+            for (int c = 0; c < t->carCount(); c++) for (int k = 0; k < 2; k++) open += t->doorValue(c, k) > 0.95f;
+            if (wf) fprintf(wf, "na klik: %d van %d deuren open, nog bestuurder=%d, doel '%s'\n", open, t->carCount() * 2, (int)player.driving, player.targetLabel.c_str());
+            for (int k = 0; k < 600; k++) { aim(cb); simulate(0.05f, fake); }
+            open = 0;
+            for (int c = 0; c < t->carCount(); c++) for (int k = 0; k < 2; k++) open += t->doorValue(c, k) > 0.95f;
+            if (wf) fprintf(wf, "30 s later: %d deuren open (moet open blijven)\n", open);
+            fake.pressed['U'] = true;
+            simulate(0.05f, fake);
+            fake.pressed['U'] = false;
+            for (int k = 0; k < 80; k++) { aim(cb); simulate(0.05f, fake); }
+            open = 0;
+            for (int c = 0; c < t->carCount(); c++) for (int k = 0; k < 2; k++) open += t->doorValue(c, k) > 0.02f;
+            if (wf) fprintf(wf, "na U: %d deuren nog (deels) open, vrijgave=%d\n", open, (int)t->crewReleased());
+            for (int k = 0; k < 40; k++) { fake.down['W'] = true; fake.pressed['W'] = k == 0; aim(cb); simulate(0.05f, fake); }
+            fake.down['W'] = false;
+            if (wf) fprintf(wf, "gas met open deuren: snelheid %.2f, melding '%s'\n", t->speed(), t->cabState().msg.c_str());
+            fake.pressed['U'] = true;
+            simulate(0.05f, fake);
+            fake.pressed['U'] = false;
+            for (int k = 0; k < 80; k++) { aim(cb); simulate(0.05f, fake); }
+            open = 0;
+            for (int c = 0; c < t->carCount(); c++) for (int k = 0; k < 2; k++) open += t->doorValue(c, k) > 0.95f;
+            if (wf) fprintf(wf, "nog eens U: %d deuren open\n", open);
+            if (wf) fclose(wf);
+            if (getenv("OV_DOORTIMERIN")) {  // opname: binnen naar de knop kijken
+                player.driving = false;
+                t->setDriver(false);
+                t->setManual(true, 1, false);
+                t->testRelease(side);
+                Vec3 nl;
+                t->insideButton(car, 0, side, &nl);
+                player.board(t, car, b.x + nl.x * 1.0f - (nl.x == 0 ? side * 0.25f : 0.0f), b.z + nl.z * 1.0f);
+                for (int k = 0; k < 4; k++) { aim(bw); simulate(0.05f, fake); }
+            }
+            tv[0] = -1;
+        }
         if (const char* dtf = getenv("OV_DOORTEST"); dtf && !tvIn && tv[0] >= 0 && (int)tv[0] < (int)traffic.trains().size()) {
             // test: op het perron naar de deurknop van (rijtuig tv[1], deur 0) kijken, E drukken, kijken welke deuren opengaan;
             // OV_DOORWALK=1: daarna de trein in lopen
@@ -2412,7 +2508,7 @@ int main(int argc, char** argv) {
                 if (player.seat < 0 && player.hasTarget) prompt = player.targetLabel;
                 else prompt = mcd.prompt(player.seat >= 0);
             } else if (player.vehicle) {
-                if (player.driving && inTrain) prompt = "";
+                if (player.driving && inTrain) prompt = player.hasTarget ? player.targetLabel : "";
                 else if (player.driving && taxis.find(player.vehicle)) {
                     Taxi* tx = taxis.find(player.vehicle);
                     char buf[96];
@@ -2692,6 +2788,7 @@ int main(int argc, char** argv) {
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < std::min(2600.0f, world.drawDistance + 600.0f) && trainVisible(t)) t->drawOpaque(world);
+                if (std::hypot(c.x - eye.x, c.z - eye.z) < 200.0f) t->drawButtons(world, eye);  // deurknoppen binnen, lessenaar
             }
             // navigatielijn op de weg (bus in dienst)
             if (inBus && inBus->duty() && navLine && player.driving) {
@@ -3249,9 +3346,9 @@ int main(int argc, char** argv) {
             if (net.connected()) help = "WASD lopen   Muis kijken   Spatie springen   E kiezen   2x Spatie/F vliegen   F5 camera   M kaart   T chat   Tab spelers   Esc menu";
             if (player.driving && inTrain) {
                 int rl = inTrain->cabState().realism;
-                help = rl == 0 ? "W gas   S rem   E opstaan   F5 camera   M kaart   Esc menu"
-                       : rl == 1 ? "W/S rijremschakelaar   T deuren vrijgeven   Spatie ATB bevestigen   Backspace snelrem   E opstaan   F5 camera"
-                                 : "W/S rijremschakelaar   Q/R deuren links/rechts   Spatie bevestigen   K cabine   P stroomafnemer   Backspace snelrem   E opstaan";
+                help = rl == 0 ? "W gas   S rem   U alle deuren   E opstaan   F5 camera   M kaart   Esc menu"
+                       : rl == 1 ? "W/S rijremschakelaar   T deuren vrijgeven   U alle deuren   Spatie ATB bevestigen   Backspace snelrem   E opstaan   F5 camera"
+                                 : "W/S rijremschakelaar   Q/R deuren links/rechts   U alle deuren   Spatie bevestigen   K cabine   P stroomafnemer   Backspace snelrem   E opstaan";
             } else if (player.driving && taxis.find(player.vehicle)) {
                 help = "W gas   S rem / achteruit (vasthouden)   A D sturen   E uitstappen (stilstaand)   F5 camera   M kaart";
             } else if (player.driving) {

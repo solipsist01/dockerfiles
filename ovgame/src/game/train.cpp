@@ -1,6 +1,7 @@
 ﻿#include "train.h"
 #include "tslayout.h"
 #include "tsmodel.h"
+#include "../engine/meshbuilder.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -48,6 +49,8 @@ void Train::start(const Service* s, const Collision& col) {
     }
     door_.assign(rs_->cars * 2, 0.0f);
     doorWant_.assign(rs_->cars * 2, 0);
+    doorTimer_.assign(rs_->cars * 2, 0.0f);
+    crewRelease_ = false;
     released_ = doorOpen_ > 0.5f;
     snd_ = TrainSoundState();
     snd_.id = s->id;
@@ -211,12 +214,16 @@ float Train::doorOpenAt(int car, float lz) const {
 bool Train::pressDoor(int car, int k) {
     size_t i = (size_t)(car * 2 + k);
     if (!released_ || i >= doorWant_.size()) return false;
+    int o = car * 2 + (1 - k);  // eenzelfde deur twee keer in de lijst (rijtuig met een deur)
+    bool twin = std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f;
     if (!doorWant_[i]) {
         doorWant_[i] = 1;
-        int o = car * 2 + (1 - k);  // eenzelfde deur twee keer in de lijst (rijtuig met een deur)
-        if (std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) doorWant_[o] = 1;
+        if (twin) doorWant_[o] = 1;
         if (doorSndT_ <= 0) { snd_.doorOpenEvents++; doorSndT_ = 1.5f; }
     }
+    // na 30 s gaat de deur vanzelf weer dicht; nog eens drukken = weer 30 s
+    doorTimer_[i] = std::max(doorTimer_[i], DOOR_HOLD);
+    if (twin) doorTimer_[o] = std::max(doorTimer_[o], DOOR_HOLD);
     return true;
 }
 
@@ -265,16 +272,31 @@ std::vector<float> Train::doorsForDraw() const {
 }
 
 void Train::update(float dt, double clock, float authority, const Collision& col) {
+    // U / knop op de lessenaar (ook tijdens het stilstaan bij een perron)
+    if (ctl_.doorsAll) {
+        ctl_.doorsAll = false;
+        if (driverIn_ && !crewRelease_ && !(state_ == DWELL && doorOpen_ > 0.5f)) computeDoorSide(col);
+        if (driverIn_) cabDoors(doorSide_);
+    }
     float before = doorOpen_;
     updateInner(dt, clock, authority, col);
     // vrijgave: de hoofdwaarde gaat open (of staat open); bij sluiten gaan alle deuren dicht
-    released_ = doorOpen_ > 0.5f && doorOpen_ >= before;
+    // vrijgave van de cabine vervalt als de computer weer rijdt of de trein toch beweegt
+    if (crewRelease_ && (std::fabs(v_) > 0.05f || !cabButtonsHere())) crewRelease_ = false;
+    released_ = (doorOpen_ > 0.5f && doorOpen_ >= before) || crewRelease_;
     doorSndT_ = std::max(0.0f, doorSndT_ - dt);
     if (door_.size() != (size_t)rs_->cars * 2) { door_.assign(rs_->cars * 2, 0.0f); doorWant_.assign(rs_->cars * 2, 0); }
+    if (doorTimer_.size() != door_.size()) doorTimer_.assign(door_.size(), 0.0f);
     bool moving = false;
     float mx = 0;
     for (size_t i = 0; i < door_.size(); i++) {
         if (!released_) doorWant_[i] = 0;
+        // open deur: timer loopt (pas als hij helemaal open is), daarna vanzelf dicht
+        if (doorWant_[i] && door_[i] >= 1.0f) {
+            doorTimer_[i] -= dt;
+            if (doorTimer_[i] <= 0) doorWant_[i] = 0;
+        }
+        if (doorWant_[i] && door_[i] >= 1.0f && doorTimer_[i] < 2.5f) snd_.beeping = true;  // sluitsignaal vlak voor het vanzelf sluiten
         float o = door_[i];
         door_[i] = clampf(door_[i] + (doorWant_[i] ? dt / 2.5f : -dt / 2.8f), 0, 1);
         if (door_[i] != o) moving = true;
@@ -401,6 +423,7 @@ void Train::drive(const DriveControls& c) {
     ctl_.doorRelease |= c.doorRelease;
     ctl_.doorLeft |= c.doorLeft;
     ctl_.doorRight |= c.doorRight;
+    ctl_.doorsAll |= c.doorsAll;
     ctl_.ack |= c.ack;
     ctl_.emergency |= c.emergency;
     ctl_.activate |= c.activate;
@@ -458,7 +481,7 @@ void Train::updateManual(float dt, double clock, float authority, const Collisio
     const RollingStock& rs = *rs_;
     DriveControls c = driverIn_ ? ctl_ : DriveControls();
     ctl_.notch = 0;
-    ctl_.doorRelease = ctl_.doorLeft = ctl_.doorRight = ctl_.ack = ctl_.emergency = ctl_.activate = ctl_.panto = false;
+    ctl_.doorRelease = ctl_.doorLeft = ctl_.doorRight = ctl_.doorsAll = ctl_.ack = ctl_.emergency = ctl_.activate = ctl_.panto = false;
     snd_.beeping = false;
     snd_.doorMove = 0;
     snd_.doors = doorOpen_;
@@ -551,6 +574,10 @@ void Train::updateManual(float dt, double clock, float authority, const Collisio
         if (v_ < 0.05f && (realism_ == 0 || notch_ < 0)) emergency_ = false;
     }
     // tractie alleen met gesloten deuren en een cabine in dienst
+    if (trac > 0 && (crewRelease_ || std::any_of(door_.begin(), door_.end(), [](float d) { return d > 0.01f; }))) {
+        if (cabMsgT_ <= 0) cabMsg("Geen tractie: deuren open - sluit ze met U of de knop op de lessenaar", false);
+        trac = 0;
+    }
     if (trac > 0 && !ready) { if (cabMsgT_ <= 0) cabMsg(realism_ >= 2 ? "Geen tractie: cabine activeren (K) en stroomafnemer omhoog (P)" : "Geen tractie", false); trac = 0; }
     // ---- rijden ----
     float a;
@@ -772,6 +799,121 @@ bool Train::walkable3(int car, float lx, float lz, float curY) const {
     return rs_->walkable3(car, lx, lz, curY);
 }
 
+Vec3 Train::insideButton(int car, int k, int side, Vec3* nrm) const {
+    TsModel* tm = rs_->tsModel.empty() ? nullptr : tsModel(rs_->tsModel);
+    bool tsOk = tm && tm->ready() && tm->cars() == rs_->cars;
+    int want = tsOk ? 2 : 1;
+    if (ibState_ != want || ibP_.size() != (size_t)rs_->cars * 4) {
+        ibState_ = want;
+        ibP_.assign((size_t)rs_->cars * 4, Vec3());
+        ibN_ = ibP_;
+        float y = rs_->floorY + 1.10f;
+        for (int c = 0; c < rs_->cars; c++)
+            for (int kk = 0; kk < 2; kk++)
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    size_t i = (size_t)(c * 2 + kk) * 2 + (sd > 0);
+                    float sg = rs_->cabSign(c) < 0 ? -1.0f : 1.0f;  // canoniek <-> lokaal
+                    float zc = sg * rs_->doorZ[c][kk], xc = 0, bestX = 0;
+                    bool hit = false;
+                    if (tsOk) {
+                        // deurstijl of tussenschot: dichtstbijzijnde vlak dwars op de lengterichting naast de deuropening
+                        // (eerst 16 cm van de buitenwand: de stijl; dan 30 cm: het schot)
+                        float bestD = 1e9f, bestZ = 0, bestDir = 1;
+                        for (float inset : {0.10f, 0.16f, 0.30f})
+                        for (int dir = -1; dir <= 1; dir += 2) {
+                            xc = sg * sd * (rs_->halfW - inset);
+                            float z0 = zc + dir * (rs_->doorW / 2 - 0.15f), from = z0, hz, hz2;
+                            // het vlak moet ook 50 cm hoger doorlopen (tussenschot; geen stoelrug of leuning)
+                            for (int tries = 0; tries < 8 && tm->rayZ(c, xc, y, from, (float)dir, 1.0f - std::fabs(from - z0), hz); tries++) {
+                                if (tm->rayZ(c, xc, y + 0.5f, hz - dir * 0.05f, (float)dir, 0.10f, hz2)) {
+                                    if (std::fabs(hz - z0) < bestD - 0.03f) { bestD = std::fabs(hz - z0); bestZ = hz; bestDir = (float)dir; bestX = xc; hit = true; }
+                                    break;
+                                }
+                                from = hz;
+                            }
+                        }
+                        if (hit) {
+                            ibP_[i] = Vec3(sg * bestX, y, sg * (bestZ - bestDir * 0.012f));
+                            ibN_[i] = Vec3(0, 0, -sg * bestDir);
+                        }
+                    }
+                    if (!hit) {  // zijwand naast de deur
+                        ibP_[i] = Vec3(sd * (rs_->halfW - 0.13f), y, rs_->doorZ[c][kk] + rs_->doorW / 2 + 0.14f);
+                        ibN_[i] = Vec3(-(float)sd, 0, 0);
+                    }
+                }
+    }
+    size_t i = (size_t)(car * 2 + k) * 2 + (side > 0);
+    if (nrm) *nrm = ibN_[i];
+    return ibP_[i];
+}
+
+void Train::cabDoors(int side) {
+    if (crewRelease_) {  // tweede druk: alles dicht
+        crewRelease_ = false;
+        for (size_t i = 0; i < doorWant_.size(); i++) { doorWant_[i] = 0; doorTimer_[i] = 0; }
+        cabMsg("Alle deuren sluiten", false);
+        return;
+    }
+    if (std::fabs(v_) > 0.05f) { cabMsg("Deuren openen kan alleen bij stilstand", false); return; }
+    if (state_ == DWELL && doorOpen_ > 0.5f && side != doorSide_) { cabMsg("Aan deze kant is geen perron", false); return; }
+    crewRelease_ = released_ = true;
+    doorSide_ = side;
+    for (size_t i = 0; i < doorWant_.size(); i++) { doorWant_[i] = 1; doorTimer_[i] = 1e9f; }  // blijven open tot je ze sluit
+    snd_.doorOpenEvents++;
+    doorSndT_ = 1.5f;
+    cabMsg("Alle deuren open", false);
+}
+
+void Train::drawButtons(World& world, Vec3 cam) const {
+    if (door_.empty()) return;
+    MeshBuilder mb;
+    for (int car = 0; car < rs_->cars; car++) {
+        CarPose cp = carPose(car);
+        if (std::hypot(cp.x - cam.x, cp.z - cam.z) > rs_->len[car] / 2 + 12.0f) continue;
+        for (int k = 0; k < 2; k++) {
+            if (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) continue;
+            for (int side = -1; side <= 1; side += 2) {
+                Vec3 nl, b = insideButton(car, k, side, &nl);
+                bool lit = released_ && side == doorSide_;
+                Vec3 p = carToWorld(car, b.x, b.y, b.z);
+                Vec3 in = carToWorld(car, b.x + nl.x * 0.01f, b.y, b.z + nl.z * 0.01f) - p;  // 1 cm uit het vlak
+                Vec3 ax = carToWorld(car, b.x + nl.z, b.y, b.z - nl.x) - p;                // in het vlak, horizontaal
+                Vec3 up(0, 1, 0), n = normalize(in);
+                // plaatje (grijs) met een ronde knop (groen als vrijgegeven)
+                auto plate = [&](Vec3 c, float w, float h, Vec3 col, float ex) {
+                    Vec3 a = ax * (w / 2), u = up * (h / 2);
+                    mb.quad(c - a - u, c + a - u, c + a + u, c - a + u, n, col, ex);
+                    mb.quad(c - a - u, c - a + u, c + a + u, c + a - u, n, col, ex);
+                };
+                plate(p + in * 0.3f, 0.10f, 0.16f, Vec3(0.55f, 0.56f, 0.58f), 0);
+                plate(p + in * 0.8f, 0.055f, 0.055f, lit ? Vec3(0.15f, 0.95f, 0.30f) : Vec3(0.25f, 0.30f, 0.27f), lit ? EX_LIGHT : 0);
+            }
+        }
+    }
+    if (cabButtonsHere() && rs_->cab.deskZ > 0) {
+        const CabInfo& c = rs_->cab;
+        for (int car : {0, rs_->cars - 1}) {
+            int cs = rs_->cabSign(car);
+            for (int s = -1; s <= 1; s += 2) {
+                float x = s * (rs_->halfW - 0.55f), lx = cs < 0 ? -x : x, lz = cs < 0 ? -c.leverZ : c.leverZ;
+                Vec3 p = carToWorld(car, lx, c.leverY, lz);
+                if (length(p - cam) > 6.0f) continue;
+                bool on = crewRelease_ && (lx > 0 ? 1 : -1) == doorSide_;
+                mb.box(p, Vec3(0.11f, 0.03f, 0.11f), Vec3(0.12f, 0.12f, 0.13f), 0);
+                mb.box(p + Vec3(0, 0.025f, 0), Vec3(0.07f, 0.02f, 0.07f), on ? Vec3(0.2f, 1.0f, 0.35f) : Vec3(0.95f, 0.85f, 0.15f), EX_LIGHT);
+            }
+            if (rs_->cars == 1) break;
+        }
+    }
+    if (mb.i.empty()) return;
+    Mesh m = mb.upload();
+    world.setMode(MODE_OBJECT);
+    world.setModel(Mat4::identity());
+    drawMesh(m);
+    destroyMesh(m);
+}
+
 void Train::hotspots(std::vector<Hotspot>& out) const {
     if (rs_->gangwayDoors)
         for (int g = 0; g + 1 < rs_->cars; g++) {
@@ -781,8 +923,35 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
             out.push_back({Hotspot::DOOR, g, 0.0f, y, -(rs_->len[g] / 2 - 0.12f), 0.45f, g, label});
             out.push_back({Hotspot::DOOR, g + 1, 0.0f, y, rs_->len[g + 1] / 2 - 0.12f, 0.45f, g, label});
         }
+    // deurknop binnen naast elke deur, aan beide kanten
+    for (int car = 0; car < rs_->cars; car++)
+        for (int k = 0; k < 2; k++) {
+            if (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) continue;
+            bool open = doorValue(car, k) > 0.3f || doorWant_[car * 2 + k];
+            for (int side = -1; side <= 1; side += 2) {
+                std::string lab = !released_ ? "Deurknop: de deuren zijn niet vrijgegeven"
+                                  : side != doorSide_ ? "Deurknop: aan deze kant zijn de deuren niet vrijgegeven"
+                                  : open ? "E / klik: deurknop (deur 30 s langer open)" : "E / klik: deurknop (deur openen)";
+                Vec3 b = insideButton(car, k, side);
+                out.push_back({Hotspot::DOOR, car, b.x, b.y, b.z, 0.16f, 1000 + (car * 2 + k) * 2 + (side > 0), lab});
+            }
+        }
     const CabInfo& c = rs_->cab;
     if (c.deskZ <= 0) return;
+    if (cabButtonsHere()) {
+        // lessenaar: knop links en rechts van de rijremschakelaar = alle deuren aan die kant open / alle deuren dicht
+        bool anyOpen = crewRelease_;
+        for (int car : {0, rs_->cars - 1}) {
+            int cs = rs_->cabSign(car);
+            for (int s = -1; s <= 1; s += 2) {
+                float x = s * (rs_->halfW - 0.55f);  // canoniek
+                float lxl = cs < 0 ? -x : x;
+                std::string lab = anyOpen ? "E / klik: alle deuren sluiten (U)" : "E / klik: alle deuren aan deze kant openen (U)";
+                out.push_back({Hotspot::DOOR, car, lxl, c.leverY + 0.02f, cs < 0 ? -c.leverZ : c.leverZ, 0.14f, 300 + (lxl > 0), lab});
+            }
+            if (rs_->cars == 1) break;
+        }
+    }
     for (int car : {0, rs_->cars - 1}) {
         int cs = rs_->cabSign(car);
         int end = cs > 0 ? 0 : 1;
@@ -800,6 +969,12 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
 
 void Train::activate(const Hotspot& h) {
     if (h.kind != Hotspot::DOOR) return;
+    if (h.id >= 1000) {  // deurknop binnen
+        int i = (h.id - 1000) / 2, side = (h.id - 1000) % 2 ? 1 : -1;
+        if (side == doorSide_) pressDoor(i / 2, i % 2);
+        return;
+    }
+    if (h.id == 300 || h.id == 301) { cabDoors(h.id == 301 ? 1 : -1); return; }
     if (h.id == 100 || h.id == 101) {
         int e = h.id - 100;
         cabDoorTarget_[e] = cabDoorTarget_[e] > 0.5f ? 0.0f : 1.0f;
@@ -812,7 +987,12 @@ void Train::activate(const Hotspot& h) {
 }
 
 void Train::playerAt(int car, float lx, float lz) {
-    (void)lx;
+    // wie in een buitendeur staat, houdt die open (deursensor)
+    if (std::fabs(lx) > rs_->halfW - 0.9f) {
+        int k = doorIndex(car, lz);
+        size_t i = (size_t)(car * 2 + k);
+        if (k >= 0 && i < doorWant_.size() && doorWant_[i] && released_) doorTimer_[i] = std::max(doorTimer_[i], 2.0f);
+    }
     if (gang_.empty()) return;
     float L = rs_->len[car];
     // wie in de deuropening staat, houdt de deur open

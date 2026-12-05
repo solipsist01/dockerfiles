@@ -234,6 +234,29 @@ bool TsModel::parse(const std::string& path) {
                         c.buttons.push_back(ctr);
                 }
             }
+            auto leafName = [&](int nd) {  // deurblad (beweegt); deurstijlen, -treden en -panelen horen bij de bak
+                std::string n = lower(c.nodes[nd].name);
+                return n.compare(0, 4, "door") == 0 && n.find("step") == std::string::npos && n.find("frame") == std::string::npos && n.find("panel") == std::string::npos;
+            };
+            if (b.rangeMin <= 0 && (b.node < 0 || (b.node < (int)nn && !leafName(b.node)))) {
+                // vlakken dwars op de lengterichting rond de deuren (tussenschotten) bewaren voor rayZ
+                Mat4 W = b.node >= 0 ? rest[b.node] : Mat4::identity();
+                auto tw = [&](uint32_t q) {
+                    const float* p = &vtx[at + (size_t)(q - base) * 8];
+                    return Vec3(W.m[0] * p[0] + W.m[4] * p[1] + W.m[8] * p[2] + W.m[12], W.m[1] * p[0] + W.m[5] * p[1] + W.m[9] * p[2] + W.m[13],
+                                W.m[2] * p[0] + W.m[6] * p[1] + W.m[10] * p[2] + W.m[14]);
+                };
+                for (size_t q = ia; q + 2 < idx.size(); q += 3) {
+                    Vec3 A = tw(idx[q]), B = tw(idx[q + 1]), C = tw(idx[q + 2]);
+                    float x0 = std::min(A.x, std::min(B.x, C.x)), x1 = std::max(A.x, std::max(B.x, C.x));
+                    float y0 = std::min(A.y, std::min(B.y, C.y)), y1 = std::max(A.y, std::max(B.y, C.y));
+                    if (x1 < -1.8f || x0 > 1.8f || (x0 > -0.4f && x1 < 0.4f) || y1 < 0.3f || y0 > 3.2f) continue;
+                    Vec3 n = cross(B - A, C - A);
+                    float l = length(n);
+                    if (l < 1e-6f || std::fabs(n.z) < 0.7f * l) continue;
+                    for (const Vec3& v : {A, B, C}) { c.probe.push_back(v.x); c.probe.push_back(v.y); c.probe.push_back(v.z); }
+                }
+            }
             if (b.node >= 0 && b.node < (int)nn) {
                 const Mat4& W = rest[b.node];
                 for (uint32_t q = 0; q < nv; q++) {
@@ -456,6 +479,26 @@ bool TsModel::doorButton(int car, int side, float zc, Vec3& p) const {
         if ((b.x > 0) != (side == 0)) continue;
         float d = std::fabs(b.z - zc);
         if (d < bd) { bd = d; p = b; found = true; }
+    }
+    return found;
+}
+
+bool TsModel::rayZ(int car, float x, float y, float z0, float dirZ, float maxD, float& hitZ) const {
+    if (state_ != 2 || car < 0 || car >= (int)cars_.size()) return false;
+    const std::vector<float>& P = cars_[car].probe;
+    float best = maxD;
+    bool found = false;
+    for (size_t i = 0; i + 8 < P.size(); i += 9) {
+        float ax = P[i], ay = P[i + 1], az = P[i + 2], bx = P[i + 3], by = P[i + 4], bz = P[i + 5], cx = P[i + 6], cy = P[i + 7], cz = P[i + 8];
+        // (x, y) binnen de driehoek (projectie op xy)?
+        float d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if (std::fabs(d) < 1e-9f) continue;
+        float u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d;
+        float v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        float z = u * az + v * bz + (1 - u - v) * cz;
+        float t = (z - z0) * dirZ;
+        if (t > 0.02f && t < best) { best = t; hitZ = z; found = true; }
     }
     return found;
 }

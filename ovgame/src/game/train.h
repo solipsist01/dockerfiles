@@ -73,7 +73,7 @@ public:
     float floorAt(int car, float lz) const override { return rs_->floorAt(car, lz); }
     bool walkable(int car, float lx, float lz) const override { return rs_->walkable(car, lx, lz); }
     bool inDoorway(int car, float lz, int side) const override { (void)side; return rs_->inDoorway(car, lz); }
-    float doorOpen() const override { return doorOpen_; }   // vrijgave (alle deuren): 0 dicht .. 1 vrijgegeven
+    float doorOpen() const override { return crewRelease_ ? 1.0f : doorOpen_; }   // vrijgave (alle deuren): 0 dicht .. 1 vrijgegeven
     int doorSide() const override { return doorSide_; }
     // deuren per stuk: alleen open als iemand op de knop drukt (zolang de deuren vrijgegeven zijn)
     float doorOpenAt(int car, float lz) const override;
@@ -81,7 +81,18 @@ public:
     int doorIndex(int car, float lz) const;                  // dichtstbijzijnde deur k (0/1) binnen de deurbreedte, -1 = geen
     float doorValue(int car, int k) const { size_t i = (size_t)(car * 2 + k); return i < door_.size() ? door_[i] : 0.0f; }
     bool doorsReleased() const { return released_; }
-    bool pressDoor(int car, int k);                          // knop buiten op deur k: true = gaat open
+    bool pressDoor(int car, int k);                          // deurknop (buiten of binnen) op deur k: true = gaat open (30 s)
+    static constexpr float DOOR_HOLD = 30.0f;                // zo lang blijft een deur open na een druk op de knop
+    // cabine: alle deuren aan kant 'side' (lokaal x-teken, -1/+1) openen, of alle deuren sluiten als ze open zijn
+    void cabDoors(int side);
+    bool crewReleased() const { return crewRelease_; }
+    void testRelease(int side) { crewRelease_ = released_ = true; doorSide_ = side; }  // test: vrijgave zonder deuren te openen
+    // knoppen binnen (naast elke deur) en op de lessenaar tekenen (alleen dichtbij de camera)
+    void drawButtons(World& world, Vec3 cam) const;
+    // knop binnen bij deur k aan kant side: lokale positie (nrm = lokale richting waar de knop naar kijkt); gemeten op het
+    // tussenschot / de deurstijl naast de deur in het TS-model, anders op de zijwand naast de deur
+    Vec3 insideButton(int car, int k, int side, Vec3* nrm = nullptr) const;
+    bool cabButtonsHere() const { return (manual_ || isFreeTrain()) && !remote_; }
     Vec3 doorButton(int car, int k) const;                   // wereldpositie van de knop (aan de deurzijde)
     void doorButtons(std::vector<DoorButton>& out) const override;
     void pressDoorButton(int car, int k) override { pressDoor(car, k); }
@@ -183,6 +194,10 @@ private:
     float doorOpen_ = 0;
     std::vector<float> door_;       // per deur (rijtuig*2+k): 0 dicht .. 1 open
     std::vector<char> doorWant_;    // per deur: knop ingedrukt
+    std::vector<float> doorTimer_;  // per deur: seconden tot de deur vanzelf weer sluit
+    mutable std::vector<Vec3> ibP_, ibN_;  // knoppen binnen (cache, per (rijtuig*2+k)*2 + (kant > 0))
+    mutable int ibState_ = 0;              // 0 nog niet, 1 zonder TS-model, 2 gemeten in het TS-model
+    bool crewRelease_ = false;      // machinist heeft in de cabine alle deuren geopend (knop / U)
     bool released_ = false;         // deuren vrijgegeven (knoppen werken)
     float doorSndT_ = 0;
     std::vector<float> doorsForDraw() const;  // per deur (rijtuig*2+k, canoniek) voor het eigen model

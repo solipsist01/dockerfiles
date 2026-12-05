@@ -99,6 +99,26 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
             if (!v->driverEye(ex, ey, ez)) driving = false;
             bool use = in.pressed['E'] || (in.captured && in.lClick);
             int dcar = v->driverCar();
+            if (driving && v->railVehicle()) {
+                // vanuit de stoel een knop op de lessenaar aankijken: klik = indrukken (E blijft opstaan)
+                std::vector<Hotspot> hs;
+                v->hotspots(hs);
+                Vec3 e = v->carToWorld(dcar, ex, ey, ez), f = forward();
+                float bestT = 1e9f;
+                Hotspot best{Hotspot::SEAT, 0, 0, 0, 0, 0, -1, ""};
+                for (const Hotspot& h : hs) {
+                    if (h.kind != Hotspot::DOOR || h.id < 300 || h.id > 301 || h.car != dcar) continue;
+                    Vec3 p = v->carToWorld(h.car, h.lx, h.ly, h.lz), d = p - e;
+                    float t = dot(d, f);
+                    if (t < 0.1f || t > 1.8f) continue;
+                    if (length(p - (e + f * t)) < h.radius && t < bestT) { bestT = t; best = h; }
+                }
+                if (best.id >= 300) {
+                    hasTarget = true;
+                    targetLabel = best.label;
+                    if (in.captured && in.lClick) { v->activate(best); use = false; }
+                }
+            }
             Vec3 outP;
             if (driving && use && v->exitPoint(outP)) {
                 // auto: uitstappen naast het portier
@@ -135,6 +155,7 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
                 dc.doorRelease = in.pressed['T'] || (in.pad && in.pressed['Q']);  // controller: B
                 dc.doorLeft = in.pressed['Q'];
                 dc.doorRight = in.pressed['R'];
+                dc.doorsAll = in.pressed['U'];
                 dc.ack = in.pressed[VK_SPACE];
                 dc.emergency = in.pressed[VK_BACK] || (in.pad && in.pressed['B']);  // controller: LB
                 dc.activate = in.pressed['K'];

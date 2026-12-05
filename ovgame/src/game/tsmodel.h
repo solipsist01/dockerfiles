@@ -40,6 +40,9 @@ public:
     // deurknop buiten (klein vierkantje op een deurblad, uit het model gehaald): dichtstbij zc aan zijde side (0 = +x, 1 = -x)
     // p = positie in het model (canoniek rijtuig); false = dit model heeft geen herkenbare knoppen
     bool doorButton(int car, int side, float zc, Vec3& p) const;
+    // straal langs z (canoniek) op hoogte y en zijpositie x vanaf z0 in richting dirZ (+1/-1): eerste vlak dat naar de
+    // straal kijkt (tussenschot / deurstijl naast een deur), max maxD ver; hitZ = z van dat vlak. Alleen als het model klaar is.
+    bool rayZ(int car, float x, float y, float z0, float dirZ, float maxD, float& hitZ) const;
 
     // Loopvloer uit het model (walk.bin, tools/ts/walkgrid.py): per cel van 10 cm de vloeren waarop je kunt staan
     // (balkons, treden, beide dekken). Alleen als het model getekend wordt (anders de eigen looplogica).
@@ -63,6 +66,7 @@ private:
         std::vector<Batch> batches;
         std::vector<Leaf> leaves;
         std::vector<Vec3> buttons; // deurknoppen (canoniek), zie doorButton
+        std::vector<float> probe;  // driehoeken (9 floats) die ongeveer loodrecht op z staan, voor rayZ
         std::vector<int> wheels;   // knopen die om x draaien
         std::vector<int> moving;   // knopen met een eigen matrix (batch.node), in volgorde
         GLuint vao = 0, vbo = 0, ibo = 0;

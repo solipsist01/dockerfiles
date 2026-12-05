@@ -45,6 +45,7 @@ struct DriveControls {
     // trein (gebeurtenissen deze frame)
     int notch = 0;        // rijremschakelaar een stand omhoog (+1, W) of omlaag (-1, S)
     bool doorRelease = false, doorLeft = false, doorRight = false;  // T / Q / R
+    bool doorsAll = false;  // U: alle deuren openen / sluiten (knop in de cabine)
     bool ack = false;     // spatie: ATB-bel / waakzaamheid bevestigen
     bool emergency = false, activate = false, panto = false;  // Backspace, K, P
 };
