@@ -17,6 +17,11 @@ const float CLEAR = 2.9f;         // minimale afstand tussen treinen op verschil
 const float YARD_ZONE = 900.0f;   // emplacementen Eindhoven en 's-Hertogenbosch: 80 km/u
 const float EXTRA = 1500.0f;      // pad doortrekken buiten de spoordata (de mist in)
 const float LINE_MAX = 38.9f;     // baanvaksnelheid Eindhoven - Boxtel - 's-Hertogenbosch: 140 km/u
+// vaste tussenpunten (RD) tussen twee opeenvolgende haltes van een rit: de HSL tussen Breda en Rotterdam (bij het Hollandsch Diep)
+const struct { const char *a, *b; double x, y; } RS_VIA[] = {{"Breda", "Rotterdam Centraal", 101917, 417810}};
+// HSL-stuk waar 200 km/u mag (RD): voorbij Breda-Prinsenbeek tot de tunnel bij Barendrecht
+const double RS_HSL_FAST[2][2] = {{107600, 405200}, {99785, 425522}};
+#define OV_NPTS(a) (int)(sizeof(a) / sizeof(a[0]))
 const char* CS = "Eindhoven Centraal";
 
 Vec3 csPoint(int track, float u) {
@@ -169,7 +174,9 @@ int Traffic::nameIndex(const std::string& n) {
 bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail, const Stations& st, std::string& err) {
     const Def& df = p.def;
     // Intercity's op de middensporen; richting Tilburg rijden ze over dezelfde sporen als de Sprinters (aftakking Boxtel)
-    const bool tilburgLine = df.exit == TILBURG || df.origin == TILBURG;
+    bool viaTilburg = false;
+    for (const StopDef& sd : df.stops) if (std::string(sd.station) == "Tilburg") viaTilburg = true;
+    const bool tilburgLine = df.exit == TILBURG || df.origin == TILBURG || viaTilburg;
     const int rank = p.rs->product == "Intercity" && !tilburgLine ? 1 : 0;
     const bool north = p.north;
     (void)st;
@@ -192,7 +199,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     stationPt("Boxtel", boxC);
     stationPt("Utrecht Centraal", utC);
     stationPt("Geldermalsen", gdmC);
-    bool toTilburg = df.exit == TILBURG || df.origin == TILBURG;
+    bool toTilburg = tilburgLine;
     // Stations langs de lijn (van Eindhoven naar Utrecht). Een rit gebruikt het stuk tussen zijn begin en eind.
     static const char* LINE_EU[] = {"Eindhoven Strijp-S", "Best", "Boxtel", "Vught", "'s-Hertogenbosch", "Zaltbommel", "Geldermalsen",
                                      "Culemborg", "Houten Castellum", "Houten", "Utrecht Lunetten", "Utrecht Vaartsche Rijn", "Utrecht Centraal"};
@@ -211,15 +218,17 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     int i1 = zwLine ? (zwUtOnly ? 0 : (northEnd == AMFE || southEnd == AMFE) ? 4 : NLS - 1) : northEnd == DENBOSCH || northEnd == NORTH ? 4 : northEnd == TILBURG ? 1 : NLS - 1;
     // lijn naar Alkmaar (en de IC's die vanuit Brabant doorrijden naar Alkmaar/Enkhuizen/Schiphol)
     const bool akLine = akEnd(df.origin) || akEnd(df.exit);
+    const bool rsLine = df.origin >= DHC || df.exit >= DHC;  // Eindhoven - Breda - Rotterdam - Den Haag - Schiphol
     auto euEnd = [](End e) { return e == EAST || e == HELMOND || e == TILBURG || e == DENBOSCH || e == NORTH || e == TIEL; };
-    const bool viaDB = !zwLine && (!akLine || euEnd(df.origin) || euEnd(df.exit)) && i0 < 4 && i1 >= 4;  // rijdt ten zuiden van 's-Hertogenbosch
+    const bool viaDB = !zwLine && !rsLine && (!akLine || euEnd(df.origin) || euEnd(df.exit)) && i0 < 4 && i1 >= 4;  // rijdt ten zuiden van 's-Hertogenbosch
     Vec3 amfC, zwC;
     stationPt("Amersfoort Centraal", amfC);
     stationPt("Zwolle", zwC);
     // eindstation van een kerende rit
     auto termName = [&](End e) {
         return e == DENBOSCH ? "'s-Hertogenbosch" : e == UTC ? "Utrecht Centraal" : e == ZWOLLE ? "Zwolle" : e == AKM ? "Alkmaar" :
-               e == BKL ? "Breukelen" : e == UITG ? "Uitgeest" : e == ASD ? "Amsterdam Centraal" : e == KPN ? "Kampen" : e == LLS ? "Lelystad Centrum" : "";
+               e == BKL ? "Breukelen" : e == UITG ? "Uitgeest" : e == ASD ? "Amsterdam Centraal" : e == KPN ? "Kampen" : e == LLS ? "Lelystad Centrum" :
+               e == DHC ? "Den Haag Centraal" : e == DDR ? "Dordrecht" : e == TBU ? "Tilburg Universiteit" : e == RTC ? "Rotterdam Centraal" : "";
     };
     const bool linked = isTerm(df.origin) && df.linkFrom >= 0;  // beginpunt = eindpunt van de aansluitende rit
     // uitlopers (de mist in): punten in de rijrichting "naar buiten"
@@ -240,6 +249,9 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         if (e == AKN) { bMid = rdArr(AKN_PTS, 4); bFar = rdArr(AKN_PTS, 10); return true; }
         if (e == DVZ) { bMid = rdArr(DVZ_PTS, 2); bFar = rdArr(DVZ_PTS, 7); return true; }
         if (e == LLW) { bMid = rdArr(LLW_PTS, 6); bFar = rdArr(LLW_PTS, 11); return true; }
+        if (e == ASZ) { bMid = rdArr(DVZ_PTS, 8); bFar = rdArr(DVZ_PTS, 4); return true; }  // voorbij Amsterdam Zuid (richting Duivendrecht)
+        if (e == LDN) { bMid = rdArr(RS_LDN_PTS, 2); bFar = rdArr(RS_LDN_PTS, OV_NPTS(RS_LDN_PTS) - 1); return true; }
+        if (e == DDZS) { bMid = rdArr(RS_DDZ_PTS, 2); bFar = rdArr(RS_DDZ_PTS, OV_NPTS(RS_DDZ_PTS) - 1); return true; }
         return false;
     };
 
@@ -336,10 +348,18 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         if (df.origin == HELMOND)
             for (const char* hs : HELMOND_ST) { Vec3 c; if (stationPt(hs, c)) { base0pts.push_back(c); base0req.push_back(false); } }
         if (df.origin == EAST || df.origin == HELMOND) for (Vec3 q : {csE, csStop, csW}) { base0pts.push_back(q); base0req.push_back(true); }
+        const char* prevSt = nullptr;
         for (const StopDef& sd : df.stops) {
             if (std::string(sd.station) == CS) continue;
             Vec3 c;
             if (!stationPt(sd.station, c)) continue;
+            // tussen twee haltes een vast tussenpunt (de HSL Breda - Rotterdam; anders kiest de router de lijn via Dordrecht)
+            for (auto& v : RS_VIA)
+                if (prevSt && ((std::string(prevSt) == v.a && std::string(sd.station) == v.b) || (std::string(prevSt) == v.b && std::string(sd.station) == v.a))) {
+                    base0pts.push_back(rdPoint(v.x, v.y));
+                    base0req.push_back(true);
+                }
+            prevSt = sd.station;
             std::vector<Vec3> tp;
             if (sd.track) tp = platTrackPts(c, sd.track, 450);
             base0pts.push_back(tp.empty() ? c : tp[0]);
@@ -656,7 +676,8 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         int cnt = 0;
         if (rail.rankedTrack(bm, d, 30.0f, branchRank(e), r, &cnt) && cnt >= 2) {
             Anchor a{e == TILBURG ? "(Tilburg-lijn)" : e == TIEL ? "(Tiel-lijn)" : e == ZWN ? "(voorbij Zwolle)" : e == AMFE ? "(Apeldoorn-lijn)" : e == HELMOND ? "(voorbij Helmond)" : e == AKN ? "(voorbij Alkmaar)" : e == UTO ? "(Bunnik-lijn)" : e == BKW ? "(Woerden-lijn)" :
-                     e == HLM ? "(Haarlem-lijn)" : e == HRN ? "(Purmerend-lijn)" : e == BVW ? "(Beverwijk-lijn)" : e == DVZ ? "(Amsterdam Zuid-lijn)" : e == LLW ? "(Almere-lijn)" : "(voorbij Utrecht)", r, cnt, true};
+                     e == HLM ? "(Haarlem-lijn)" : e == HRN ? "(Purmerend-lijn)" : e == BVW ? "(Beverwijk-lijn)" : e == DVZ ? "(Amsterdam Zuid-lijn)" : e == LLW ? "(Almere-lijn)" : e == ASZ ? "(voorbij Amsterdam Zuid)" : e == LDN ? "(Haarlem-lijn bij Leiden)" :
+                     e == DDZS ? "(Roosendaal-lijn)" : "(voorbij Utrecht)", r, cnt, true};
             if (out) anchors.push_back(a);
             else anchors.insert(anchors.begin(), a);
         }
@@ -666,7 +687,14 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         // left: hier het linker spoor (Muiderpoort - Centraal: vanaf spoor 8 sluit in de spoordata alleen het linker spoor
         // aan, dus rijden de treinen daar links langs elkaar)
         static const struct { const char* name; double x, y; bool left; } CP[] = {{"(Muiderpoort - Centraal)", 123462, 487575, true},
-                                                                              {"(Zaandam - Kogerveld)", 115905, 496489, true}};
+                                                                              {"(Zaandam - Kogerveld)", 115905, 496489, true},
+                                                                              {"(HSL Hollandsch Diep)", RS_VIA[0].x, RS_VIA[0].y, false},
+                                                                              // Randstad: rechts rijden afdwingen op lange stukken waar de router
+                                                                              // anders het spoor van de tegenrichting neemt (--trafficlog: vastlopers)
+                                                                              {"(Tilburg - Tilburg Universiteit)", 132823, 397127, false},
+                                                                              {"(Mariahoeve - Voorschoten)", 87099, 457607, false},
+                                                                              {"(Voorschoten-zuid)", 88720, 459113, false},
+                                                                              {"(Voorschoten - De Vink)", 90528, 461378, false}};
         for (auto& cp : CP) {
             Vec3 q = rdPoint(cp.x, cp.y);
             float dq = base0.closest(q.x, q.z);
@@ -720,7 +748,11 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     if (akLine) {
         const std::pair<const char*, float> AKY[] = {{"Amsterdam Centraal", 1300.0f}, {"Amsterdam Sloterdijk", 900.0f}, {"Duivendrecht", 800.0f},
                                                      {"Amsterdam Amstel", 500.0f}, {"Zaandam", 700.0f}, {"Uitgeest", 600.0f}, {"Alkmaar", 900.0f},
-                                                     {"Breukelen", 500.0f}, {"Amsterdam Muiderpoort", 500.0f}};
+                                                     {"Breukelen", 500.0f}, {"Amsterdam Muiderpoort", 500.0f},
+                                                     {"Rotterdam Centraal", 1300.0f}, {"Den Haag Centraal", 1000.0f}, {"Den Haag HS", 600.0f},
+                                                     {"Leiden Centraal", 900.0f}, {"Dordrecht", 900.0f}, {"Breda", 800.0f}, {"Tilburg", 600.0f},
+                                                     {"Schiphol Airport", 900.0f}, {"Den Haag Laan van NOI", 500.0f}, {"Amsterdam Zuid", 700.0f},
+                                                     {"Rotterdam Blaak", 400.0f}};
         for (auto& y : AKY) { Vec3 c; if (stationPt(y.first, c)) { protect.push_back({c, y.second}); akYards.push_back({c, y.second}); } }
     }
     float extEnd = isTerm(df.exit) ? 160.0f : 6000.0f;
@@ -888,6 +920,18 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         float d = main.closest(gdmC.x, gdmC.z);
         p.zones.push_back({d - 500, d + 500, 22.2f});
     }
+    p.lineMax = LINE_MAX;
+    {
+        Vec3 h0 = rdPoint(RS_HSL_FAST[0][0], RS_HSL_FAST[0][1]), h1 = rdPoint(RS_HSL_FAST[1][0], RS_HSL_FAST[1][1]), hv = rdPoint(RS_VIA[0].x, RS_VIA[0].y);
+        float dv = main.closest(hv.x, hv.z);
+        if (std::hypot(main.pos(dv).x - hv.x, main.pos(dv).z - hv.z) < 60) {
+            float da = main.closest(h0.x, h0.z), db = main.closest(h1.x, h1.z);
+            if (da > db) std::swap(da, db);
+            p.lineMax = std::min(p.rs->vmax, 55.6f);
+            p.zones.push_back({-1e6f, da, LINE_MAX});
+            p.zones.push_back({db, 1e7f, LINE_MAX});
+        }
+    }
     std::sort(p.zones.begin(), p.zones.end(), [](const SpeedZone& a, const SpeedZone& b) { return a.d0 < b.d0; });
     snprintf(buf, sizeof(buf), "%s %s naar %s (%s, CS spoor %d): pad %.0f m\n   sporen:", p.rs->product.c_str(), df.number, df.dest,
              p.rs->typeName.c_str(), df.csTrack, main.length);
@@ -932,13 +976,13 @@ void Traffic::timetable(Pattern& p, std::string& log) {
     for (size_t k = 0; k < S.size(); k++) {
         S[k].arr = df.stops[k].arr < 0 ? -1 : df.stops[k].arr * 60.0;
         S[k].dep = df.stops[k].dep < 0 ? -1 : df.stops[k].dep * 60.0;
-        S[k].vcruise = LINE_MAX;
+        S[k].vcruise = p.lineMax;
     }
     // eerste halte
     int first = 0;
     if (S[0].arr < 0) S[0].arr = S[0].dep - (isTerm(df.origin) ? 0 : (S[0].station == CS || S[0].station == "'s-Hertogenbosch") ? 120 : 40);
     p.entrySpeed = std::min(rs.vmax, LINE_MAX);
-    if (!isTerm(df.origin)) p.entryRel = S[0].arr - simulate(rs, p.zones, half, half + 1, S[0].d, p.entrySpeed, true, LINE_MAX).t;
+    if (!isTerm(df.origin)) p.entryRel = S[0].arr - simulate(rs, p.zones, half, half + 1, S[0].d, p.entrySpeed, true, p.lineMax).t;
     else p.entryRel = S[0].dep - 300;
     // baanvakken
     int a = first;
@@ -948,17 +992,17 @@ void Traffic::timetable(Pattern& p, std::string& log) {
         std::vector<float> marks;
         for (int k = a + 1; k < b; k++) marks.push_back(S[k].d);
         std::vector<double> mt;
-        double tmin = simulate(rs, p.zones, half, S[a].d, S[b].d, 0, S[b].stop, LINE_MAX, marks, &mt).t;
+        double tmin = simulate(rs, p.zones, half, S[a].d, S[b].d, 0, S[b].stop, p.lineMax, marks, &mt).t;
         double budget = -1;
         if (S[b].arr >= 0) budget = S[b].arr - S[a].dep;
         else if (S[b].dep >= 0 && b < (int)S.size() - 1 && S[b].station != CS) budget = S[b].dep - 25 - S[a].dep;
-        float vc = LINE_MAX;
+        float vc = p.lineMax;
         const float MARGIN = 0.92f;  // speling: de trein rijdt iets sneller en wacht dan kort op de vertrektijd
         // Intercity's op de lijn naar Alkmaar rijden door en wachten de speling op het station uit (anders worden ze tussen
         // Abcoude en Amsterdam Amstel ingehaald door het moment waarop de Sprinter voor ze op hetzelfde spoor komt)
         const bool fullSpeed = rs.product == "Intercity" && (akEnd(df.origin) || akEnd(df.exit));
         if (budget > 0 && tmin < budget * MARGIN && !fullSpeed) {
-            float lo = 16.7f, hi = LINE_MAX;  // niet langzamer dan 60 km/u kruisen: dan liever even wachten
+            float lo = 16.7f, hi = p.lineMax;  // niet langzamer dan 60 km/u kruisen: dan liever even wachten
             for (int it = 0; it < 22; it++) {
                 float m = (lo + hi) / 2;
                 if (simulate(rs, p.zones, half, S[a].d, S[b].d, 0, S[b].stop, m).t > budget * MARGIN) lo = m; else hi = m;
@@ -1083,6 +1127,42 @@ void Traffic::prepare(SignAtlas& atlas) {
         }
         return out;
     };
+    // ---- Randstad (Eindhoven - Den Haag, Rotterdam, Schiphol) ----
+    const char *OW = "Oisterwijk", *TB = "Tilburg", *TBUS = "Tilburg Universiteit", *TBR = "Tilburg Reeshof", *GZ = "Gilze-Rijen", *BD = "Breda",
+               *RTD = "Rotterdam Centraal", *BLK = "Rotterdam Blaak", *RTZ = "Rotterdam Zuid", *LMB = "Rotterdam Lombardijen", *BRD = "Barendrecht",
+               *ZWD = "Zwijndrecht", *DDRS = "Dordrecht", *SDM = "Schiedam Centrum", *DTC = "Delft Campus", *DT = "Delft", *RSW = "Rijswijk",
+               *MW = "Den Haag Moerwijk", *GVH = "Den Haag HS", *GVC = "Den Haag Centraal", *LAA = "Den Haag Laan van NOI", *MH = "Den Haag Mariahoeve",
+               *VST = "Voorschoten", *DVK = "De Vink", *LDC = "Leiden Centraal", *SSH = "Sassenheim", *NVP = "Nieuw Vennep", *HFD = "Hoofddorp",
+               *SHL = "Schiphol Airport", *ASZD = "Amsterdam Zuid";
+    // SPR Den Haag Centraal -> Dordrecht (vertrek :dep van spoor gvcTr; Schiedam 1 of 2; aankomst Dordrecht ddrTr)
+    auto sprGvcDdr = [=](double t, const char* gvcTr, const char* sdmTr, const char* ddrTr) {
+        return std::vector<StopDef>{{GVC, true, -1, t, gvcTr}, {GVH, true, t + 3, t + 4, "3"}, {MW, true, -1, t + 7, "1"}, {RSW, true, -1, t + 10.5, "1"},
+                                    {DT, true, -1, t + 15, "4"}, {DTC, true, -1, t + 18, "4"}, {SDM, true, -1, t + 24, sdmTr}, {RTD, true, t + 28, t + 30.5, "6"},
+                                    {BLK, true, -1, t + 33.5, "4"}, {RTZ, true, -1, t + 36.5}, {LMB, true, -1, t + 40}, {BRD, true, -1, t + 43.5},
+                                    {ZWD, true, -1, t + 49.5}, {DDRS, true, t + 53.5, -1, ddrTr}};
+    };
+    // SPR Dordrecht -> Den Haag Centraal (vertrek :dep van spoor ddrTr; aankomst Den Haag spoor gvc)
+    auto sprDdrGvc = [=](double t, const char* ddrTr, int gvc) {
+        return std::vector<StopDef>{{DDRS, true, -1, t, ddrTr}, {ZWD, true, -1, t + 3, "2"}, {BRD, true, -1, t + 9, "2"}, {LMB, true, -1, t + 12, "2"},
+                                    {RTZ, true, -1, t + 16, "2"}, {BLK, true, -1, t + 19, "2"}, {RTD, true, t + 22, t + 23.5, "9"}, {SDM, true, -1, t + 28.5, "3"},
+                                    {DTC, true, -1, t + 34, "2"}, {DT, true, -1, t + 37, "2"}, {RSW, true, -1, t + 41, "3"}, {MW, true, -1, t + 44, "3"},
+                                    {GVH, true, t + 47, t + 49, "5"}, {GVC, true, t + 52, -1, gvc == 1 ? "1" : "2"}};
+    };
+    auto icLdnDdr = [=]() {
+        return std::vector<StopDef>{{LDC, true, 13, 15, "9b"}, {DVK, false, -1, -1}, {VST, false, -1, -1}, {MH, false, -1, -1}, {LAA, true, 23, 25, "5"},
+                                    {GVH, true, 28, 29, "4"}, {MW, false, -1, -1}, {RSW, false, -1, -1}, {DT, true, -1, 36, "3"}, {DTC, false, -1, -1},
+                                    {SDM, true, -1, 44, "2"}, {RTD, true, 48, 51, "7"}, {BLK, true, -1, 54, "4"}, {RTZ, false, -1, -1}, {LMB, false, -1, -1},
+                                    {BRD, false, -1, -1}, {ZWD, false, -1, -1}, {DDRS, true, 66, 67, "5"}};
+    };
+    auto icDdrLdn = [=]() {
+        // doorkomst Zwijndrecht - Rotterdam Zuid langs de perronsporen van de Sprinters (anders komt de route op het spoor
+        // van de tegenrichting en blijft daar tot voorbij Leiden)
+        return std::vector<StopDef>{{DDRS, true, 23, 24, "1"}, {ZWD, false, -1, -1, "2"}, {BRD, false, -1, -1, "2"}, {LMB, false, -1, -1, "2"},
+                                    {RTZ, false, -1, -1, "2"},
+                                    {BLK, true, -1, 35, "2"}, {RTD, true, 38, 41, "8"}, {SDM, true, -1, 46, "5"}, {DTC, false, -1, -1}, {DT, true, -1, 54, "1"},
+                                    {RSW, false, -1, -1}, {MW, false, -1, -1}, {GVH, true, 61, 62, "6"}, {LAA, true, 65, 66, "6"}, {MH, false, -1, -1},
+                                    {VST, false, -1, -1}, {DVK, false, -1, -1}, {LDC, true, 75, 77, "4b"}};
+    };
     const std::vector<StopDef> ehvNorth{{ES, false, -1, -1}, {BE, false, -1, -1}, {BX, false, -1, -1, "2"}, {VU, false, -1, -1, "1"}};
     const std::vector<StopDef> ehvSouth{{VU, false, -1, -1, "2"}, {BX, false, -1, -1, "3"}, {BE, false, -1, -1}, {ES, false, -1, -1}};
     std::vector<Def> defs = {
@@ -1093,10 +1173,16 @@ void Traffic::prepare(SignAtlas& atlas) {
         // uit Deurne via Helmond (GTFS; een halfuur eerder gerekend dan Eindhoven, zodat alle tijden positief zijn)
         {"6500", "'s-Hertogenbosch", 0, 6, HELMOND, DENBOSCH, {{HBW, true, -1, 12, "1"}, {HM, true, -1, 16, "1"}, {HTH, true, -1, 19, "1"}, {HBV, true, -1, 21, "1"},
                                                                  {CS, true, 29, 35}, {ES, true, -1, 39}, {BE, true, -1, 44}, {BX, true, -1, 51, "2"}, {VU, true, -1, 58, "1"}, {DB, true, -1, -1, "4b"}}},
-        {"1100", "Den Haag Centraal", 2, 5, EAST, TILBURG, {{CS, true, -1, 13}, {ES, false, -1, -1}, {BE, false, -1, -1}, {BX, false, -1, -1, "6"}}},
+        // IC 1100 Eindhoven - Tilburg - Breda - HSL - Rotterdam - Delft - Den Haag (GTFS november 2026)
+        // (Rotterdam spoor 12 i.p.v. 13: vanaf de HSL sluit 13 in de spoordata niet aan; doorkomst langs de Sprintersporen)
+        {"1100", "Den Haag Centraal", 2, 5, EAST, DHC, {{CS, true, -1, 13}, {ES, false, -1, -1, "1"}, {BE, false, -1, -1, "1"}, {BX, false, -1, -1, "6"}, {OW, false, -1, -1},
+                                                    {TB, true, 35, 37, "2"}, {TBUS, false, -1, -1}, {TBR, false, -1, -1}, {GZ, false, -1, -1}, {BD, true, 51, 53, "7"},
+                                                    {LMB, false, -1, -1, "2"}, {RTZ, false, -1, -1, "2"}, {BLK, false, -1, -1, "2"}, {RTD, true, 74, 79, "9"}, {SDM, false, -1, -1, "5"}, {DTC, false, -1, -1}, {DT, true, -1, 89, "1"},
+                                                    {RSW, false, -1, -1, "3"}, {MW, false, -1, -1, "3"}, {GVH, true, 96, 98, "6"}, {GVC, true, 101, -1, "3"}}},
         {"3500", "Dordrecht", 1, 6, HELMOND, DVZ, akFill(cat(cat(cat({{HM, true, -1, 1, "1"}, {HTH, false, -1, -1, "1"}, {HBV, false, -1, -1, "1"}, {CS, true, 11, 16}}, ehvNorth),
                                                                    icNorth(36, 39, 65, 71, "8")), {{ABA, true, -1, 88.5, "2"}}))},
-        {"6400", "Tilburg Universiteit", 0, 4, EAST, TILBURG, {{CS, true, -1, 21}, {ES, true, -1, 24}, {BE, true, -1, 30}, {BX, true, -1, 37, "6"}}},
+        {"6400", "Tilburg Universiteit", 0, 4, EAST, TBU, {{CS, true, -1, 21}, {ES, true, -1, 24}, {BE, true, -1, 30}, {BX, true, -1, 37, "6"}, {OW, true, -1, 44, "2"},
+                                                         {TB, true, 50, 54, "2"}, {TBUS, true, 59, -1, "3"}}},
         {"3900", "Enkhuizen", 1, 5, EAST, HRN, akFill(cat(cat(cat({{CS, true, -1, 26}}, ehvNorth), icNorth(46, 50, 76, 79)),
                                                          {{ASA, true, -1, 97.5, "1"}, {ASDC, true, 105, 108, "7a"}, {ASS, true, -1, 114.5, "3"}, {ZD, false, -1, -1}}))},
         // ---- zuidwaarts (naar Eindhoven Centraal) ----
@@ -1108,7 +1194,8 @@ void Traffic::prepare(SignAtlas& atlas) {
         {"2700", "Maastricht", 1, 3, AKM, EAST, akFill(cat(cat(cat({{AMR, true, -1, 27, "3"}, {HLO, false, -1, -1}, {CAS, true, -1, 35.5, "2"}, {ZD, true, -1, 49.5, "4"},
                                                                     {ASS, true, 55, 56, "5"}, {ASDC, true, 62, 64, "4b"}, {ASA, true, -1, 72.5, "4"}},
                                                                    icSouth(91, 94, 122, 124)), ehvSouth), {{CS, true, 144, 147}})), 0, -120},
-        {"6400", "Weert", 0, 3, TILBURG, EAST, {{BX, true, -1, 23, "7"}, {BE, true, -1, 29}, {ES, true, -1, 35}, {CS, true, -1, 47}}},
+        {"6400", "Weert", 0, 3, TBU, EAST, {{TBUS, true, -1, 34, "3"}, {TB, true, 38, 39, "1"}, {OW, true, -1, 45, "1"}, {BX, true, 52, 53, "7"}, {BE, true, -1, 59},
+                                            {ES, true, -1, 65}, {CS, true, -1, 77}}, 4, -30},
         // ---- Sprinters 's-Hertogenbosch - Utrecht (8800, kopmaken in Den Bosch) en Tiel - Utrecht (6900) ----
         {"8800", "'s-Hertogenbosch", 3, 0, UTW, DENBOSCH,
          {{UT, true, 6, 10, "21"}, {UV, true, -1, 12, "4"}, {UL, true, -1, 15, "2"}, {HT, true, 18, 19, "2"}, {HC, true, -1, 22, "2"},
@@ -1201,6 +1288,45 @@ void Traffic::prepare(SignAtlas& atlas) {
                                               {"Zwolle", true, 44, 48, "7"}}, -1, 0, 2},  // 40
         {"700", "Groningen", 1, 0, LLW, ZWN, {{"Lelystad Centrum", true, 16, 18, "4"}, {"Dronten", false, -1, -1}, {"Kampen Zuid", false, -1, -1},
                                              {"Zwolle", true, 44, 46, "6"}}, -1, 0, 1},  // 41
+        // ---- Eindhoven - Den Haag, Rotterdam - Dordrecht, Den Haag - Leiden - Schiphol (GTFS november 2026) ----
+        {"1100", "Eindhoven Centraal", 2, 1, DHC, EAST, {{GVC, true, -1, 19, "4"}, {GVH, true, 22, 23, "4"}, {MW, false, -1, -1}, {RSW, false, -1, -1},
+                                                     {DT, true, -1, 30, "3"}, {DTC, false, -1, -1}, {SDM, false, -1, -1}, {RTD, true, 40, 45, "3"},
+                                                     {BD, true, 67, 68, "4"}, {GZ, false, -1, -1}, {TBR, false, -1, -1}, {TBUS, false, -1, -1},
+                                                     {TB, true, 83, 85, "1"}, {OW, false, -1, -1}, {BX, false, -1, -1, "7"}, {BE, false, -1, -1, "4"},
+                                                     {ES, false, -1, -1, "4"}, {CS, true, 107, 110}}},  // 42
+        // Sprinters Den Haag - Rotterdam - Dordrecht (5000 en 5100, samen elk kwartier); keren op het perron waar ze aankomen
+        {"5100", "Den Haag Centraal", 3, 0, DDR, DHC, sprDdrGvc(12, "3a", 1)},  // 43
+        {"5100", "Dordrecht", 3, 0, DHC, DDR, sprGvcDdr(25, "1", "2", "5"), 43, -60},  // 44
+        {"5000", "Den Haag Centraal", 3, 0, DDR, DHC, sprDdrGvc(2, "5", 2), 44, -90},  // 45
+        {"5000", "Dordrecht", 3, 0, DHC, DDR, sprGvcDdr(5, "2", "1", "2a"), 45, -60},  // 46
+        // IC 2200 / 2300 (Amsterdam -) Leiden - Den Haag HS - Rotterdam - Dordrecht (- Roosendaal - Goes), om en om elk uur
+        {"2200", "Goes", 1, 0, LDN, DDZS, icLdnDdr(), -1, 0, 2},  // 47
+        {"2300", "Goes", 1, 0, LDN, DDZS, icLdnDdr(), -1, 0, 1},  // 48
+        {"2200", "Amsterdam Centraal", 1, 0, DDZS, LDN, icDdrLdn(), -1, 0, 2},  // 49
+        {"2300", "Amsterdam Centraal", 1, 0, DDZS, LDN, icDdrLdn(), -1, 0, 1},  // 50
+        // IC 3100 Den Haag - Leiden - Schiphol - Amsterdam Zuid (- Utrecht - Nijmegen)
+        {"3100", "Nijmegen", 5, 0, DHC, ASZ, {{GVC, true, -1, 1, "10"}, {LAA, false, -1, -1}, {MH, false, -1, -1}, {VST, false, -1, -1}, {DVK, false, -1, -1},
+                                              {LDC, true, 12, 17, "5b"}, {SSH, false, -1, -1}, {NVP, false, -1, -1}, {HFD, false, -1, -1},
+                                              {SHL, true, 33, 35, "1"}, {ASZD, true, 42, 45, "2"}}},  // 51
+        {"3100", "Den Haag Centraal", 5, 0, ASZ, DHC, {{ASZD, true, 14, 20, "3"}, {SHL, true, 27, 29, "5"}, {NVP, false, -1, -1},
+                                                       {SSH, false, -1, -1}, {LDC, true, 45, 48, "8b"}, {DVK, false, -1, -1}, {VST, false, -1, -1},
+                                                       {MH, false, -1, -1}, {LAA, false, -1, -1}, {GVC, true, 59, -1, "9"}}},  // 52
+        // IC 3200 (Arnhem - Utrecht -) Amsterdam Zuid - Schiphol - Leiden - Den Haag HS - Rotterdam: keert in Rotterdam op spoor 8
+        {"3200", "Rotterdam Centraal", 1, 0, ASZ, RTC, {{ASZD, true, 24, 27, "3"}, {SHL, true, 33, 35, "5"}, {NVP, false, -1, -1},
+                                                        {SSH, false, -1, -1}, {LDC, true, 52, 54, "8b"}, {DVK, false, -1, -1}, {VST, false, -1, -1},
+                                                        {MH, false, -1, -1}, {LAA, true, -1, 64, "5"}, {GVH, true, 66, 68, "4"}, {MW, false, -1, -1},
+                                                        {RSW, false, -1, -1}, {DT, true, -1, 74, "3"}, {DTC, false, -1, -1}, {SDM, true, -1, 82, "1"},
+                                                        {RTD, true, 87, -1, "8"}}},  // 53
+        {"3200", "Arnhem Centraal", 1, 0, RTC, ASZ, {{RTD, true, -1, 3, "8"}, {SDM, true, -1, 8, "5"}, {DTC, false, -1, -1}, {DT, true, -1, 15, "1"},
+                                                     {RSW, false, -1, -1}, {MW, false, -1, -1}, {GVH, true, 22, 24, "6"}, {LAA, true, -1, 27, "6"},
+                                                     {MH, false, -1, -1}, {VST, false, -1, -1}, {DVK, false, -1, -1}, {LDC, true, 36, 38, "5b"},
+                                                     {SSH, false, -1, -1}, {NVP, false, -1, -1}, {HFD, false, -1, -1}, {SHL, true, 53, 56, "1"},
+                                                     {ASZD, true, 62, 66, "2"}}, 53, -90},  // 54
+        // SPR 4200 Den Haag - Leiden (- Haarlem): keert in Den Haag op spoor 12
+        {"4200", "Den Haag Centraal", 3, 0, LDN, DHC, {{LDC, true, 10, 16, "9a"}, {DVK, true, -1, 20, "1"}, {VST, true, -1, 23, "1"}, {MH, true, -1, 28, "1"},
+                                                       {LAA, true, -1, 31, "3"}, {GVC, true, 34, -1, "12"}}},  // 55
+        {"4200", "Haarlem", 3, 0, DHC, LDN, {{GVC, true, -1, 25, "12"}, {LAA, true, -1, 28, "4"}, {MH, true, -1, 31, "4"}, {VST, true, -1, 36, "4"},
+                                             {DVK, true, -1, 39, "4"}, {LDC, true, 43, 50, "4a"}}, 55, -30},  // 56
     };
     for (size_t k = 0; k < defs.size(); k++)  // controle op de vaste indexen hierboven (linkFrom)
         if (std::string(defs[k].number) == "8500" && (int)k != (defs[k].exit == KPN ? 34 : 35)) printf("LET OP: SPR 8500 staat op index %zu\n", k);
@@ -1210,6 +1336,8 @@ void Traffic::prepare(SignAtlas& atlas) {
     for (const char* n : {HBV, HTH, HM, HBW}) nameIndex(n);
     for (const char* n : {"Zwolle Stadshagen", "Kampen", "Kampen Zuid", "Dronten", "Lelystad Centrum"}) nameIndex(n);
     for (const char* n : LINE_AK) nameIndex(n);
+    for (const char* n : {OW, TB, TBUS, TBR, GZ, BD, RTD, BLK, RTZ, LMB, BRD, ZWD, DDRS, SDM, DTC, DT, RSW, MW, GVH, GVC, LAA, MH, VST, DVK, LDC, SSH, NVP,
+                          HFD, SHL, ASZD}) nameIndex(n);
     for (const Def& d : defs) nameIndex(d.dest);
     for (auto& sk : stock_) { sk->applyTsCab(); sk->build(atlas, names_); sk->applyTsSeats(); }
     defs_ = std::move(defs);
@@ -1260,7 +1388,9 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
         auto akOrder = [](End e) {
             switch (e) { case UTO: return 0; case BKL: return 2; case BKW: return 3; case DVZ: return 4; case ASD: return 5; case HLM: return 6;
                          case HRN: return 7; case BVW: return 8; case UITG: return 9; case AKM: return 10; case AKN: return 11;
-                         case ZWOLLE: return 20; case KPN: return 21; case LLW: return 30; case LLS: return 31; case ZWN: return 40; default: return -1; }  // Kamperlijn: "noord" = richting Kampen
+                         case ZWOLLE: return 20; case KPN: return 21; case LLW: return 30; case LLS: return 31; case ZWN: return 40;
+                         case TBU: return 50; case DDZS: return 51; case DDR: return 52; case RTC: return 53; case DHC: return 54; case LDN: return 55;
+                         case ASZ: return 56; default: return -1; }  // Kamperlijn: "noord" = richting Kampen
         };
         if (akEnd(d.origin) || akEnd(d.exit)) p->north = akOrder(d.exit) > akOrder(d.origin);
         else if (zwEnd(d.origin) || zwEnd(d.exit)) p->north = d.exit == ZWOLLE || d.exit == ZWN || d.exit == AMFE;  // richting Zwolle
@@ -1274,6 +1404,10 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
         for (size_t di = 0; di < defs.size(); di++) {
             if (jobs[di].level != lvl) continue;
             const Def& d = defs[di];
+            if (const char* only = getenv("OV_ONLYSERIES")) {  // test: alleen deze series (komma's), bijv. "5100,5000"
+                std::string o = std::string(",") + only + ",";
+                if (o.find(std::string(",") + d.number + ",") == std::string::npos) { jobs[di].skipped = true; continue; }
+            }
             if (lvl > 0) {
                 const Job& src = jobs[d.linkFrom];
                 if (!src.ok) { jobs[di].skipped = true; continue; }  // aansluitende rit ontbreekt
@@ -1357,7 +1491,7 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
                     for (size_t q = 0; q < h.size();) {
                         size_t e = q;
                         while (e + 1 < h.size() && h[e + 1] - h[e] < 30) e++;
-                        if (h[e] - h[q] >= 10) out.push_back({std::max(0, h[q] - 15), std::min(n - 1, h[e] + 15)});
+                        if (h[e] - h[q] >= 10) out.push_back({std::max(0, h[q] - 50), std::min(n - 1, h[e] + 50)});  // ruime marge: bij een aansluiting liggen de sporen ook vlak voor het splitsen nog binnen de vrije ruimte
                         q = e + 1;
                     }
                 };
@@ -1384,7 +1518,15 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
         c = m;
         if (!c.empty()) {
             std::string t = "   gedeeld met tegenrichting (alles-of-niets):";
-            for (auto& r : c) t += " " + std::to_string((int)(r.first * SAMPLE)) + "-" + std::to_string((int)(r.second * SAMPLE));
+            for (auto& r : c) {
+                t += " " + std::to_string((int)(r.first * SAMPLE)) + "-" + std::to_string((int)(r.second * SAMPLE));
+                if (verbose && r.first < (int)p->samples.size() && r.second < (int)p->samples.size()) {  // RD-coordinaten van begin en eind
+                    const Vec3 &a = p->samples[r.first], &b = p->samples[r.second];
+                    char cb[96];
+                    snprintf(cb, sizeof cb, "[RD %.0f,%.0f..%.0f,%.0f]", rdX(a.x), rdY(a.z), rdX(b.x), rdY(b.z));
+                    t += cb;
+                }
+            }
             p->info += t + "\n";
         }
     }
@@ -1418,7 +1560,7 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
         s.entrySpeed = p.entrySpeed;
         s.zones = p.zones;
         s.stops = p.stops;
-        s.lineMax = LINE_MAX;
+        s.lineMax = p.lineMax;
         for (StopTime& t : s.stops) { t.arr += o.base; t.dep += o.base; }
         s.destIdx = nameIndex(p.dest);
         for (const StopTime& t : s.stops) s.stopIdx.push_back(nameIndex(t.station));
@@ -1860,7 +2002,7 @@ std::string Traffic::trainsInfo() const {
 // de perrons, de sporen in de stations en de serietabel; TIMETABLE_VERSION ophogen als de routeberekening zelf verandert.
 namespace {
 const uint32_t TT_MAGIC = 0x3154544F;  // "OTT1"
-const uint32_t TIMETABLE_VERSION = 4;  // 2: DDZ (materieel 6) op de IC 3000; 3: SPR 8500 Zwolle - Kampen; 4: Hanzelijn (SPR 9000, IC 700/800)
+const uint32_t TIMETABLE_VERSION = 5;  // 5: Eindhoven - Den Haag, Rotterdam, Schiphol; 2: DDZ (materieel 6) op de IC 3000; 3: SPR 8500 Zwolle - Kampen; 4: Hanzelijn (SPR 9000, IC 700/800)
 struct Hasher {
     uint64_t h = 1469598103934665603ull;
     void bytes(const void* p, size_t n) {
@@ -1959,6 +2101,7 @@ bool Traffic::saveCache(const std::string& file, uint64_t key) const {
         for (const SpeedZone& z : p.zones) { o.f32(z.d0); o.f32(z.d1); o.f32(z.v); }
         o.f64(p.entryRel);
         o.f32(p.entrySpeed);
+        o.f32(p.lineMax);
         o.v3(p.terminal);
         o.v3(p.linkTerminal);
         o.str(p.info);
@@ -2033,6 +2176,7 @@ bool Traffic::loadCache(const std::string& file, uint64_t key) {
         for (SpeedZone& z : p->zones) { z.d0 = in.f32(); z.d1 = in.f32(); z.v = in.f32(); }
         p->entryRel = in.f64();
         p->entrySpeed = in.f32();
+        p->lineMax = in.f32();
         p->terminal = in.v3();
         p->linkTerminal = in.v3();
         p->info = in.str();
