@@ -28,7 +28,7 @@ std::string frag(const std::string& f) { return DIR + f; }
 
 // "de Intercity naar Alkmaar"
 void trainName(std::vector<std::string>& p, const std::string& product, const std::string& dest) {
-    p.push_back(frag(product == "Intercity" ? "de_intercity_naar" : "de_sprinter_naar"));
+    p.push_back(frag(product == "Intercity" ? "de_intercity_naar" : product == "Stoptrein" ? "de_stoptrein_naar" : "de_sprinter_naar"));
     p.push_back(st(dest));
 }
 // "Deze trein stopt in A, B en C"
@@ -68,7 +68,7 @@ void Omroep::update(float dt, const Traffic& traffic, const World& world, const 
             std::vector<std::string> p;
             bool gong = true;  // na het welkom geen tweede gong
             if (!welcomed_) {
-                p.push_back(frag(s.product() == "Intercity" ? "welkom_intercity" : "welkom_sprinter"));
+                p.push_back(frag(s.product() == "Intercity" ? "welkom_intercity" : s.product() == "Stoptrein" ? "welkom_stoptrein" : "welkom_sprinter"));
                 p.push_back(st(s.dest));
                 welcomed_ = true;
                 train.sayParts(p, true, 12.0f);

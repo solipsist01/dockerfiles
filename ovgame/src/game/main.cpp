@@ -1491,7 +1491,25 @@ int main(int argc, char** argv) {
                     else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), c.index == 1);
                 }
                 if (wf) fprintf(wf, "neergezet: %d %s\n", (int)(v != nullptr), err.c_str());
-                if (v) {
+                if (v && getenv("OV_SPAWNLOOK")) {
+                    // test: van buiten bekijken (OV_SPAWNLOOK="rijtuig,afstand,langs,hoogte"), niet instappen
+                    int car = 0; float dist = 14, along = 0, hgt = 1.7f;
+                    sscanf(getenv("OV_SPAWNLOOK"), "%d,%f,%f,%f", &car, &dist, &along, &hgt);
+                    car = std::max(0, std::min(v->carCount() - 1, car));
+                    spawner.cancel();
+                    if (c.kind == 0 && !((Train*)v)->stock().tsModel.empty()) tsModel(((Train*)v)->stock().tsModel)->loadNow();
+                    for (float t = 0; t < 2; t += 0.05f) simulate(0.05f, fake);
+                    CarPose cp = v->carPose(car);
+                    Vec3 fw(std::sin(cp.h), 0, std::cos(cp.h)), sd(fw.z, 0, -fw.x);
+                    Vec3 ctr(cp.x, cp.y + 1.8f, cp.z);
+                    player.pos = ctr + sd * dist + fw * along;
+                    player.pos.y = cp.y + hgt - 1.7f;
+                    player.fly = true;
+                    Vec3 to = ctr - player.eye();
+                    player.yaw = std::atan2(to.x, -to.z);
+                    player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
+                    if (wf) fprintf(wf, "bekijken: rijtuig %d van %d, lengte %.1f m\n", car, v->carCount(), traffic.stockLength(c.index));
+                } else if (v) {
                     float ex, ey, ez;
                     v->driverEye(ex, ey, ez);
                     int dc = v->driverCar();
@@ -1735,7 +1753,7 @@ int main(int argc, char** argv) {
             for (int pass = 0; pass < 2 && pick < 0; pass++)
                 for (size_t k = 0; k < traffic.trains().size(); k++) {
                     const Train* t = traffic.trains()[k];
-                    if (t->stock().typeName != tvType || (pass == 0 && !t->stopped())) continue;
+                    if ((t->stock().typeName != tvType && t->stock().tsModel != tvType) || (pass == 0 && !t->stopped())) continue;  // type of TS-model (bijv. flirt_arriva)
                     pick = (int)k;
                     break;
                 }
@@ -1855,8 +1873,8 @@ int main(int argc, char** argv) {
                 simulate(0.05f, fake);
                 if (!alive()) {  // trein klaar en weggehaald: een andere van hetzelfde type die stilstaat
                     t = nullptr;
-                    for (Train* q : traffic.trains()) if (q->stock().typeName == tvType && q->stopped()) { t = q; break; }
-                    if (!t) for (Train* q : traffic.trains()) if (q->stock().typeName == tvType) { t = q; break; }
+                    for (Train* q : traffic.trains()) if ((q->stock().typeName == tvType || q->stock().tsModel == tvType) && q->stopped()) { t = q; break; }
+                    if (!t) for (Train* q : traffic.trains()) if (q->stock().typeName == tvType || q->stock().tsModel == tvType) { t = q; break; }
                     if (!t) break;
                     car = std::min(car, t->carCount() - 1);
                     if (!t->stock().tsModel.empty()) tsModel(t->stock().tsModel)->loadNow();

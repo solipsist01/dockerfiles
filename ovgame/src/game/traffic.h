@@ -93,9 +93,11 @@ public:
     // en Amsterdam Zuid (DVZ).
     enum End { EAST, NORTH, TILBURG, DENBOSCH, UTN, UTW, TIEL, UTC, ZWOLLE, ZWN, AMFE, HELMOND,
                AKM, AKN, UTO, BKW, BKL, HLM, HRN, BVW, UITG, ASD, DVZ, KPN, LLS, LLW,
-               DHC, DDR, TBU, RTC, ASZ, LDN, DDZS };  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
+               DHC, DDR, TBU, RTC, ASZ, LDN, DDZS,
+               VENLO, DEURNE, WEERT, NIJMEGEN, VENRAY, ROERMOND, SITTARD, HEERLEN, SMS, HVK, LKR, AAC };  // Limburg: keren in Venlo .. Heerlen; uitlopers richting Maastricht (Sittard-zuid), Valkenburg, Kerkrade en Aken  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
     static bool isTerm(End e) { return e == DENBOSCH || e == UTC || e == ZWOLLE || e == AKM || e == BKL || e == UITG || e == ASD || e == KPN || e == LLS ||
-                                       e == DHC || e == DDR || e == TBU || e == RTC; }  // keren op een perron (kopmaken)
+                                       e == DHC || e == DDR || e == TBU || e == RTC ||
+                                       (e >= VENLO && e <= HEERLEN); }  // keren op een perron (kopmaken)
     static bool akEnd(End e) { return e >= AKM; }
     static inline bool verbose = false;  // extra diagnose (rijstroken per 500 m) voor --dumprail/--trafficlog  // hoort bij de lijn naar Alkmaar
     static bool kpEnd(End e) { return e == KPN; }

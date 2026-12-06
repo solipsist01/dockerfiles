@@ -274,6 +274,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
                     R r{hh(key * 2654435761u + 5)};
                     for (int ci = 0; ci < t->carCount(); ci++) {
                         CarPose cp = t->poseAtStop(si, ci);
+                        if (!rs.hasDoors(ci)) continue;
                         for (int k = 0; k < 2; k++) {
                             int n = poisson(0.55f * busy, r);
                             float dz = rs.doorZ[ci][k];
@@ -305,7 +306,7 @@ void TrainPeople::update(float dt, const std::vector<Train*>& trains, double clo
                 if (dist < 160) {
                     R r{hh(key * 40503u + 11)};
                     for (int ci = 0; ci < t->carCount(); ci++)
-                        for (int k = 0; k < 2; k++) {
+                        for (int k = 0; k < 2 && rs.hasDoors(ci); k++) {
                             float dz = rs.doorZ[ci][k];
                             std::vector<int> cand;
                             for (size_t s = 0; s < rs.seats.size(); s++)

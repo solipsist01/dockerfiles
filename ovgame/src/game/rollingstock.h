@@ -6,6 +6,7 @@
 // Lokale assen per rijtuig zoals in vehicle.h: +z = voorkant, y = 0 op spoorhoogte. Rijtuig 0 rijdt voorop
 // (cabine aan +z), het laatste rijtuig heeft de cabine aan -z (wordt gedraaid getekend).
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 #include "../engine/renderer.h"
@@ -76,6 +77,9 @@ public:
         for (float l : len) t += l;
         return t;
     }
+    // rijtuig zonder deuren (aandrijfmodule van de GTW): doorZ ligt dan ver buiten de bak (NO_DOOR)
+    static constexpr float NO_DOOR = 999.0f;
+    bool hasDoors(int car) const { return car >= 0 && car < (int)doorZ.size() && std::fabs(doorZ[car][0]) < NO_DOOR / 2; }
     bool inDoorway(int car, float lz) const {
         for (float dz : doorZ[car])
             if (std::fabs(lz - dz) < doorW / 2 - 0.25f) return true;

@@ -309,6 +309,7 @@ void Boards::drawRide(World& world, const Train& ride) {
         CarPose p = ride.carPose(car);
         Vec3 fw(std::sin(p.h), 0, std::cos(p.h)), base(p.x, p.y + rs.screenY, p.z);
         for (float dz : rs.doorZ[car])
+            if (rs.hasDoors(car))
             for (int face = -1; face <= 1; face += 2) {
                 Vec3 n = fw * (float)face, r = normalize(cross(Vec3(0, 1, 0), n));
                 Vec3 c = base + fw * dz + n * 0.03f, hx = r * (W / 2), hy(0, H / 2, 0);

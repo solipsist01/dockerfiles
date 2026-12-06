@@ -258,7 +258,7 @@ void Train::doorButtons(std::vector<DoorButton>& out) const {
     if (std::fabs(v_) > 0.05f || door_.empty()) return;  // alleen als de trein stilstaat
     for (int c = 0; c < rs_->cars; c++)
         for (int k = 0; k < 2; k++) {
-            if (k == 1 && std::fabs(rs_->doorZ[c][0] - rs_->doorZ[c][1]) < 0.1f) continue;
+            if (!rs_->hasDoors(c) || (k == 1 && std::fabs(rs_->doorZ[c][0] - rs_->doorZ[c][1]) < 0.1f)) continue;
             out.push_back({c, k, doorButton(c, k), released_, doorValue(c, k) > 0.3f || doorWant_[c * 2 + k] != 0});
         }
 }
@@ -660,7 +660,7 @@ void Train::addCollision(Collision& col) const {
         for (int side = -1; side <= 1; side += 2) {
             // per deur: alleen een opening waar die deur echt open staat
             bool openK[2];
-            for (int k = 0; k < 2; k++) openK[k] = side == doorSide_ && doorValue(i, k) > 0.8f;
+            for (int k = 0; k < 2; k++) openK[k] = side == doorSide_ && rs.hasDoors(i) && doorValue(i, k) > 0.8f;
             std::vector<float> cuts{-L / 2, L / 2};
             for (int k = 0; k < 2; k++)
                 if (openK[k]) { float dz = rs.doorZ[i][k]; cuts.push_back(dz - rs.doorW / 2 + 0.1f); cuts.push_back(dz + rs.doorW / 2 - 0.1f); }
@@ -872,7 +872,7 @@ void Train::drawButtons(World& world, Vec3 cam) const {
         CarPose cp = carPose(car);
         if (std::hypot(cp.x - cam.x, cp.z - cam.z) > rs_->len[car] / 2 + 12.0f) continue;
         for (int k = 0; k < 2; k++) {
-            if (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) continue;
+            if (!rs_->hasDoors(car) || (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f)) continue;
             for (int side = -1; side <= 1; side += 2) {
                 Vec3 nl, b = insideButton(car, k, side, &nl);
                 bool lit = released_ && side == doorSide_;
@@ -926,7 +926,7 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
     // deurknop binnen naast elke deur, aan beide kanten
     for (int car = 0; car < rs_->cars; car++)
         for (int k = 0; k < 2; k++) {
-            if (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f) continue;
+            if (!rs_->hasDoors(car) || (k == 1 && std::fabs(rs_->doorZ[car][0] - rs_->doorZ[car][1]) < 0.1f)) continue;
             bool open = doorValue(car, k) > 0.3f || doorWant_[car * 2 + k];
             for (int side = -1; side <= 1; side += 2) {
                 std::string lab = !released_ ? "Deurknop: de deuren zijn niet vrijgegeven"

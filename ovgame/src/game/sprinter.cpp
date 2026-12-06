@@ -7,6 +7,7 @@
 #include <cmath>
 #include "../engine/meshbuilder.h"
 #include "cabin.h"
+#include "tsmodel.h"
 
 using namespace WorldFormat;
 
@@ -348,8 +349,10 @@ float cabNoseHalf(float y) { (void)y; return 0.92f; }
 class SprinterStock : public RollingStock {
 public:
     explicit SprinterStock(const SprinterSpec* s);
-    float floorAt(int car, float lz) const override { (void)car; (void)lz; return S_.floorY; }
+    float floorAt(int car, float lz) const override { return S_.walkGrid ? floorAt3(car, 0, lz, S_.floorY) : S_.floorY; }
     bool walkable(int car, float lx, float lz) const override;
+    float floorAt3(int car, float lx, float lz, float curY) const override;
+    bool walkable3(int car, float lx, float lz, float curY) const override;
     void build(SignAtlas& atlas, const std::vector<std::string>& names) override;
     void drawOpaque(World& world, const StockDraw& s) const override;
     void drawGlass(World& world, const StockDraw& s) const override;
@@ -417,7 +420,7 @@ SprinterStock::SprinterStock(const SprinterSpec* s) : S_(*s) {
         len.push_back(S_.cars[i].len);
         std::array<float, 2> dz{0, 0};
         const auto& d = S_.cars[i].doors;
-        dz[0] = d.empty() ? 0 : d[0];
+        dz[0] = d.empty() ? NO_DOOR : d[0];  // geen deuren (aandrijfmodule GTW)
         dz[1] = d.size() > 1 ? d[1] : dz[0];
         if (cabSign(i) < 0) dz = {-dz[1], -dz[0]};
         doorZ.push_back(dz);
@@ -435,6 +438,35 @@ SprinterStock::SprinterStock(const SprinterSpec* s) : S_(*s) {
     cab.leverX = 0.36f;
     cab.leverY = cab.floorY + 0.72f;
     cab.leverZ = cab.deskZ + 0.14f;
+}
+
+// ---------- lopen: gemeten loopvloer uit het TS-model (GTW, Arriva-FLIRT; tools/ts/walkgrid.py) ----------
+float SprinterStock::floorAt3(int car, float lx, float lz, float curY) const {
+    if (!S_.walkGrid) return S_.floorY;
+    int cs = cabSign(car);
+    float x = cs < 0 ? -lx : lx, z = cs < 0 ? -lz : lz;
+    TsModel* tm = tsModel.empty() ? nullptr : ::tsModel(tsModel);
+    float ty;
+    if (tm && tm->hasWalk(car)) {
+        if (tm->walkFloor(car, x, z, curY, ty)) return ty;
+        for (float r = 0.1f; r <= 0.6f; r += 0.1f)   // net ingestapt of tegen een wand: dichtstbijzijnde vloer
+            for (float dx : {0.0f, -r, r})
+                for (float dz : {0.0f, -r, r})
+                    if (tm->walkFloor(car, x + dx, z + dz, curY, ty, 100.0f)) return ty;
+    }
+    return S_.floorY;
+}
+
+bool SprinterStock::walkable3(int car, float lx, float lz, float curY) const {
+    if (!S_.walkGrid) return walkable(car, lx, lz);
+    int cs = cabSign(car);
+    float x = cs < 0 ? -lx : lx, z = cs < 0 ? -lz : lz;
+    if (std::fabs(z) > len[car] / 2 - 0.25f) return std::fabs(x) < 0.55f;  // overgang naar het volgende rijtuig
+    if (cs && z > S_.cabWall - 0.05f) return false;                        // cabine
+    TsModel* tm = tsModel.empty() ? nullptr : ::tsModel(tsModel);
+    float ty;
+    if (tm && tm->hasWalk(car)) return std::fabs(x) < halfW - 0.22f && tm->walkFloor(car, x, z, curY, ty);
+    return walkable(car, lx, lz);
 }
 
 bool SprinterStock::walkable(int car, float lx, float lz) const {
@@ -1016,7 +1048,105 @@ const SprinterSpec& icmSpec() {
     return s;
 }
 
+// ================================ Arriva Limburg ================================
+// Wit met een blauwe onderkant en de rode Limburgse leeuw (die zit in de textures van het TS-model; de eigen vorm hieronder
+// is alleen de reserve als het model nog niet geladen is).
+namespace {
+const Vec3 ARR_WHITE = rgb(238, 240, 242), ARR_BLUE = rgb(20, 66, 150), ARR_ROOF = rgb(150, 154, 160), ARR_SKIRT = rgb(58, 62, 70);
+Vec3 arrivaSide(const SprinterSpec::Car& car, float z, float y, float& mat) {
+    (void)car; (void)z;
+    mat = MAT_PAINT;
+    if (y < 0.30f) return ARR_SKIRT;
+    if (y < 1.05f) return ARR_BLUE;
+    if (y > 3.30f) return ARR_ROOF;
+    return ARR_WHITE;
+}
+Vec3 arrivaFront(float y, float a, float s, float& mat) {
+    (void)s;
+    mat = MAT_PAINT;
+    if (y > 1.95f && y < 3.15f && a < 0.95f) { mat = MAT_GLASS; return Vec3(0.03f, 0.035f, 0.04f); }
+    if (y < 0.30f) return ARR_SKIRT;
+    if (y < 1.05f) return ARR_BLUE;
+    return ARR_WHITE;
+}
+std::vector<std::pair<float, float>> winRow(float z0, float z1, float w, float pitch) {
+    int n = std::max(1, (int)((z1 - z0 - w) / pitch) + 1);
+    float span = (n - 1) * pitch + w, a = (z0 + z1 - span) / 2;
+    std::vector<std::pair<float, float>> o;
+    for (int k = 0; k < n; k++) o.push_back({a + k * pitch, a + k * pitch + w});
+    return o;
+}
+void arrivaCommon(SprinterSpec& p) {
+    p.product = "Stoptrein";  // zo heten de Arriva-treinen in de reisinformatie
+    p.walkGrid = true;
+    p.noseLen = 2.4f; p.noseExp = 2.4f;
+    const float nf[][2] = {{0.30f, 2.10f}, {1.00f, 2.20f}, {1.80f, 2.05f}, {2.40f, 1.60f}, {3.00f, 0.90f}, {3.40f, 0.40f}, {3.70f, 0.0f}};
+    for (auto& q : nf) p.noseF.push_back({q[0], q[1]});
+    p.wsY0 = 1.95f; p.wsY1 = 3.15f; p.wsA0 = 0.95f; p.wsA1 = 0.80f;
+    p.lampY = 1.20f; p.lampX = 0.85f; p.displayY = 3.25f;
+    p.side = arrivaSide; p.front = arrivaFront;
+    p.bandYs = {0.30f, 1.05f, 3.30f};
+    p.doorC = ARR_BLUE; p.doorFrame = Vec3(0.20f, 0.21f, 0.23f);
+    p.seat2 = Vec3(0.12f, 0.24f, 0.55f); p.seat1 = Vec3(0.60f, 0.12f, 0.16f);
+    p.wall = Vec3(0.88f, 0.88f, 0.86f); p.floorC = Vec3(0.26f, 0.27f, 0.30f); p.ceilC = Vec3(0.94f, 0.94f, 0.93f);
+}
+}  // namespace
+
+// Stadler GTW 2/8 'Spurt' van Arriva Limburg: ABk1 - aandrijfmodule - B - Bk1 (TS-model gtw). Lage vloer 0,85 m, verhoogd
+// 0,98 m naar de cabine, gang door de aandrijfmodule 1,08 m (gemeten in het model: walk.bin). Breedte 2,94 m.
+const SprinterSpec& gtwSpec() {
+    static SprinterSpec s = [] {
+        SprinterSpec p;
+        p.typeName = "GTW";
+        p.soundSet = "gtw";  // opnames uit het TS-pakket (elektrische GTW)
+        p.tsModel = "gtw";
+        const float prof[][2] = {{1.36f, 0.25f}, {1.47f, 0.60f}, {1.47f, 2.95f}, {1.42f, 3.30f}, {1.20f, 3.62f}, {0.70f, 3.80f}, {0.0f, 3.86f}};
+        for (auto& q : prof) { p.py.push_back(q[1]); p.px.push_back(q[0]); }
+        p.floorY = 0.85f; p.ceilY = 0.85f + 2.25f; p.bodyBottom = 0.25f; p.doorW = 1.30f; p.doorTop = 0.85f + 2.0f; p.gap = 0.60f;
+        p.winY0 = 0.85f + 0.80f; p.winY1 = 0.85f + 1.95f; p.winR = 0.12f;
+        p.vmax = 38.9f; p.acc = 1.0f; p.dec = 0.9f;  // 140 km/u
+        arrivaCommon(p);
+        const float LE = 17.74f, LM = 3.62f, LB = 14.48f;
+        SprinterSpec::Car cab{LE, true, {1.0f}, winRow(-LE / 2 + 1.0f, LE / 2 - 3.6f, 1.5f, 1.9f)};
+        SprinterSpec::Car mod{LM, false, {}, {}};
+        SprinterSpec::Car mid{LB, false, {2.65f}, winRow(-LB / 2 + 1.0f, LB / 2 - 1.0f, 1.5f, 1.9f)};
+        p.cars = {cab, mod, mid, cab};
+        p.cabWall = LE / 2 - 3.6f;
+        p.firstEnd = 2.0f;
+        p.pantoCar = 1;
+        return p;
+    }();
+    return s;
+}
+
+// Stadler FLIRT 3 van Arriva Limburg (2-delig, A - B; TS-model flirt_arriva). Lage vloer 0,80 m, hoge vloer 1,12 / 1,27 m
+// naar de cabine (gemeten: walk.bin). Breedte 2,82 m.
+const SprinterSpec& flirtArrivaSpec() {
+    static SprinterSpec s = [] {
+        SprinterSpec p;
+        p.typeName = "FLIRT";
+        p.soundSet = "flirt";  // zelfde treintype als de NS-FLIRT
+        p.tsModel = "flirt_arriva";
+        const float prof[][2] = {{1.30f, 0.25f}, {1.41f, 0.60f}, {1.41f, 2.95f}, {1.36f, 3.35f}, {1.15f, 3.80f}, {0.70f, 4.05f}, {0.0f, 4.12f}};
+        for (auto& q : prof) { p.py.push_back(q[1]); p.px.push_back(q[0]); }
+        p.floorY = 0.80f; p.ceilY = 0.80f + 2.30f; p.bodyBottom = 0.25f; p.doorW = 1.30f; p.doorTop = 0.80f + 2.0f; p.gap = 0.60f;
+        p.winY0 = 0.80f + 0.85f; p.winY1 = 0.80f + 2.0f; p.winR = 0.12f;
+        p.vmax = 44.4f; p.acc = 1.2f; p.dec = 0.9f;  // 160 km/u
+        arrivaCommon(p);
+        const float L = 22.24f;
+        SprinterSpec::Car cab{L, true, {-6.2f, 1.0f}, winRow(-L / 2 + 1.0f, L / 2 - 4.0f, 1.5f, 1.9f)};
+        p.cars = {cab, cab};
+        p.cabWall = L / 2 - 5.6f;
+        p.firstEnd = 2.0f;
+        p.pantoCar = 0;
+        return p;
+    }();
+    return s;
+}
+
 RollingStock* makeSprinter(const SprinterSpec* spec) { return new SprinterStock(spec); }
 RollingStock* makeIcm() { return makeSprinter(&icmSpec()); }
 RollingStock* makeSng() { return makeSprinter(&sngSpec()); }
 RollingStock* makeSlt() { return makeSprinter(&sltSpec()); }
+RollingStock* makeGtw() { return makeSprinter(&gtwSpec()); }
+RollingStock* makeFlirtArriva() { return makeSprinter(&flirtArrivaSpec()); }

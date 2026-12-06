@@ -13,6 +13,7 @@ struct SprinterSpec {
     bool jacobs = true;                     // Jacobs-draaistellen tussen de rijtuigen; anders twee per rijtuig
     float cabFloor = 0;                     // cabinevloer (0 = vloer + 0,40; ICM: hoog boven de doorloop)
     bool steps = false;                     // hoge vloer: opstap onder de deur
+    bool walkGrid = false;                  // vloer en beloopbaarheid uit het TS-model (walk.bin, tools/ts/walkgrid.py)
     // dwarsprofiel (halve breedte als functie van de hoogte boven de spoorstaaf), van onderkant schort tot dakmidden
     std::vector<float> py, px;
     float floorY, ceilY, bodyBottom, doorW, doorTop, gap;
@@ -43,3 +44,7 @@ RollingStock* makeSng();
 RollingStock* makeSlt();
 const SprinterSpec& icmSpec();
 RollingStock* makeIcm();
+const SprinterSpec& gtwSpec();
+RollingStock* makeGtw();
+const SprinterSpec& flirtArrivaSpec();
+RollingStock* makeFlirtArriva();
