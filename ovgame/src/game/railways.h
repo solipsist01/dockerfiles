@@ -35,8 +35,10 @@ public:
     // anders het meest rechtse). count = aantal gevonden sporen.
     bool rankedTrack(Vec3 p, Vec3 dir, float radius, int rank, Vec3& out, int* count = nullptr) const;
     // Route langs punten; required[k] = false: punt overslaan als het een omweg zou geven (of onbereikbaar is).
+    // cutBack: ook terugzoeken als de zoektocht naar een verplicht punt op de omweggrens afbreekt (in een groot spoornet
+    // gebeurt dat eerder dan dat het net op is); verandert routes, dus alleen als laatste poging gebruiken
     bool routeSmart(const std::vector<Vec3>& pts, const std::vector<bool>& required, float dx, float dz, TrackPath& out,
-                    float extend = 150.0f) const;
+                    float extend = 150.0f, bool cutBack = false) const;
 
     // Alle punten verplicht: index van het eerste punt dat niet bereikbaar is (0 = alles bereikbaar). Zelfde uitkomst als
     // routeSmart op steeds langere beginstukken, maar in één doorloop.

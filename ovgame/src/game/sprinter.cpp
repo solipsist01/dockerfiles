@@ -1144,9 +1144,61 @@ const SprinterSpec& flirtArrivaSpec() {
     return s;
 }
 
+// Stadler FLIRT 3 van Keolis (Blauwnet, Overijssel; 4-delig 7400, A - C - D - B; TS-model flirt_keolis). Per rijtuig een
+// deur per zijde (gemeten in het model: tslayout.h); in de reisinformatie een Sprinter. Blauw (de eigen vorm is alleen de
+// reserve als het model nog niet geladen is).
+namespace {
+const Vec3 KEO_BLUE = rgb(0, 51, 120), KEO_LIGHT = rgb(0, 150, 214), KEO_ROOF = rgb(150, 154, 160), KEO_SKIRT = rgb(40, 44, 52);
+Vec3 keolisSide(const SprinterSpec::Car& car, float z, float y, float& mat) {
+    (void)car; (void)z;
+    mat = MAT_PAINT;
+    if (y < 0.30f) return KEO_SKIRT;
+    if (y < 1.05f) return KEO_LIGHT;
+    if (y > 3.30f) return KEO_ROOF;
+    return KEO_BLUE;
+}
+Vec3 keolisFront(float y, float a, float s, float& mat) {
+    (void)s;
+    mat = MAT_PAINT;
+    if (y > 1.95f && y < 3.15f && a < 0.95f) { mat = MAT_GLASS; return Vec3(0.03f, 0.035f, 0.04f); }
+    if (y < 0.30f) return KEO_SKIRT;
+    if (y < 1.05f) return KEO_LIGHT;
+    return KEO_BLUE;
+}
+}  // namespace
+const SprinterSpec& flirtKeolisSpec() {
+    static SprinterSpec s = [] {
+        SprinterSpec p;
+        p.typeName = "FLIRT";
+        p.soundSet = "flirt";  // zelfde treintype als de NS-FLIRT
+        p.tsModel = "flirt_keolis";
+        const float prof[][2] = {{1.30f, 0.25f}, {1.41f, 0.60f}, {1.41f, 2.95f}, {1.36f, 3.35f}, {1.15f, 3.80f}, {0.70f, 4.05f}, {0.0f, 4.12f}};
+        for (auto& q : prof) { p.py.push_back(q[1]); p.px.push_back(q[0]); }
+        p.floorY = 0.80f; p.ceilY = 0.80f + 2.30f; p.bodyBottom = 0.25f; p.doorW = 1.30f; p.doorTop = 0.80f + 2.0f; p.gap = 0.60f;
+        p.winY0 = 0.80f + 0.85f; p.winY1 = 0.80f + 2.0f; p.winR = 0.12f;
+        p.vmax = 44.4f; p.acc = 1.2f; p.dec = 0.9f;  // 160 km/u
+        arrivaCommon(p);
+        p.product = "Sprinter";  // Keolis-treinen heten in de reisinformatie Sprinter
+        p.side = keolisSide; p.front = keolisFront;
+        p.doorC = KEO_BLUE;
+        p.seat2 = Vec3(0.10f, 0.20f, 0.45f);
+        const float LE = 22.84f, LM = 17.69f;
+        SprinterSpec::Car cab{LE, true, {1.0f}, winRow(-LE / 2 + 1.0f, LE / 2 - 4.0f, 1.5f, 1.9f)};
+        SprinterSpec::Car c{LM, false, {-3.64f}, winRow(-LM / 2 + 1.0f, LM / 2 - 1.0f, 1.5f, 1.9f)};
+        SprinterSpec::Car d{LM, false, {-3.61f}, winRow(-LM / 2 + 1.0f, LM / 2 - 1.0f, 1.5f, 1.9f)};
+        p.cars = {cab, c, d, cab};
+        p.cabWall = LE / 2 - 5.6f;
+        p.firstEnd = 2.0f;
+        p.pantoCar = 1;
+        return p;
+    }();
+    return s;
+}
+
 RollingStock* makeSprinter(const SprinterSpec* spec) { return new SprinterStock(spec); }
 RollingStock* makeIcm() { return makeSprinter(&icmSpec()); }
 RollingStock* makeSng() { return makeSprinter(&sngSpec()); }
 RollingStock* makeSlt() { return makeSprinter(&sltSpec()); }
 RollingStock* makeGtw() { return makeSprinter(&gtwSpec()); }
 RollingStock* makeFlirtArriva() { return makeSprinter(&flirtArrivaSpec()); }
+RollingStock* makeFlirtKeolis() { return makeSprinter(&flirtKeolisSpec()); }

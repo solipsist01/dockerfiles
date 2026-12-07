@@ -540,7 +540,7 @@ size_t Railways::firstUnreachable(const std::vector<Vec3>& pts, float dx, float 
 }
 
 bool Railways::routeSmart(const std::vector<Vec3>& pts, const std::vector<bool>& required, float dx, float dz, TrackPath& out,
-                          float extend) const {
+                          float extend, bool cutBack) const {
     if (pts.size() < 2) return false;
     std::vector<int> all;
     int cur = nearest(pts[0].x, pts[0].z, pts[0].y);
@@ -562,7 +562,9 @@ bool Railways::routeSmart(const std::vector<Vec3>& pts, const std::vector<bool>&
         };
         bool tooLong = false;  // afgebroken op de omweggrens (dan net als vroeger: overslaan, niet terugzoeken)
         bool ok = search(all.back(), dx, dz, goal, leg, bound(all.back()), &tooLong);
-        if (!ok && !optLeg.empty() && !tooLong) {
+        // verplicht doel en afgebroken op de grens: toch terugzoeken (in een groot spoornet loopt een zoektocht de verkeerde
+        // kant op eerder tegen de grens dan dat het net op is; vroeger gaf dat hier wel een terugzoekpoging)
+        if (!ok && !optLeg.empty() && (!tooLong || (cutBack && required[k]))) {
             // terug naar vóór het laatste optionele tussenpunt (verplicht doel: zo ver als nodig; optioneel: één stap)
             std::vector<int> saveAll = all;
             std::vector<size_t> saveOpt = optLeg;

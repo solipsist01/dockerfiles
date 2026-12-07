@@ -48,3 +48,5 @@ const SprinterSpec& gtwSpec();
 RollingStock* makeGtw();
 const SprinterSpec& flirtArrivaSpec();
 RollingStock* makeFlirtArriva();
+const SprinterSpec& flirtKeolisSpec();
+RollingStock* makeFlirtKeolis();

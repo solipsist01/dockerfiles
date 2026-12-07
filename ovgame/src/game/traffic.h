@@ -94,14 +94,16 @@ public:
     enum End { EAST, NORTH, TILBURG, DENBOSCH, UTN, UTW, TIEL, UTC, ZWOLLE, ZWN, AMFE, HELMOND,
                AKM, AKN, UTO, BKW, BKL, HLM, HRN, BVW, UITG, ASD, DVZ, KPN, LLS, LLW,
                DHC, DDR, TBU, RTC, ASZ, LDN, DDZS,
-               VENLO, DEURNE, WEERT, NIJMEGEN, VENRAY, ROERMOND, SITTARD, HEERLEN, SMS, HVK, LKR, AAC };  // Limburg: keren in Venlo .. Heerlen; uitlopers richting Maastricht (Sittard-zuid), Valkenburg, Kerkrade en Aken  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
+               VENLO, DEURNE, WEERT, NIJMEGEN, VENRAY, ROERMOND, SITTARD, HEERLEN, SMS, HVK, LKR, AAC,
+               ROOSENDAAL, VLISSINGEN, ENSCHEDE, ARNHEM, WIJCHEN, ZUTPHEN, ALMELO, ARNW, WRD, RSN };  // Oost/Zeeland: keren in Roosendaal .. Almelo; uitlopers Arnhem-west (Ede), Wierden-zuid (Deventer), Roosendaal-noord (Dordrecht)  // Limburg: keren in Venlo .. Heerlen; uitlopers richting Maastricht (Sittard-zuid), Valkenburg, Kerkrade en Aken  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
     static bool isTerm(End e) { return e == DENBOSCH || e == UTC || e == ZWOLLE || e == AKM || e == BKL || e == UITG || e == ASD || e == KPN || e == LLS ||
                                        e == DHC || e == DDR || e == TBU || e == RTC ||
-                                       (e >= VENLO && e <= HEERLEN); }  // keren op een perron (kopmaken)
+                                       (e >= VENLO && e <= HEERLEN) || (e >= ROOSENDAAL && e <= ALMELO); }  // keren op een perron (kopmaken)
     static bool akEnd(End e) { return e >= AKM; }
     static inline bool verbose = false;  // extra diagnose (rijstroken per 500 m) voor --dumprail/--trafficlog  // hoort bij de lijn naar Alkmaar
     static bool kpEnd(End e) { return e == KPN; }
     static bool hzEnd(End e) { return e == LLS || e == LLW; }  // Hanzelijn (Zwolle - Lelystad)  // Kamperlijn (Zwolle - Kampen): routebouw zoals de lijn naar Alkmaar
+    static bool ozEnd(End e) { return e >= ROOSENDAAL; }  // Oost/Zeeland (Zwolle - Roosendaal - Vlissingen, Zwolle - Enschede, Arnhem - Nijmegen)
     static bool zwEnd(End e) { return e == UTC || e == ZWOLLE || e == ZWN || e == AMFE; }  // hoort bij de lijn naar Zwolle
     struct StopDef { const char* station; bool stop; double arr, dep; const char* track = nullptr; };  // track: echt spoor (bijv. "4b"), anders rechts rijden
     struct Def {
