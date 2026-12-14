@@ -497,9 +497,18 @@ Menu::Action Menu::draw(TextRenderer& text, Input& in, int w, int h) {
         float ry = y0;
         text.text(x2, ry, "Kwaliteit", 22 * ui, YEL);
         ry += 36 * ui;
-        text.text(x2, ry, "Grafische kwaliteit", 19 * ui, GREY);
+        if (button(text, in, x2, ry, cw, sh, qualityLock ? "[X]  Grafische instellingen vastzetten" : "[  ]  Grafische instellingen vastzetten", true, qualityLock, 17 * ui)) {
+            qualityLock = !qualityLock;
+            act = SETTINGS;
+        }
+        ry += sh + 8 * ui;
+        wrap(x2, ry, qualityLock ? "Kwaliteit en resolutie blijven zoals je ze hieronder kiest."
+                                 : "Automatisch: kwaliteit en resolutie passen zich onderweg aan om 60 fps te halen (of je fps-limiet). Kies je hieronder zelf iets, dan wordt dat vastgezet.");
+        ry += 6 * ui;
+        text.text(x2, ry, qualityLock ? "Grafische kwaliteit" : "Grafische kwaliteit (nu)", 19 * ui, GREY);
         ry += 30 * ui;
         const char* qL[] = {"Laag", "Middel", "Hoog", "Ultra"};
+        const int q0 = quality, s0 = scaleIdx;
         row(x2, ry, qL, 4, quality);
         const char* qInfo[] = {"Voor zwakke laptops: kortere zichtafstand, geen anti-aliasing, minder details en mensen dichtbij.",
                                "Voor de Steam Deck en laptops met ingebouwde graphics: 1100 m zicht, 2x anti-aliasing.",
@@ -511,6 +520,7 @@ Menu::Action Menu::draw(TextRenderer& text, Input& in, int w, int h) {
         ry += 30 * ui;
         const char* sL[] = {"50%", "67%", "75%", "100%"};
         row(x2, ry, sL, 4, scaleIdx);
+        if (quality != q0 || scaleIdx != s0) qualityLock = true;  // zelf gekozen: vastzetten
         wrap(x2, ry, scaleIdx < 3 ? "De wereld wordt op een lagere resolutie getekend en opgeschaald; menu en tekst blijven scherp. Scheelt veel bij een zwakke videokaart."
                                   : "De wereld op de volle resolutie van het venster.");
         if (!gpuName.empty()) wrap(x2, ry, "Videokaart: " + gpuName);

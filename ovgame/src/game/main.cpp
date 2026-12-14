@@ -269,6 +269,7 @@ int main(int argc, char** argv) {
     bool setVsync = true;
     int setQuality = -1, setScale = -1, setFps = 3;
     bool setAlwaysLight = false;  // daglicht: altijd licht
+    bool setQualityLock = false; // vinkje "vastzetten": anders past de kwaliteit zich aan om 60 fps te halen
     int setQualityAuto = 1;      // 1 = kwaliteit is door het spel gekozen (niet zelf aangepast): opnieuw kiezen als de videokaart wisselt
     std::string setGpu;          // videokaart waarvoor die keuze gemaakt is  // -1 = nog niet gekozen: bij de eerste start raden aan de hand van de videokaart
     if (FILE* f = fopen(settingsPath.c_str(), "r")) {
@@ -278,6 +279,7 @@ int main(int argc, char** argv) {
             if (sscanf(line, "venster = %d", &v) == 1) setWindowMode = std::max(0, std::min(2, v));
             else if (sscanf(line, "vsync = %d", &v) == 1) setVsync = v != 0;
             else if (sscanf(line, "kwaliteitauto = %d", &v) == 1) setQualityAuto = v != 0;
+            else if (sscanf(line, "kwaliteitvast = %d", &v) == 1) setQualityLock = v != 0;
             else if (strncmp(line, "videokaart = ", 13) == 0) {
                 setGpu = line + 13;
                 while (!setGpu.empty() && (setGpu.back() == '\n' || setGpu.back() == '\r' || setGpu.back() == ' ')) setGpu.pop_back();
@@ -299,10 +301,10 @@ int main(int argc, char** argv) {
             fprintf(f, "# OV Game instellingen\n# venster: 0 = venster, 1 = volledig scherm (venster), 2 = volledig scherm\nvenster = %d\nvsync = %d\n"
                        "# kwaliteit: 0 = laag, 1 = middel, 2 = hoog, 3 = ultra; resolutie van de 3D-wereld in procenten (50/67/75/100)\n"
                        "kwaliteit = %d\nresolutie = %d\n# kwaliteitauto = 1: door het spel gekozen voor deze videokaart (wisselt mee met de videokaart)\n"
-                       "kwaliteitauto = %d\nvideokaart = %s\n# fpslimiet: 30, 40, 60 of 0 (geen)\nfpslimiet = %d\n# altijdlicht: 1 = het blijft licht (de klok loopt wel door)\naltijdlicht = %d\n"
+                       "kwaliteitauto = %d\nvideokaart = %s\n# kwaliteitvast = 0: kwaliteit en resolutie passen zich vanzelf aan om 60 fps te halen; 1 = vast\nkwaliteitvast = %d\n# fpslimiet: 30, 40, 60 of 0 (geen)\nfpslimiet = %d\n# altijdlicht: 1 = het blijft licht (de klok loopt wel door)\naltijdlicht = %d\n"
                        "# treinrealisme: 0 = simpel, 1 = middel, 2 = zo echt mogelijk\ntreinrealisme = %d\n"
                        "# laatst gebruikte multiplayer-server\nserver = %s\n",
-                    setWindowMode, setVsync ? 1 : 0, std::max(0, setQuality), SCALE_PCT[std::max(0, setScale)], setQualityAuto, setGpu.c_str(), FPS_LIMIT[setFps], setAlwaysLight ? 1 : 0, setRealism, setServer.c_str());
+                    setWindowMode, setVsync ? 1 : 0, std::max(0, setQuality), SCALE_PCT[std::max(0, setScale)], setQualityAuto, setGpu.c_str(), setQualityLock ? 1 : 0, FPS_LIMIT[setFps], setAlwaysLight ? 1 : 0, setRealism, setServer.c_str());
             fclose(f);
         }
     };
@@ -1011,6 +1013,7 @@ int main(int argc, char** argv) {
     menu.vsync = setVsync;
     menu.quality = setQuality;
     menu.scaleIdx = setScale;
+    menu.qualityLock = setQualityLock;
     menu.fpsIdx = setFps;
     menu.gpuName = gpuName;
     menu.realism = setRealism;
@@ -2334,19 +2337,74 @@ int main(int argc, char** argv) {
         last = now;
         fpsTimer += dt; fpsFrames++;
         if (fpsTimer >= 0.5) { fps = (int)(fpsFrames / fpsTimer + 0.5); fpsTimer = 0; fpsFrames = 0; }
-        // zichtafstand meeschalen met de framerate (drukke steden zoals Utrecht): onder 30 fps minder ver tekenen
-        // (minimaal 500 m), boven 50 fps weer verder (tot 1500 m); de mist schuift mee. Niet bij testopnames.
+        // Automatische kwaliteit (standaard; uit met het vinkje "vastzetten" in Opties): probeer de doel-fps te halen
+        // (60, of de fps-limiet als die lager is). Te weinig: eerst de zichtafstand terug, dan een stap omlaag op de
+        // ladder kwaliteit x resolutie. Een tijd ruim op doel: zichtafstand weer op, dan een stap omhoog proberen; lukt
+        // dat niet, dan die stap steeds langer niet meer proberen. Vastgezet: alleen de zichtafstand (drukke steden).
+        // Niet bij testopnames.
         {
-            static double adaptT = 0;
-            adaptT += dt;
-            if (!shotPath && state == PLAYING && adaptT > 1.0 && fps > 0) {
-                adaptT = 0;
-                const float minDD = std::min(500.0f, world.maxDrawDistance * 0.6f);
-                if (fps < 30 && world.drawDistance > minDD) world.drawDistance = std::max(minDD, world.drawDistance * 0.85f);
-                else if (fps > 50 && world.drawDistance < world.maxDrawDistance) world.drawDistance = std::min(world.maxDrawDistance, world.drawDistance * 1.08f);
+            static const int LADDER[7][2] = {{0, 0}, {0, 1}, {0, 2}, {1, 2}, {1, 3}, {2, 3}, {3, 3}};  // {kwaliteit, resolutie}
+            static int level = -1;
+            static double winT = 0, goodT = 0, coolT = 0;
+            static int winF = 0;
+            static double blockUntil[7] = {}, blockLen[7] = {};
+            if (level < 0) {
+                level = 0;
+                for (int k = 0; k < 7; k++)
+                    if (LADDER[k][0] < setQuality || (LADDER[k][0] == setQuality && LADDER[k][1] <= setScale)) level = k;
+            }
+            static const bool autoTest = getenv("OV_AUTOQ") != nullptr;  // test: ook bij --shot, zonder focus
+            if ((!shotPath || autoTest) && state == PLAYING && (Platform::focused() || autoTest)) { winT += dt; winF++; coolT -= dt; }
+            else { winT = 0; winF = 0; goodT = 0; coolT = std::max(coolT, 2.0); }
+            if (winT >= 2.0) {
+                const double fpsW = winF / winT;
+                winT = 0; winF = 0;
+                const int lim = FPS_LIMIT[setFps];
+                double target = lim > 0 ? std::min(60, lim) : 60;
+                if (autoTest && atoi(getenv("OV_AUTOQ")) > 0) target = atoi(getenv("OV_AUTOQ"));  // test: ander doel
+                const float maxDD = world.maxDrawDistance;
+                auto setLevel = [&](int k) {
+                    level = k;
+                    setQuality = LADDER[k][0];
+                    setScale = LADDER[k][1];
+                    menu.quality = setQuality;
+                    menu.scaleIdx = setScale;
+                    applyQuality();
+                    coolT = 3.0;  // het eerste venster na een wissel (nieuwe buffers) niet meetellen
+                    goodT = 0;
+                    if (getenv("OV_AUTOQ")) printf("[kwaliteit] stap %d (kwaliteit %d, resolutie %d%%) bij %.1f fps\n", k, setQuality, SCALE_PCT[setScale], fpsW);
+                };
+                if (setQualityLock) {
+                    const float minDD = std::min(500.0f, maxDD * 0.6f);
+                    if (fpsW < 30 && world.drawDistance > minDD) world.drawDistance = std::max(minDD, world.drawDistance * 0.85f);
+                    else if (fpsW > 50 && world.drawDistance < maxDD) world.drawDistance = std::min(maxDD, world.drawDistance * 1.08f);
+                } else if (coolT <= 0) {
+                    const double t = Platform::time();
+                    if (fpsW < target * 0.92) {
+                        goodT = 0;
+                        const float minDD = level > 0 ? maxDD * 0.7f : std::min(500.0f, maxDD * 0.6f);
+                        if (world.drawDistance > minDD + 1 && !(fpsW < target * 0.6 && level > 0)) world.drawDistance = std::max(minDD, world.drawDistance * (fpsW < target * 0.7 ? 0.75f : 0.88f));
+                        else if (level > 0) {
+                            // net omhoog gegaan en meteen te traag: die stap een tijd niet meer proberen (steeds langer)
+                            if (t - blockUntil[level] < 30 || blockLen[level] == 0) {
+                                blockLen[level] = blockLen[level] > 0 ? std::min(600.0, blockLen[level] * 2) : 60;
+                                blockUntil[level] = t + blockLen[level];
+                            }
+                            setLevel(level - 1);
+                        }
+                    } else if (fpsW >= target * 0.97) {
+                        goodT += 2.0;
+                        if (world.drawDistance < maxDD) world.drawDistance = std::min(maxDD, world.drawDistance * 1.08f);
+                        else if (goodT >= 8.0 && level < 6 && t >= blockUntil[level + 1]) {
+                            blockUntil[level + 1] = t;  // proef: valt hij binnen 30 s terug, dan wordt de stap geblokkeerd
+                            setLevel(level + 1);
+                        }
+                    } else goodT = 0;
+                }
                 if (world.drawDistance > world.maxDrawDistance) world.drawDistance = world.maxDrawDistance;
                 world.fogDistance = 1300.0f * clampf(world.drawDistance / 1500.0f, 0.35f, 1.0f);
             }
+            if (setQualityLock) level = -1;  // na ontgrendelen opnieuw bepalen vanaf de gekozen instellingen
         }
         int w = Platform::width(), h = Platform::height();
         Input& in = Platform::input();
@@ -3088,6 +3146,7 @@ int main(int argc, char** argv) {
                 setWindowMode = menu.windowMode;
                 setVsync = menu.vsync;
                 if (menu.quality != setQuality || menu.scaleIdx != setScale) setQualityAuto = 0;  // zelf gekozen: niet meer automatisch
+                setQualityLock = menu.qualityLock;
                 setQuality = menu.quality;
                 setScale = menu.scaleIdx;
                 setFps = menu.fpsIdx;

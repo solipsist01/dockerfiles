@@ -38,6 +38,7 @@ public:
     bool alwaysLight = false;         // daglicht: altijd licht (de klok loopt wel door), handig in multiplayer
     int quality = 2;                  // grafische kwaliteit: 0 laag, 1 middel, 2 hoog, 3 ultra
     int scaleIdx = 3;                 // resolutie van de 3D-wereld: 50 / 67 / 75 / 100 %
+    bool qualityLock = false;         // vinkje: kwaliteit en resolutie vast (anders automatisch naar 60 fps)
     int fpsIdx = 3;                   // fps-limiet: 30 / 40 / 60 / geen (accu sparen, Steam Deck)
     std::string gpuName;              // getoond in Opties
     int realism = 1;                  // treinrijden: 0 simpel, 1 middel, 2 zo echt mogelijk
