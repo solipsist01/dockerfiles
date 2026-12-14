@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 #include "../engine/meshbuilder.h"
@@ -22,6 +23,8 @@ public:
     // (hoofdthread, OpenGL)
     void build(const World& world);
     void upload();
+    // voortgang van build (0..1, voor het laadscherm; mag vanuit een andere thread gelezen worden)
+    float progress() const { return progress_.load() >= 1.0f ? 1.0f : 0.45f * (progTrack_.load() + progCat_.load()); }
     void draw(World& world) const;
     // Route over het spoornet van (x0,z0) met beginrichting (dx,dz) naar het spoor dichtbij (x1,z1).
     // extend: pad voorbij de bestemming doortrekken (zodat een hele trein erop past).
@@ -50,6 +53,7 @@ public:
     bool followStraight(Vec3 p, Vec3 dir, float maxLen, std::vector<Vec3>& out, float radius = 25.0f) const;
 
 private:
+    std::atomic<float> progress_{0.0f}, progTrack_{0.0f}, progCat_{0.0f};
     std::vector<Mesh> meshes_;
     std::vector<MeshBuilder> pending_;  // nog niet geuploade meshes (build in een andere thread)
     struct Vtx { Vec3 p; std::vector<int> nb; bool main = true; };
@@ -63,6 +67,6 @@ private:
     void nodesNear(float x, float z, float r, std::vector<int>& out) const;
     bool search(int start, float dx, float dz, int goal, std::vector<int>& nodes, float maxCost = 1e30f, bool* cut = nullptr) const;
     int nearest(float x, float z, float y = 0.0f) const;
-    void buildCatenary(const World& world);
+    void buildCatenary(const World& world, std::vector<MeshBuilder>& out);
     void dedupePending();
 };

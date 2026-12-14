@@ -64,6 +64,9 @@ const float GAUGE_HALF = 0.7175f;  // halve spoorwijdte (1435 mm)
 }  // namespace
 
 void Railways::build(const World& world) {
+    // bovenleiding hangt alleen van world.rails af: tegelijk in een eigen thread (scheelt seconden bij het opstarten)
+    std::vector<MeshBuilder> cat;
+    std::thread catThread([&] { buildCatenary(world, cat); });
     MeshBuilder mb;
     std::map<int64_t, int> idMap;
     // ---- bruggen: raster met alle spoorpunten om sporen ernaast te vinden (geen borstwering/vakwerk tussen twee sporen) ----
@@ -98,6 +101,7 @@ void Railways::build(const World& world) {
     const float DW = 3.3f;  // halve breedte van het brugdek per spoor (de mast van de bovenleiding staat op 3,1 m)
     for (size_t li = 0; li < world.rails.size(); li++) {
         const RailLine& r = world.rails[li];
+        if ((li & 63) == 0) progTrack_ = (float)li / world.rails.size();
         // ---- geometrie ----
         float along = 0;
         float nextPier = 16.0f, nextPanel = 0;
@@ -298,9 +302,12 @@ void Railways::build(const World& world) {
         }
         if (joined) printf("Spoor: %d doodlopende sporen aangesloten op een spoor vlak ernaast\n", joined);
     }
+    progTrack_ = 1.0f;
     buildIndex();
-    buildCatenary(world);
+    catThread.join();
+    for (MeshBuilder& m : cat) pending_.push_back(std::move(m));  // na het spoor, zoals vroeger
     dedupePending();
+    progress_ = 1.0f;
 }
 
 // Opeenvolgende stukjes spoor/draad leggen elk hun eigen begin- en eindpunten aan; die zijn (bijna) gelijk aan
@@ -340,7 +347,7 @@ void Railways::dedupePending() {
 // Bovenleiding (1500 V): rijdraad op 5,5 m en draagkabel op 6,7 m boven het spoor, hangers om de 9 m.
 // Buiten tunnels: masten met uithouder om de ~55 m aan de buitenkant van een sporenbundel, of een portaal over
 // de middensporen. In tunnels hangt de rijdraad aan beugels aan het plafond.
-void Railways::buildCatenary(const World& world) {
+void Railways::buildCatenary(const World& world, std::vector<MeshBuilder>& out) {
     const Vec3 WIRE(0.20f, 0.17f, 0.12f), MAST(0.55f, 0.57f, 0.58f);
     MeshBuilder mb;
     // raster met alle hoofdspoorpunten (zijwaartse buren zoeken)
@@ -380,6 +387,7 @@ void Railways::buildCatenary(const World& world) {
     std::vector<float> lats;
     for (size_t li = 0; li < world.rails.size(); li++) {
         const RailLine& r = world.rails[li];
+        if ((li & 63) == 0) progCat_ = (float)li / world.rails.size();
         if (!r.main || r.pts.size() < 2) continue;
         float along = 0, nextMast = 20.0f + (li % 5) * 7.0f, nextHanger = 0;
         for (size_t k = 0; k + 1 < r.pts.size(); k++) {
@@ -449,10 +457,10 @@ void Railways::buildCatenary(const World& world) {
                 nextMast += 55.0f;
             }
             along += len;
-            if (mb.v.size() > 400000 || railChunk(a) != railChunk(b)) { pending_.push_back(std::move(mb)); mb = MeshBuilder(); }  // per stuk van 500 m (zie upload)
+            if (mb.v.size() > 400000 || railChunk(a) != railChunk(b)) { out.push_back(std::move(mb)); mb = MeshBuilder(); }  // per stuk van 500 m (zie upload)
         }
     }
-    if (!mb.v.empty()) pending_.push_back(std::move(mb));
+    if (!mb.v.empty()) out.push_back(std::move(mb));
 }
 
 void Railways::upload() {

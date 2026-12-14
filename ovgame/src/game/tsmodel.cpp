@@ -301,6 +301,28 @@ bool TsModel::parse(const std::string& path) {
             lf.z = mid;
             c.leaves.push_back(lf);
         }
+        // armleuningen (knoop 'armrestb*'/'armrestf*', matrix = scharnier) en schermen (lege knoop 'ovscreen*')
+        c.armOf.assign(nn, -1);
+        for (uint32_t k = 0; k < nn; k++) {
+            const std::string& nm = c.nodes[k].name;
+            if (nm.compare(0, 7, "armrest") == 0 && nm.size() > 7 && mn[k].x <= mx[k].x) {
+                Arm a;
+                a.node = (int)k;
+                a.pivot = Vec3(rest[k].m[12], rest[k].m[13], rest[k].m[14]);
+                a.center = (mn[k] + mx[k]) * 0.5f;
+                a.dir = nm[7] == 'b' ? 1.0f : -1.0f;
+                c.armOf[k] = (int)c.arms.size();
+                c.arms.push_back(a);
+            } else if (nm.compare(0, 8, "ovscreen") == 0) {
+                const Mat4& m = c.nodes[k].local;
+                Screen sc;
+                sc.right = Vec3(m.m[0], m.m[1], m.m[2]);
+                sc.up = Vec3(m.m[4], m.m[5], m.m[6]);
+                sc.n = Vec3(m.m[8], m.m[9], m.m[10]);
+                sc.c = Vec3(m.m[12], m.m[13], m.m[14]);
+                c.screens.push_back(sc);
+            }
+        }
         vtx_.push_back(std::move(vtx));
         idx_.push_back(std::move(idx));
         cars_.push_back(std::move(c));
@@ -503,6 +525,27 @@ bool TsModel::rayZ(int car, float x, float y, float z0, float dirZ, float maxD, 
     return found;
 }
 
+// armleuning: omhoog = de voorkant (van de rugleuning af) gaat omhoog, tot iets voorbij verticaal (tegen de rugleuning)
+static float armAngle(float dir, float t) {
+    float e = t * t * (3 - 2 * t);
+    return dir * e * 1.62f;  // ~93 graden
+}
+
+Vec3 TsModel::armPos(int car, int ai, float t) const {
+    if (state_ != 2 || car < 0 || car >= (int)cars_.size() || ai < 0 || ai >= (int)cars_[car].arms.size()) return Vec3(0, 0, 0);
+    const Arm& a = cars_[car].arms[ai];
+    float ang = armAngle(a.dir, t);
+    Vec3 d = a.center - a.pivot;  // draaien om x: y' = y cos - z sin, z' = y sin + z cos
+    float cs = std::cos(ang), sn = std::sin(ang);
+    return a.pivot + Vec3(d.x, d.y * cs - d.z * sn, d.y * sn + d.z * cs);
+}
+
+const std::vector<TsModel::Screen>& TsModel::screens(int car) const {
+    static const std::vector<Screen> none;
+    if (state_ != 2 || car < 0 || car >= (int)cars_.size()) return none;
+    return cars_[car].screens;
+}
+
 Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
     Mat4 m = Mat4::identity();
     std::vector<int> chain;
@@ -526,6 +569,8 @@ Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
             }
         for (int w : c.wheels)
             if (w == n) l = l * rotXm(s.wheel);
+        if (n < (int)c.armOf.size() && c.armOf[n] >= 0 && c.armOf[n] < s.nArm && s.arm)
+            l = l * rotXm(armAngle(c.arms[c.armOf[n]].dir, s.arm[c.armOf[n]]));
         m = m * l;
     }
     return m;
@@ -590,7 +635,7 @@ void TsModel::drawCar(const World& w, int ci, const Mat4& carM, const DrawState&
         // pass 0: dicht + alfatest; pass 1: glas, daarna (sub 1) de lichthalo's optellend
         if (pass == 0 ? b.kind >= 2 : (sub == 0 ? b.kind != 2 : b.kind != 3)) continue;
         if (b.kind == 3) {
-            if (!((b.flags & 2) && s.head) && !((b.flags & 4) && s.tail)) continue;
+            if (!((b.flags & 2) && s.head) && !((b.flags & 4) && s.tail) && !(b.flags & 32)) continue;  // 32: interieurlicht
             glBlendFunc(GL_ONE, GL_ONE);
         }
         if (dist > b.range * 1.5f + 30.0f || (b.rangeMin > 0 && dist <= b.rangeMin * 1.5f + 30.0f)) continue;

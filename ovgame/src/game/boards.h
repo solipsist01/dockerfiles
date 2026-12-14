@@ -46,4 +46,5 @@ private:
     void renderTrackBoard(TextRenderer& t, const Traffic& tr, const std::string& station, int track, double clock);
     void renderOverview(TextRenderer& t, const Traffic& tr, const std::string& station, double clock);
     void renderRide(TextRenderer& t, const Train& ride, double clock);
+    void renderRideNS(TextRenderer& t, const Train& ride, double clock);
 };

@@ -31,7 +31,16 @@ public:
         bool lit = false;            // binnenverlichting aan (avond)
         bool head = false, tail = false;  // koplampen / sluitseinen van dit rijtuig aan
         bool inside = false;         // speler zit in de trein: TS-interieur in plaats van het eenvoudige
+        const float* arm = nullptr;  // per armleuning van dit rijtuig: 0 omlaag .. 1 omhoog (nArm stuks)
+        int nArm = 0;
     };
+    // Armleuningen aan de gangkant (los uit het model gehaald, tools/ts/tsmodel.py extract_armrests): ze scharnieren
+    // aan de kant van de rugleuning omhoog. Posities in het model (canoniek rijtuig). t = 0 omlaag .. 1 omhoog.
+    int armCount(int car) const { return state_ == 2 && car >= 0 && car < (int)cars_.size() ? (int)cars_[car].arms.size() : 0; }
+    Vec3 armPos(int car, int a, float t) const;  // midden van de leuning bij stand t
+    // Schermen in het interieur (lege knopen 'ovscreen*'): midden, breedte- en hoogtevector, kijkrichting
+    struct Screen { Vec3 c, right, up, n; };
+    const std::vector<Screen>& screens(int car) const;
     // pass 0: dicht + alfatest, pass 1: glas (mengen; aanroepen tussen beginTransparent/endTransparent)
     void drawCar(const World& w, int car, const Mat4& m, const DrawState& s, int pass) const;
 
@@ -59,8 +68,12 @@ private:
         GLsizei first, count;
     };
     struct Leaf { int node; int side; float slideZ; float outX; float z = 0; };  // deurblad: schuift slideZ (m), naar buiten outX
+    struct Arm { int node; Vec3 pivot, center; float dir; };  // dir: +1 = rug aan +z (voorkant naar -z), -1 andersom
     struct Car {
         std::string name;
+        std::vector<Arm> arms;
+        std::vector<int> armOf;      // per knoop: index in arms of -1
+        std::vector<Screen> screens;
         float front, back, zmin, zmax, ymax;
         std::vector<Node> nodes;
         std::vector<Batch> batches;

@@ -1,4 +1,6 @@
 ﻿#include "world.h"
+#include "loading.h"
+#include <chrono>
 #include "zwolle.h"
 #include "datastore.h"
 #include <algorithm>
@@ -551,11 +553,17 @@ bool World::load(const std::string& dataDir, std::string& error) {
     readT(f, magic);
     readT(f, version);
     if (magic != MAGIC || version != VERSION) { fclose(f); error = "world.bin heeft een verkeerde versie. Draai convert.bat opnieuw."; return false; }
+    // laadscherm: voortgang = positie in het bestand (af en toe; Loading::tick tekent zelf niet vaker dan nodig)
+    long fileSize = 0;
+    if (fseek(f, 0, SEEK_END) == 0) { fileSize = ftell(f); fseek(f, 8, SEEK_SET); }
+    unsigned ltc = 0;
+    auto ltick = [&]() { if ((++ltc & 1023) == 0 && fileSize > 0) Loading::tick(0.3f * (float)ftell(f) / (float)fileSize); };
 
     uint32_t nt = 0;
     readT(f, nt);
     int minx = 1 << 30, miny = 1 << 30, maxx = -(1 << 30), maxy = -(1 << 30);
     for (uint32_t i = 0; i < nt; i++) {
+        ltick();
         Tile t;
         int32_t x, y; uint8_t d;
         readT(f, x); readT(f, y); readT(f, d);
@@ -570,6 +578,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t nl = 0;
     readT(f, nl);
     for (uint32_t i = 0; i < nl; i++) {
+        ltick();
         MapLine l;
         uint32_t np;
         readT(f, l.kind); readT(f, np);
@@ -580,6 +589,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t npnt = 0;
     readT(f, npnt);
     for (uint32_t i = 0; i < npnt; i++) {
+        ltick();
         MapPoint p;
         uint16_t len;
         readT(f, p.kind); readT(f, p.x); readT(f, p.z); readT(f, len);
@@ -590,6 +600,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t nb = 0;
     readT(f, nb);
     for (uint32_t i = 0; i < nb; i++) {
+        ltick();
         BusBay b;
         readT(f, b.x); readT(f, b.z); readT(f, b.heading); readT(f, b.length);
         bays.push_back(b);
@@ -597,6 +608,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t nr = 0;
     readT(f, nr);
     for (uint32_t i = 0; i < nr; i++) {
+        ltick();
         RailLine r;
         uint8_t svc; uint32_t np;
         readT(f, svc); readT(f, np);
@@ -612,6 +624,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t npl = 0;
     readT(f, npl);
     for (uint32_t i = 0; i < npl; i++) {
+        ltick();
         OsmPlatform p;
         uint16_t len; uint32_t np;
         readT(f, len);
@@ -622,12 +635,26 @@ bool World::load(const std::string& dataDir, std::string& error) {
         for (auto& q : p.pts) { readT(f, q.first); readT(f, q.second); }
         platforms.push_back(std::move(p));
     }
-    fixSteelBridges();
-    levelStationTracks();
-    alignStationTracks();
+    {
+        auto t0 = std::chrono::steady_clock::now();
+        auto lap = [&](const char* what, float frac) {
+            auto t1 = std::chrono::steady_clock::now();
+            printf("[wereld] %s %.2f s\n", what, std::chrono::duration<double>(t1 - t0).count());
+            t0 = t1;
+            Loading::tick(frac);
+        };
+        lap("inlezen", 0.3f);
+        fixSteelBridges();
+        lap("stalen bruggen", 0.32f);
+        levelStationTracks();
+        lap("spoor in stations vlak", 0.5f);
+        alignStationTracks();
+        lap("spoor langs perrons recht", 0.85f);
+    }
     uint32_t nh = 0;
     readT(f, nh);
     for (uint32_t i = 0; i < nh; i++) {
+        ltick();
         HallRing h;
         uint32_t np;
         readT(f, h.cut); readT(f, np);
@@ -641,6 +668,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     for (auto& n : roadNodes) { readT(f, n.x); readT(f, n.y); readT(f, n.z); }
     readT(f, ne);
     for (uint32_t i = 0; i < ne; i++) {
+        ltick();
         int32_t a, b; uint8_t ow, cls; float sp;
         readT(f, a); readT(f, b); readT(f, ow); readT(f, cls); readT(f, sp);
         roadEdges.push_back({a, b, ow != 0, cls, sp});
@@ -648,6 +676,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t nf = 0;
     readT(f, nf);
     for (uint32_t i = 0; i < nf; i++) {
+        ltick();
         WorldFeature ft;
         uint32_t np;
         readT(f, ft.kind); readT(f, ft.a); readT(f, ft.b); readT(f, np);
@@ -665,6 +694,7 @@ bool World::load(const std::string& dataDir, std::string& error) {
     uint32_t nbr = 0;
     readT(f, nbr);
     for (uint32_t i = 0; i < nbr && i < 64; i++) {
+        ltick();
         BusRoute r;
         uint32_t np = 0, ns = 0;
         rstr(r.ref);
@@ -1012,10 +1042,22 @@ void World::levelStationTracks() {
         }
         // waar twee stations met een andere hoogte op elkaar aansluiten, of een lijn steil wegloopt: gladstrijken tot
         // hooguit 2,5% (alleen punten die verlegd zijn en niet langs een perron liggen)
+        // alleen de punten die bij een station horen kunnen veranderen (sg en nb liggen vast): die vooraf verzamelen,
+        // in dezelfde volgorde (zelfde uitkomst, maar niet 3000 keer over het hele net van ~1 miljoen punten)
+        std::vector<int> act;
+        for (int n = 0; n < N; n++)
+            if (sg[n] >= 0 && !nb[n].empty()) act.push_back(n);
+        // en alleen opnieuw bekijken als er iets veranderd is: een punt hangt af van zijn eigen hoogte, die van zijn buren,
+        // ag/ad en de drempels it > 300 / it > 900. Zonder verandering geeft het dezelfde uitkomst (niets doen); 'dirty'
+        // houdt bij welke punten opnieuw moeten. De volgorde blijft dezelfde, dus de uitkomst ook.
+        std::vector<char> dirty(N, 1);
         for (int it = 0; it < 3000; it++) {
+            if (it == 301 || it == 901) for (int n : act) dirty[n] = 1;
+            if ((it & 31) == 0) Loading::tick();
             bool any = false;
-            for (int n = 0; n < N; n++) {
-                if (sg[n] < 0 || nb[n].empty()) continue;
+            for (int n : act) {
+                if (!dirty[n]) continue;
+                dirty[n] = 0;
                 bool steep = false;
                 float sum = 0, sw = 0;
                 for (auto& m : nb[n]) {
@@ -1031,7 +1073,11 @@ void World::levelStationTracks() {
                     if (it > 300 && (ad[n] > 2.3f || it > 900)) ag[n] = -1;
                     else continue;
                 }
+                float before = ny[n];
                 ny[n] += (sum / sw - ny[n]) * 0.7f;
+                dirty[n] = 1;  // bijgewerkt: volgende ronde opnieuw (net als zonder 'dirty', ook als er niets veranderde)
+                if (ny[n] != before)
+                    for (auto& m : nb[n]) dirty[m.first] = 1;
                 any = true;
             }
             if (!any) break;

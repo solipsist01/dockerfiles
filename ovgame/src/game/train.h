@@ -185,6 +185,10 @@ private:
     bool flipped_ = false;    // na kopmaken: rijtuig 0 rijdt achteraan
     float maxDelay_ = 0;
     std::vector<float> gang_, gangTarget_, gangTimer_;  // tussendeuren per doorloop
+    // armleuningen (TS-model): stand 0..1 en doel per leuning, armOff_[car] = eerste leuning van dat rijtuig (alleen lokaal)
+    mutable std::vector<float> arm_, armTarget_;
+    mutable std::vector<int> armOff_;
+    bool armsReady() const;  // lijsten aanmaken zodra het TS-model geladen is
     std::vector<float> off_;  // middenpositie per rijtuig t.o.v. het treinmidden (+ = richting toenemende d)
     int at_ = -1;             // index van de halte waar de trein staat / als laatste stond of passeerde
     int target_ = 0;          // volgende halte waar gestopt wordt

@@ -7,6 +7,7 @@
 #include "rollingstock.h"
 #include "traffic.h"
 #include "train.h"
+#include "tsmodel.h"
 #include "world.h"
 
 namespace {
@@ -52,6 +53,20 @@ void trackSquare(TextRenderer& t, float x, float y, float sz, int track) {
 void consist(TextRenderer& t, float x, float y, int cars, Color4 c) {
     for (int k = 0; k < cars; k++) t.rect(x + k * 13.0f, y, 11.0f, 7.0f, c);
 }
+// schermen uit het Train Simulator-model (SNG): de inhoud komt in de NS-stijl van 2025 en wordt op die schermen geplakt
+bool modelScreens(const Train& t) {
+    const RollingStock& rs = t.stock();
+    if (rs.tsModel.empty()) return false;
+    TsModel* tm = tsModel(rs.tsModel);
+    if (!tm->ready() || tm->cars() != rs.cars) return false;
+    for (int c = 0; c < rs.cars; c++)
+        if (!tm->screens(c).empty()) return true;
+    return false;
+}
+const float NS_W = 412;  // breedte van de inhoud in het vak (512 x 256) voor schermen van ~16:10
+
+// rechts uitgelijnde tekst
+void textR(TextRenderer& t, float xr, float y, const std::string& s, float size, Color4 c) { t.text(xr - t.measure(s, size), y, s, size, c); }
 }  // namespace
 
 bool Boards::init() {
@@ -151,7 +166,63 @@ void Boards::renderOverview(TextRenderer& t, const Traffic& tr, const std::strin
 }
 
 // ---------------- binnenscherm (trein) ----------------
+// Binnenscherm in de NS-stijl van 2025 (SNG; zoals pv_RIS2025 in het TS-pakket en de foto's): donkerblauwe kop met
+// "<product> naar" en de bestemming, wit vlak met het volgende station en de aankomsttijd, lichtgrijs vlak met "via ...".
+void Boards::renderRideNS(TextRenderer& t, const Train& ride, double clock) {
+    const Service& s = ride.service();
+    const float W = NS_W, H = SH;
+    const Color4 HEAD{0.00f, 0.17f, 0.50f, 1}, INK{0.00f, 0.19f, 0.51f, 1}, PAPER{1, 1, 1, 1}, MIST{0.89f, 0.91f, 0.95f, 1};
+    t.rect(0, 0, SW, H, MIST);
+    t.rect(0, 0, W, 90, HEAD);
+    t.text(12, 7, s.product() + " naar", 17, WHITE);
+    textR(t, W - 12, 7, hhmm(clock), 15, Color4{0.85f, 0.89f, 1, 1});
+    fit(t, 12, 34, W - 24, s.dest, 36, 20, WHITE);
+    t.rect(0, 90, W, 84, PAPER);
+    int at = ride.lastStopIndex(), next = -1;
+    bool here = ride.stopped() && at >= 0 && at < (int)s.stops.size();
+    if (here) next = at;
+    else
+        for (int k = at + 1; k < (int)s.stops.size(); k++)
+            if (s.stops[k].stop) { next = k; break; }
+    if (next < 0) {
+        t.text(12, 112, "Eindbestemming", 30, INK);
+        return;
+    }
+    bool last = next == (int)s.stops.size() - 1;
+    t.text(12, 95, here ? "Station" : "Volgend station", 14, INK);
+    textR(t, W - 12, 95, here && !last ? "Vertrek" : "Aankomst", 14, INK);
+    // haltepictogram: ring met een stip
+    t.rect(12, 126, 18, 18, INK);
+    t.rect(15, 129, 12, 12, PAPER);
+    t.rect(18, 132, 6, 6, INK);
+    std::string tm = hhmm(here && !last ? s.stops[next].dep : s.stops[next].arr);
+    float tw = t.measure(tm, 28);
+    fit(t, 38, 116, W - 62 - tw, s.stops[next].station, 34, 18, INK);
+    textR(t, W - 12, 120, tm, 28, INK);
+    if (s.stops[next].track > 0) t.text(38, 154, "Spoor " + std::to_string(s.stops[next].track), 14, INK);
+    // via: de haltes daarna, zonder de eindbestemming; regels afbreken tussen stationsnamen
+    std::vector<std::string> via;
+    for (int k = next + 1; k < (int)s.stops.size(); k++)
+        if (s.stops[k].stop && s.stops[k].station != s.dest) via.push_back(s.stops[k].station);
+    if (via.empty()) return;
+    const float FS = 17, X0 = 12, MAXW = W - 24;
+    std::vector<std::string> lines(1, "via");
+    for (size_t i = 0; i < via.size(); i++) {
+        std::string add = via[i] + (i + 1 < via.size() ? "," : "");
+        std::string tryL = lines.back() + " " + add;
+        if (t.measure(tryL, FS) <= MAXW) lines.back() = tryL;
+        else lines.push_back(add);
+    }
+    if (lines.size() > 3) {
+        lines.resize(3);
+        while (lines[2].size() > 1 && t.measure(lines[2] + " ...", FS) > MAXW) lines[2].pop_back();
+        lines[2] += " ...";
+    }
+    for (size_t i = 0; i < lines.size(); i++) t.text(X0, 182 + i * 22.0f, lines[i], FS, INK);
+}
+
 void Boards::renderRide(TextRenderer& t, const Train& ride, double clock) {
+    if (modelScreens(ride)) { renderRideNS(t, ride, clock); return; }
     const Service& s = ride.service();
     const float W = SW, H = SH;
     t.rect(0, 0, W, H, BG);
@@ -305,7 +376,21 @@ void Boards::drawRide(World& world, const Train& ride) {
     const RollingStock& rs = ride.stock();
     MeshBuilder mb;
     const float W = 0.50f, H = 0.25f;
-    for (int car = 0; car < ride.carCount(); car++) {
+    // schermen uit het model (SNG): de inhoud (NS_W breed in het vak) op elk scherm plakken, net voor het modelscherm
+    TsModel* tm = modelScreens(ride) ? tsModel(rs.tsModel) : nullptr;
+    float un = u0 + (u1 - u0) * (NS_W / SW);
+    for (int car = 0; tm && car < ride.carCount(); car++) {
+        float sg = rs.cabSign(car) < 0 ? -1.0f : 1.0f;  // canoniek -> lokaal
+        auto W = [&](Vec3 q) { return ride.carToWorld(car, sg * q.x, q.y, sg * q.z); };
+        for (const TsModel::Screen& sc : tm->screens(car)) {
+            Vec3 c = sc.c + sc.n * 0.006f, hr = sc.right * 0.5f, hu = sc.up * 0.5f;
+            Vec3 n = W(sc.c + sc.n) - W(sc.c);
+            uint32_t i0 = mb.vert(W(c - hr - hu), n, Vec3(u0, v0, 0), EX_BOARD), i1 = mb.vert(W(c + hr - hu), n, Vec3(un, v0, 0), EX_BOARD);
+            uint32_t i2 = mb.vert(W(c + hr + hu), n, Vec3(un, v1, 0), EX_BOARD), i3 = mb.vert(W(c - hr + hu), n, Vec3(u0, v1, 0), EX_BOARD);
+            mb.i.insert(mb.i.end(), {i0, i1, i2, i0, i2, i3});
+        }
+    }
+    for (int car = 0; !tm && car < ride.carCount(); car++) {
         CarPose p = ride.carPose(car);
         Vec3 fw(std::sin(p.h), 0, std::cos(p.h)), base(p.x, p.y + rs.screenY, p.z);
         for (float dz : rs.doorZ[car])

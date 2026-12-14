@@ -70,6 +70,7 @@
 #include "tslayout.h"
 #include "tsmodel.h"
 #include "world.h"
+#include "loading.h"
 
 using namespace WorldFormat;
 
@@ -198,6 +199,7 @@ static int guessQuality(std::string gpu) {
     return 2;
 }
 
+std::function<void(float)> Loading::hook;
 static const auto g_t0 = std::chrono::steady_clock::now();  // opstarttijd ([tijd]-regels)
 static void tlog(const char* what) {
     printf("[tijd] %s: %.2f s sinds start\n", what, std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count());
@@ -356,6 +358,17 @@ int main(int argc, char** argv) {
         if (strcmp(argv[i], "--quality") == 0) { setQuality = std::max(0, std::min(3, atoi(argv[i + 1]))); setScale = std::max(0, std::min(3, atoi(argv[i + 2]))); }
     TextRenderer text;
     text.init();
+    // ---- laadscherm: stappen met een gewicht (ongeveer de duur in seconden), een balk voor alles en een voor de stap ----
+    struct LoadStep { const char* label; float weight; };
+    static const LoadStep LOAD_STEPS[] = {{"Wereld laden", 1.2f}, {"Stations bouwen", 4.8f}, {"Spoor en bovenleiding aanleggen", 5.0f},
+                                          {"Bussen, wegen en gebouwen", 2.2f}, {"Dienstregeling laden", 0.3f}, {"Borden en kaart", 1.1f},
+                                          {"Treinen klaarzetten", 0.6f}, {"Personages en menu", 2.2f}};
+    const int NLOAD = (int)(sizeof LOAD_STEPS / sizeof LOAD_STEPS[0]);
+    int loadStep = -1;        // >= 0: bezig met opstarten (laadscherm met balken)
+    float loadFrac = 0;       // voortgang binnen de stap
+    double loadLastDraw = -1, loadLastTick = -1;
+    std::string loadNote;     // extra regel (bijv. downloaden)
+    const bool loadGapLog = getenv("OV_LOADGAP") != nullptr;  // test: gaten zonder tick melden (venster zou haperen)
     auto loadingScreen = [&](const std::string& s) {
         int w = Platform::width(), h = Platform::height();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -365,11 +378,57 @@ int main(int argc, char** argv) {
         text.begin(w, h);
         float ui = h / 900.0f;
         text.text((w - text.measure("OV Game", 64 * ui)) / 2, h / 2.0f - 110 * ui, "OV Game", 64 * ui, {1, 0.8f, 0.1f, 1});
-        text.text((w - text.measure(s, 28 * ui)) / 2, h / 2.0f, s, 28 * ui, {1, 1, 1, 1});
+        if (loadStep >= 0) {
+            float total = 0, done = 0;
+            for (int k = 0; k < NLOAD; k++) {
+                total += LOAD_STEPS[k].weight;
+                if (k < loadStep) done += LOAD_STEPS[k].weight;
+            }
+            done += LOAD_STEPS[loadStep].weight * loadFrac;
+            float all = clampf(done / total, 0, 1);
+            float bw = std::min(720 * ui, w * 0.8f), bx = (w - bw) / 2, by = h / 2.0f;
+            std::string l1 = fmt("%s...", LOAD_STEPS[loadStep].label);
+            text.text((w - text.measure(l1, 28 * ui)) / 2, by - 6 * ui, l1, 28 * ui, {1, 1, 1, 1});
+            // balk voor alles
+            float y1 = by + 34 * ui;
+            text.rect(bx, y1, bw, 22 * ui, {1, 1, 1, 0.12f});
+            text.rect(bx, y1, bw * all, 22 * ui, {1, 0.8f, 0.1f, 1});
+            std::string pc = fmt("%d%%", (int)(all * 100 + 0.5f));
+            text.text(bx + bw + 12 * ui, y1 + 1 * ui, pc, 18 * ui, {1, 1, 1, 0.8f});
+            // balk voor de stap
+            float y2 = y1 + 34 * ui;
+            text.rect(bx, y2, bw, 8 * ui, {1, 1, 1, 0.12f});
+            text.rect(bx, y2, bw * clampf(loadFrac, 0, 1), 8 * ui, {0.45f, 0.7f, 1, 1});
+            std::string st = fmt("Stap %d van %d", loadStep + 1, NLOAD);
+            text.text((w - text.measure(st, 18 * ui)) / 2, y2 + 22 * ui, st, 18 * ui, {1, 1, 1, 0.6f});
+            std::string note = !s.empty() ? s : loadNote;
+            if (!note.empty()) text.text((w - text.measure(note, 18 * ui)) / 2, y2 + 48 * ui, note, 18 * ui, {1, 1, 1, 0.6f});
+        } else {
+            text.text((w - text.measure(s, 28 * ui)) / 2, h / 2.0f, s, 28 * ui, {1, 1, 1, 1});
+        }
         text.end();
         Platform::swap();
     };
-    loadingScreen("Eindhoven wordt geladen...");
+    // tick tijdens het opstarten: berichten verwerken (venster blijft reageren) en hooguit 25x per seconde tekenen
+    Loading::hook = [&](float f) {
+        if (loadStep < 0) return;
+        if (f >= 0) loadFrac = std::max(loadFrac, std::min(1.0f, f));
+        double now = Platform::time();
+        if (loadGapLog && loadLastTick >= 0 && now - loadLastTick > 0.3)
+            printf("[laden] %.2f s zonder tick (stap %d %s, %.0f%%)\n", now - loadLastTick, loadStep, LOAD_STEPS[loadStep].label, loadFrac * 100);
+        loadLastTick = now;
+        if (now - loadLastDraw < 0.04) return;
+        loadLastDraw = now;
+        if (!Platform::pump()) ExitProcess(0);  // venster gesloten tijdens het laden
+        loadingScreen("");
+    };
+    auto loadingStep = [&](int k) {
+        loadStep = k;
+        loadFrac = 0;
+        loadLastDraw = -1;  // meteen tekenen
+        Loading::tick(0);
+    };
+    loadingStep(0);
 
     World world;
     // grafische kwaliteit toepassen (bij de start en na een wijziging in Opties)
@@ -404,8 +463,10 @@ int main(int argc, char** argv) {
     World::preloadTick = [&]() {
         Platform::pump();
         DataStore::Stats st = DataStore::stats();
-        if (DataStore::remote() && st.active > 0)
-            loadingScreen(fmt("Omgeving wordt gedownload...  %.1f MB", st.bytes / 1048576.0));
+        if (DataStore::remote() && st.active > 0) {
+            if (loadStep >= 0) loadNote = fmt("Omgeving wordt gedownload...  %.1f MB", st.bytes / 1048576.0);
+            else loadingScreen(fmt("Omgeving wordt gedownload...  %.1f MB", st.bytes / 1048576.0));
+        }
     };
     tlog("voor wereld");
     if (!world.load(dataDir, err)) { Platform::showError(err.c_str()); return 1; }
@@ -420,6 +481,7 @@ int main(int argc, char** argv) {
     Railways railways;
     std::thread railThread([&]() { railways.build(world); });
     Stations stations;
+    loadingStep(1);
     stations.build(world, collision, atlas);
     if (const char* sc = getenv("OV_TERRSCAN")) {
         // test: plekken waar het terrein net boven een beloopbare vloer ligt (daar loop je onzichtbaar omhoog)
@@ -443,19 +505,28 @@ int main(int argc, char** argv) {
         fflush(stdout);
     }
     printf("[tijd] stations %.1f s\n", since());
+    loadingStep(2);
+    while (railways.progress() < 1.0f) {  // wachten op het spoor, ondertussen het laadscherm bijwerken
+        Loading::tick(railways.progress());
+        Sleep(10);
+    }
     railThread.join();
     railways.upload();
     printf("[tijd] spoor %.1f s\n", since());
+    loadingStep(3);
     BusStation busStation;
     busStation.build(world);
+    Loading::tick(0.15f);
     BusFleet buses;
     {
         SYSTEMTIME st;
         GetLocalTime(&st);
         buses.build(world, atlas, dataDir, st.wDayOfWeek);  // dienstregeling van vandaag (ma-vr / za / zo)
     }
+    Loading::tick(0.35f);
     RoadDressing roads;
     roads.build(world, dataDir);
+    Loading::tick(0.6f);
     printf("[tijd] wegen %.1f s\n", since());
     Taxi::decks = &roads;
     TaxiFleet taxis;
@@ -584,10 +655,11 @@ int main(int argc, char** argv) {
         ttResult = ok;
         ttDone = true;
     };
+    loadingStep(4);
     if (asyncTT && !buildTT) {
         ttThread = std::thread(ttWork);
     } else {
-        loadingScreen("Dienstregeling wordt opgebouwd...");
+        if (loadStep < 0) loadingScreen("Dienstregeling wordt opgebouwd...");
         ttWork();
         trainOk = ttResult;
         printf("[tijd] dienstregeling klaar %.1f s\n", since());
@@ -598,6 +670,7 @@ int main(int argc, char** argv) {
         if (!trainOk && !shotPath) Platform::showError(err.c_str());
     }
     fflush(stdout);
+    loadingStep(5);
     world.setSignTexture(atlas.finish());
     tlog("bordenatlas");
     Boards boards;  // elektronische NS-borden en binnenschermen (dynamische textuur)
@@ -611,7 +684,7 @@ int main(int argc, char** argv) {
     tlog("kaart init");
     map.addPlatforms(stations.centraalPlatforms());
     tlog("dienstregeling + borden + kaart");
-    loadingScreen("Personages worden gemaakt...");
+    loadingStep(6);
     People people;
     people.init(64);
     people.setPlayer(chars[activeChar]);
@@ -959,6 +1032,7 @@ int main(int argc, char** argv) {
     tlog("voor traffic.reset");
     if (trainOk) traffic.reset(defaultMinutes * 60.0, collision);
     tlog("na traffic.reset");
+    loadingStep(7);
 
     auto startGame = [&](int spawnNo, int minutes, double clockSec = -1) {
         ttFinish(true);
@@ -2249,6 +2323,8 @@ int main(int argc, char** argv) {
 
     double prevNow = Platform::time();
     tlog("hoofdlus (menu)");
+    loadStep = -1;  // opstarten klaar: geen balken meer (loadingScreen weer met alleen een regel tekst)
+    Loading::hook = nullptr;
     Prof::st().gpuOk = glQueryCounter && glGenQueries && glGetQueryObjectui64v;
     if (const char* pf = getenv("OV_PROF")) { Prof::st().log = fopen(pf, "w"); Prof::st().on = getenv("OV_PROFSHOW") != nullptr; }
     while (Platform::pump()) {

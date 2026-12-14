@@ -5,6 +5,7 @@
 // Alles wordt opgebouwd in het lokale stationsassenstelsel (u langs de sporen, v naar het noorden).
 #include "station.h"
 #include <chrono>
+#include "loading.h"
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -834,7 +835,9 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
 void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     auto stT0 = std::chrono::steady_clock::now();
     auto stLog = [&](const char* what) {
-        printf("[stations] %s %.2f s\n", what, std::chrono::duration<double>(std::chrono::steady_clock::now() - stT0).count());
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - stT0).count();
+        printf("[stations] %s %.2f s\n", what, t);
+        Loading::tick(std::min(0.95, t / 2.6));  // laadscherm (gemeten totaal ~2,6 s)
     };
     foodCounters.clear();
     g_food = &foodCounters;
@@ -1615,13 +1618,19 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         const float CELL = 400.0f;
         std::map<std::pair<int, int>, MeshBuilder> cells;
         std::map<std::pair<int, int>, std::unordered_map<uint32_t, uint32_t>> remap;
+        std::pair<int, int> lastKey;
+        MeshBuilder* lastDst = nullptr;
+        std::unordered_map<uint32_t, uint32_t>* lastRm = nullptr;
         for (size_t t = 0; t + 2 < mb.i.size(); t += 3) {
             const Vertex& a = mb.v[mb.i[t]];
             const Vertex& b2 = mb.v[mb.i[t + 1]];
             const Vertex& c = mb.v[mb.i[t + 2]];
             auto key = std::make_pair((int)std::floor((a.px + b2.px + c.px) / 3 / CELL), (int)std::floor((a.pz + b2.pz + c.pz) / 3 / CELL));
-            MeshBuilder& dst = cells[key];
-            auto& rm = remap[key];
+            // opeenvolgende driehoeken liggen meestal in hetzelfde vak: dat vak onthouden (scheelt twee map-zoekacties)
+            if (!lastDst || key != lastKey) { lastKey = key; lastDst = &cells[key]; lastRm = &remap[key]; }
+            if ((t & 0x3ffff) == 0) Loading::tick();
+            MeshBuilder& dst = *lastDst;
+            auto& rm = *lastRm;
             for (int k = 0; k < 3; k++) {
                 uint32_t src = mb.i[t + k];
                 auto it = rm.find(src);

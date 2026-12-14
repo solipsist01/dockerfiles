@@ -315,6 +315,8 @@ void Train::updateInner(float dt, double clock, float authority, const Collision
         gang_[g] = clampf(gang_[g] + (gangTarget_[g] > 0.5f ? dt : -dt) / 1.0f, 0, 1);
     }
     for (int e = 0; e < 2; e++) cabDoor_[e] = clampf(cabDoor_[e] + (cabDoorTarget_[e] > 0.5f ? dt : -dt) / 0.9f, 0, 1);
+    // armleuningen: in 0,6 s omhoog of omlaag
+    for (size_t a = 0; a < arm_.size(); a++) arm_[a] = clampf(arm_[a] + (armTarget_[a] > 0.5f ? dt : -dt) / 0.6f, 0, 1);
     cabMsgT_ = std::max(0.0f, cabMsgT_ - dt);
     snd_.speed = v_;
     if (remote_) {
@@ -716,6 +718,13 @@ bool Train::drawTs(World& world, int pass) const {
         st.doorZ = dz;
         st.doorVal = dv;
         st.nDoor = 2;
+        if (armsReady() && armOff_[i + 1] > armOff_[i]) {
+            st.arm = &arm_[armOff_[i]];
+            st.nArm = armOff_[i + 1] - armOff_[i];
+        } else {
+            st.arm = nullptr;
+            st.nArm = 0;
+        }
         bool leading = cs != 0 && (cs > 0) == !flipped_;
         st.head = cs != 0 && leading;
         st.tail = cs != 0 && !leading;
@@ -914,7 +923,33 @@ void Train::drawButtons(World& world, Vec3 cam) const {
     destroyMesh(m);
 }
 
+bool Train::armsReady() const {
+    if (!armOff_.empty()) return true;
+    if (rs_->tsModel.empty()) return false;
+    TsModel* tm = tsModel(rs_->tsModel);
+    if (!tm->ready() || tm->cars() != rs_->cars) return false;
+    armOff_.assign(rs_->cars + 1, 0);
+    for (int c = 0; c < rs_->cars; c++) armOff_[c + 1] = armOff_[c] + tm->armCount(c);
+    float up = getenv("OV_ARMSUP") ? 1.0f : 0.0f;  // test: alle armleuningen omhoog
+    arm_.assign(armOff_.back(), up);
+    armTarget_.assign(armOff_.back(), up);
+    return true;
+}
+
 void Train::hotspots(std::vector<Hotspot>& out) const {
+    // armleuningen (TS-model): richtkruis op de leuning, E = omhoog / omlaag
+    if (playerInside && armsReady()) {
+        TsModel* tm = tsModel(rs_->tsModel);
+        for (int car = 0; car < rs_->cars; car++) {
+            float sg = rs_->cabSign(car) < 0 ? -1.0f : 1.0f;  // canoniek -> lokaal
+            for (int a = 0; a < armOff_[car + 1] - armOff_[car]; a++) {
+                int g = armOff_[car] + a;
+                Vec3 p = tm->armPos(car, a, arm_[g]);
+                out.push_back({Hotspot::DOOR, car, sg * p.x, p.y, sg * p.z, 0.13f, 5000 + g,
+                               armTarget_[g] > 0.5f ? "E / klik: armleuning omlaag" : "E / klik: armleuning omhoog"});
+            }
+        }
+    }
     if (rs_->gangwayDoors)
         for (int g = 0; g + 1 < rs_->cars; g++) {
             std::string label = gang_[g] > 0.5f ? "E / klik: tussendeur sluiten" : "E / klik: hendel - tussendeur openen";
@@ -969,6 +1004,11 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
 
 void Train::activate(const Hotspot& h) {
     if (h.kind != Hotspot::DOOR) return;
+    if (h.id >= 5000) {  // armleuning
+        size_t g = (size_t)(h.id - 5000);
+        if (g < armTarget_.size()) armTarget_[g] = armTarget_[g] > 0.5f ? 0.0f : 1.0f;
+        return;
+    }
     if (h.id >= 1000) {  // deurknop binnen
         int i = (h.id - 1000) / 2, side = (h.id - 1000) % 2 ? 1 : -1;
         if (side == doorSide_) pressDoor(i / 2, i % 2);
