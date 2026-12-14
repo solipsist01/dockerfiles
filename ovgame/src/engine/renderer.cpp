@@ -42,8 +42,10 @@ void destroyMesh(Mesh& m) {
     m = Mesh();
 }
 
+long long g_drawCalls = 0;
 void drawMesh(const Mesh& m) {
     if (!m.count) return;
+    g_drawCalls++;
     glBindVertexArray(m.vao);
     glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_INT, nullptr);
 }

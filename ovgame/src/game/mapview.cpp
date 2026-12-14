@@ -299,7 +299,7 @@ void MapView::drawLayer(const Layer& l, GLsizei first, GLsizei count) {
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void*)(first * sizeof(uint32_t)));
 }
 
-void MapView::render(int x0, int y0, int w, int h, float cx, float cz, float scale, const MapContext& ctx, int sw, int shh, bool mini) {
+void MapView::render(int x0, int y0, int w, int h, float cx, float cz, float scale, const MapContext& ctx, int sw, int shh, bool mini, int parts) {
     loadsThisFrame_ = 0;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -330,7 +330,19 @@ void MapView::render(int x0, int y0, int w, int h, float cx, float cz, float sca
         dv.push_back({ax, bz2, 0, 0, 0, 0, c, u0, v1});
         di.insert(di.end(), {b, b + 1, b + 2, b, b + 2, b + 3});
     };
-    if (aerial) {
+    if ((parts & 4) && miniTex_) {
+        // vaste lagen uit de minikaart-buffer (rij 0 van de textuur = zuidkant)
+        float hw = miniT_ / 2.0f / miniScale_;
+        dv.clear(); di.clear();
+        quad(miniCx_ - hw, miniCz_ - hw, miniCx_ + hw, miniCz_ + hw, rgba(1, 1, 1), 0, 1, 1, 0);
+        upload(dyn_, dv, di);
+        glUniform1i(uUseTex_, 1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, miniTex_);
+        drawLayer(dyn_, 0, dyn_.count);
+        glUniform1i(uUseTex_, 0);
+    } else if (!(parts & 1)) {
+    } else if (aerial) {
         glUniform1i(uUseTex_, 1);
         glActiveTexture(GL_TEXTURE0);
         for (const TileRef& t : tiles_) {
@@ -357,10 +369,17 @@ void MapView::render(int x0, int y0, int w, int h, float cx, float cz, float sca
                 drawLayer(lines_[0], lineStart_[slot], lineStart_[slot + 1] - lineStart_[slot]);
             }
     }
-    drawLayer(rails_, 0, rails_.count);
+    if (parts & 1) drawLayer(rails_, 0, rails_.count);
 
     // ---- live: bushaltes, treinen, bussen, speler ----
     dv.clear(); di.clear();
+    if (!(parts & 2)) {
+        glBindVertexArray(0);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        return;
+    }
     if (!aerial && scale > 0.5f)
         for (auto& b : busStops_)
             if (b.first > vx0 && b.first < vx1 && b.second > vz0 && b.second < vz1)
@@ -676,7 +695,42 @@ void MapView::drawMini(TextRenderer& text, const MapContext& ctx, int w, int h) 
     text.begin(w, h);
     text.rect((float)x0 - 3, (float)y0 - 3, (float)size + 6, (float)size + 6, {0, 0, 0, 0.6f});
     text.end();
-    render(x0, y0, size, size, ctx.player.x, ctx.player.z, scale, ctx, w, h, true);
+    if (aerial) {
+        render(x0, y0, size, size, ctx.player.x, ctx.player.z, scale, ctx, w, h, true);
+    } else {
+        // schaal in stapjes van ~10% (anders bij elke snelheidsverandering opnieuw), buffer 2x zo groot als de minikaart
+        scale = std::exp(std::round(std::log(scale) / 0.1f) * 0.1f);
+        int T = size * 2;
+        bool need = !miniTex_ || miniT_ != T || std::fabs(scale - miniScale_) > 1e-4f * scale ||
+                    std::fabs(ctx.player.x - miniCx_) * scale > size * 0.45f || std::fabs(ctx.player.z - miniCz_) * scale > size * 0.45f;
+        if (need) {
+            if (miniT_ != T) {
+                if (!miniTex_) glGenTextures(1, &miniTex_);
+                glBindTexture(GL_TEXTURE_2D, miniTex_);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, T, T, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                if (!miniFbo_) glGenFramebuffers(1, &miniFbo_);
+                glBindFramebuffer(GL_FRAMEBUFFER, miniFbo_);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, miniTex_, 0);
+                miniT_ = T;
+            }
+            GLint prevFbo = 0, vp[4];
+            glGetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &prevFbo);
+            glGetIntegerv(GL_VIEWPORT, vp);
+            glBindFramebuffer(GL_FRAMEBUFFER, miniFbo_);
+            glViewport(0, 0, T, T);
+            render(0, 0, T, T, ctx.player.x, ctx.player.z, scale, ctx, T, T, true, 1);
+            glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+            glViewport(vp[0], vp[1], vp[2], vp[3]);
+            miniCx_ = ctx.player.x;
+            miniCz_ = ctx.player.z;
+            miniScale_ = scale;
+        }
+        render(x0, y0, size, size, ctx.player.x, ctx.player.z, scale, ctx, w, h, true, 2 | 4);
+    }
     text.begin(w, h);
     const Color4 WHITE{1, 1, 1, 1};
     // noordpijl en klok

@@ -2,6 +2,7 @@
 
 #define X(ret, name, params) PFN_##name name = nullptr;
 GL_FUNC_LIST(X)
+GL_OPT_LIST(X)
 #undef X
 
 static void* getProc(const char* n) {
@@ -17,6 +18,9 @@ bool loadGLFunctions() {
     bool ok = true;
 #define X(ret, name, params) name = (PFN_##name)getProc(#name); if (!name) ok = false;
     GL_FUNC_LIST(X)
+#undef X
+#define X(ret, name, params) name = (PFN_##name)getProc(#name);
+    GL_OPT_LIST(X)
 #undef X
     return ok;
 }

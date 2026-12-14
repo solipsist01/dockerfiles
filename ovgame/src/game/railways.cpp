@@ -1,8 +1,20 @@
 #include "railways.h"
+#include <map>
+
+// vak van 500 m voor de spoor-meshes (tekenen alleen wat in de buurt en in beeld is)
+static size_t g_cntBallast = 0, g_cntBridge = 0, g_cntRails = 0, g_cntSlope = 0;
+static long long railChunk(Vec3 p) {
+    long long cx = (long long)std::floor(p.x / 500.0f), cz = (long long)std::floor(p.z / 500.0f);
+    return (cx << 32) ^ (cz & 0xffffffffLL);
+}
 #include <algorithm>
 #include <cstdio>
 #include <map>
 #include <queue>
+#include <atomic>
+#include <cstring>
+#include <thread>
+#include <unordered_map>
 #include "../engine/meshbuilder.h"
 
 // ---------------- TrackPath ----------------
@@ -114,6 +126,7 @@ void Railways::build(const World& world) {
             }
             Vec3 sa = normalize(Vec3(-dirA.z, 0, dirA.x)), sb = normalize(Vec3(-dirB.z, 0, dirB.x));
             float e0 = EX_TRACKBED + along, e1 = EX_TRACKBED + along + len;
+            size_t vBal = mb.v.size();
             // ballastbed: boven 3,0 m breed, talud naar 4,4 m op -0,5 m
             {
                 Vec3 up(0, 1, 0);
@@ -126,6 +139,8 @@ void Railways::build(const World& world) {
                             na, nb, nb, na, BALLAST * 0.9f, EX_PLAIN);
                 }
             }
+            g_cntBallast += mb.v.size() - vBal;
+            size_t vBr = mb.v.size();
             // brug: betonnen dek met randbalk/borstwering, pijlers; grote rivierbruggen met een stalen vakwerk
             if (r.bridge) {
                 Vec3 mid = (a + b) * 0.5f, sm = normalize(sa + sb);
@@ -195,6 +210,8 @@ void Railways::build(const World& world) {
                     }
                 }
             }
+            g_cntBridge += mb.v.size() - vBr;
+            size_t vRail = mb.v.size();
             // rails (kop 7 cm, 17 cm hoog boven de dwarsligger)
             for (int s = -1; s <= 1; s += 2) {
                 Vec3 ra = a + sa * (GAUGE_HALF * s), rb = b + sb * (GAUGE_HALF * s);
@@ -204,6 +221,8 @@ void Railways::build(const World& world) {
                 mb.quad(ra - wa, rb - wb, rb - wb + h, ra - wa + h, sa * -1.0f, RAILSIDE, EX_PLAIN);
                 mb.quad(ra + wa, ra + wa + h, rb + wb + h, rb + wb, sa, RAILSIDE, EX_PLAIN);
             }
+            g_cntRails += mb.v.size() - vRail;
+            size_t vSlope = mb.v.size();
             // talud naar het maaiveld waar het spoor iets boven het terrein ligt (niet bij bruggen)
             for (int s = -1; s <= 1 && !r.bridge; s += 2) {
                 Vec3 ea = a + sa * (2.2f * s) - Vec3(0, 0.5f, 0), eb = b + sb * (2.2f * s) - Vec3(0, 0.5f, 0);
@@ -216,8 +235,9 @@ void Railways::build(const World& world) {
                     mb.quad(ea, eb, fb, fa, n, SLOPE, EX_PLAIN);
                 }
             }
+            g_cntSlope += mb.v.size() - vSlope;
             along += len;
-            if (mb.v.size() > 400000) { pending_.push_back(std::move(mb)); mb = MeshBuilder(); }
+            if (mb.v.size() > 400000 || railChunk(a) != railChunk(b)) { pending_.push_back(std::move(mb)); mb = MeshBuilder(); }  // per stuk van 500 m (zie upload)
         }
         // ---- graaf ----
         int prev = -1;
@@ -280,6 +300,41 @@ void Railways::build(const World& world) {
     }
     buildIndex();
     buildCatenary(world);
+    dedupePending();
+}
+
+// Opeenvolgende stukjes spoor/draad leggen elk hun eigen begin- en eindpunten aan; die zijn (bijna) gelijk aan
+// die van het vorige stukje. Samenvoegen scheelt bijna de helft van het videogeheugen. Parallel per stuk.
+static void dedupeMesh(MeshBuilder& mb) {
+    struct K { int32_t q[10]; bool operator==(const K& o) const { return std::memcmp(q, o.q, sizeof q) == 0; } };
+    struct H { size_t operator()(const K& k) const { uint64_t h = 1469598103934665603ULL; for (int32_t x : k.q) h = (h ^ (uint32_t)x) * 1099511628211ULL; return (size_t)h; } };
+    std::unordered_map<K, uint32_t, H> seen;
+    seen.reserve(mb.v.size());
+    std::vector<uint32_t> remap(mb.v.size());
+    std::vector<Vertex> out;
+    out.reserve(mb.v.size() * 6 / 10);
+    for (size_t n = 0; n < mb.v.size(); n++) {
+        const Vertex& v = mb.v[n];
+        K k{{(int32_t)std::lround(v.px * 1000.0f), (int32_t)std::lround(v.py * 1000.0f), (int32_t)std::lround(v.pz * 1000.0f),
+             (int32_t)std::lround(v.nx * 500.0f), (int32_t)std::lround(v.ny * 500.0f), (int32_t)std::lround(v.nz * 500.0f),
+             (int32_t)std::lround(v.r * 500.0f), (int32_t)std::lround(v.g * 500.0f), (int32_t)std::lround(v.b * 500.0f),
+             (int32_t)std::lround(v.extra * 20.0f)}};
+        auto it = seen.emplace(k, (uint32_t)out.size());
+        if (it.second) out.push_back(v);
+        remap[n] = it.first->second;
+    }
+    for (uint32_t& q : mb.i) q = remap[q];
+    mb.v.swap(out);
+}
+
+void Railways::dedupePending() {
+    std::atomic<size_t> next{0};
+    auto work = [&] { for (size_t k; (k = next++) < pending_.size();) dedupeMesh(pending_[k]); };
+    unsigned n = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    std::vector<std::thread> th;
+    for (unsigned t = 1; t < n; t++) th.emplace_back(work);
+    work();
+    for (auto& t : th) t.join();
 }
 
 // Bovenleiding (1500 V): rijdraad op 5,5 m en draagkabel op 6,7 m boven het spoor, hangers om de 9 m.
@@ -344,7 +399,10 @@ void Railways::buildCatenary(const World& world) {
                     mb.box(h + rr * zz + Vec3(0, 5.95f, 0), {0.06f, 0.9f, 0.06f}, MAST * 0.8f, EX_PLAIN);
                     mb.box(h + Vec3(0, 6.42f, 0), {0.9f, 0.06f, 0.10f}, MAST * 0.8f, EX_PLAIN);
                 } else {
-                    mb.box(h + rr * (zz * 0.5f) + Vec3(0, 6.1f, 0), {0.012f, 1.2f, 0.012f}, WIRE, EX_PLAIN);
+                    // dun draadje: twee gekruiste vlakjes i.p.v. een blokje (8 i.p.v. 24 hoekpunten)
+                    Vec3 c = h + rr * (zz * 0.5f), lo = c + Vec3(0, 5.5f, 0), hi = c + Vec3(0, 6.7f, 0), w1 = rr * 0.006f, w2 = d * 0.006f;
+                    mb.quad(lo - w1, lo + w1, hi + w1, hi - w1, d, WIRE, EX_PLAIN);
+                    mb.quad(lo - w2, lo + w2, hi + w2, hi - w2, rr, WIRE, EX_PLAIN);
                 }
                 nextHanger += r.tunnel ? 12.0f : 9.0f;
             }
@@ -391,21 +449,47 @@ void Railways::buildCatenary(const World& world) {
                 nextMast += 55.0f;
             }
             along += len;
-            if (mb.v.size() > 400000) { pending_.push_back(std::move(mb)); mb = MeshBuilder(); }
+            if (mb.v.size() > 400000 || railChunk(a) != railChunk(b)) { pending_.push_back(std::move(mb)); mb = MeshBuilder(); }  // per stuk van 500 m (zie upload)
         }
     }
     if (!mb.v.empty()) pending_.push_back(std::move(mb));
 }
 
 void Railways::upload() {
-    for (MeshBuilder& mb : pending_) meshes_.push_back(mb.upload());
+    // samenvoegen per vak van 500 m (midden van elk stuk), zodat alleen de vakken in beeld getekend worden
+    std::map<long long, MeshBuilder> byChunk;
+    for (MeshBuilder& mb : pending_) {
+        if (mb.v.empty()) continue;
+        Vec3 mn(1e9f, 1e9f, 1e9f), mx(-1e9f, -1e9f, -1e9f);
+        for (const Vertex& v : mb.v) {
+            mn = Vec3(std::min(mn.x, v.px), std::min(mn.y, v.py), std::min(mn.z, v.pz));
+            mx = Vec3(std::max(mx.x, v.px), std::max(mx.y, v.py), std::max(mx.z, v.pz));
+        }
+        MeshBuilder& d = byChunk[railChunk((mn + mx) * 0.5f)];
+        uint32_t off = (uint32_t)d.v.size();
+        d.v.insert(d.v.end(), mb.v.begin(), mb.v.end());
+        d.i.reserve(d.i.size() + mb.i.size());
+        for (uint32_t q : mb.i) d.i.push_back(q + off);
+    }
     pending_.clear();
+    size_t tris = 0, verts = 0;
+    for (auto& kv : byChunk) { tris += kv.second.i.size() / 3; verts += kv.second.v.size(); meshes_.push_back(kv.second.upload()); }
+    printf("[spoor] hoekpunten voor samenvoegen: ballast %.1f M, bruggen %.1f M, rails %.1f M, talud %.1f M, bovenleiding %.1f M\n", g_cntBallast / 1e6, g_cntBridge / 1e6,
+           g_cntRails / 1e6, g_cntSlope / 1e6, (verts - g_cntBallast - g_cntBridge - g_cntRails - g_cntSlope) / 1e6);
+    printf("[spoor] %zu vakken, %.1f miljoen driehoeken, %.1f miljoen hoekpunten, %.0f MB videogeheugen\n", meshes_.size(), tris / 1e6, verts / 1e6,
+           (verts * sizeof(Vertex) + tris * 12) / 1048576.0);
 }
 
 void Railways::draw(World& world) const {
     world.setMode(MODE_OBJECT);
     world.setModel(Mat4::identity());
-    for (const Mesh& m : meshes_) drawMesh(m);
+    // alleen vakken binnen het zicht en in beeld (vroeger: het hele spoornet van Nederland elke frame)
+    Vec3 cam = world.camPos();
+    float maxD = world.drawDistance + 300.0f;
+    for (const Mesh& m : meshes_) {
+        if (World::boxDistance(cam, m.bmin, m.bmax) > maxD || !world.visible(m.bmin, m.bmax)) continue;
+        drawMesh(m);
+    }
 }
 
 void Railways::buildIndex() {

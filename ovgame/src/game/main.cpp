@@ -54,6 +54,7 @@
 #include "people.h"
 #include <mmsystem.h>
 #include "collision.h"
+#include "prof.h"
 #include "mapview.h"
 #include "menu.h"
 #include "datastore.h"
@@ -1149,17 +1150,21 @@ int main(int argc, char** argv) {
     };
     float worldDt = -1;  // multiplayer: tijdstap voor treinen en bussen (echte frametijd + bijsturen naar de serverklok)
     auto simulate = [&](float dt, const Input& in) {
-        stations.update(dt, player.pos, collision);  // wist ook de bewegende botsingsobjecten
+        { Prof::Scope ps("sim stations"); stations.update(dt, player.pos, collision); }  // wist ook de bewegende botsingsobjecten
         float wdt = worldDt >= 0 ? worldDt : dt;
         if (trainOk) {
-            traffic.update(wdt, collision);
+            { Prof::Scope ps("sim treinen"); traffic.update(wdt, collision); }
+            Prof::Scope ps("sim treinbotsing");
             for (Train* t : traffic.trains()) t->addCollision(collision);
         }
         fallbackClock += wdt;
-        buses.update(wdt, trainOk ? traffic.clock() : fallbackClock, player.pos, player.vehicle, player.seat >= 0);
+        { Prof::Scope ps("sim bussen"); buses.update(wdt, trainOk ? traffic.clock() : fallbackClock, player.pos, player.vehicle, player.seat >= 0); }
         announcer.update(wdt);
-        if (trainOk)
+        if (trainOk) {
+            Prof::Scope ps("sim reizigers");
             tpeople.update(dt, traffic.trains(), traffic.clock(), player.pos, player.vehicle, player.car, player.lx, player.lz, collision, people.poolSize());
+        }
+        Prof::Scope ps("sim rest");
         buses.addCollision(collision, player.pos);
         taxis.update(wdt);
         taxis.addCollision(collision, player.pos, player.vehicle);
@@ -2244,6 +2249,8 @@ int main(int argc, char** argv) {
 
     double prevNow = Platform::time();
     tlog("hoofdlus (menu)");
+    Prof::st().gpuOk = glQueryCounter && glGenQueries && glGetQueryObjectui64v;
+    if (const char* pf = getenv("OV_PROF")) { Prof::st().log = fopen(pf, "w"); Prof::st().on = getenv("OV_PROFSHOW") != nullptr; }
     while (Platform::pump()) {
         ttFinish(false);
         double now = Platform::time();
@@ -2472,6 +2479,7 @@ int main(int argc, char** argv) {
         }
 
         // ---------- geluid: dichtstbijzijnde treinen ----------
+        Prof::Scope* psFrame = new Prof::Scope("geluid+interactie");
         if (audioOn && trainOk) {
             SoundSet::updateAll();  // opgenomen treingeluid: binnengekomen WAV's laden
             std::vector<std::pair<float, const Train*>> nearT;
@@ -2581,9 +2589,11 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (w <= 0 || h <= 0) continue;
+        if (w <= 0 || h <= 0) { delete psFrame; continue; }
         renderer.resize(w, h);
 
+        delete psFrame;
+        psFrame = new Prof::Scope("camera+kaartgegevens");
         // ---------- daglicht ----------
         double clock = trainOk ? traffic.clock() : defaultMinutes * 60.0;
         // altijd licht (Opties): de klok loopt door, de zon blijft op 13:00
@@ -2784,15 +2794,27 @@ int main(int argc, char** argv) {
             };
             // borden: vóór de scene in hun textuur tekenen (eigen framebuffer)
             Train* screenTrain = inTrain ? inTrain : tvTrain;
-            if (trainOk) omroep.update(dt, traffic, world, inTrain, player.pos, traffic.clock());
-            boards.update(stations.boards, traffic, eye, trainOk ? traffic.clock() : fallbackClock, text, screenTrain, dt);
+            delete psFrame;
+            psFrame = nullptr;
+            {
+                Prof::Scope ps("borden+omroep", true);
+                if (trainOk) omroep.update(dt, traffic, world, inTrain, player.pos, traffic.clock());
+                boards.update(stations.boards, traffic, eye, trainOk ? traffic.clock() : fallbackClock, text, screenTrain, dt);
+            }
+            Prof::Scope* psDraw = new Prof::Scope("teken terrein+gebouwen", true);
             renderer.beginScene(world.skyColor);
             world.beginDraw(vp, eye);
             world.drawStatic();
+            delete psDraw;
+            psDraw = new Prof::Scope("teken spoor+wegen", true);
             railways.draw(world);
             roads.draw(world, eye, trainOk ? traffic.clock() : fallbackClock);
+            delete psDraw;
+            psDraw = new Prof::Scope("teken stations", true);
             if (!noStations) stations.drawOpaque(world);
             if (!noStations) boards.draw(world);
+            delete psDraw;
+            psDraw = new Prof::Scope("teken bussen/overig", true);
             for (Train* t : traffic.trains()) { t->richScreens = t == screenTrain; t->playerInside = t == inTrain; }
             if (screenTrain) boards.drawRide(world, *screenTrain);
             busStation.draw(world);
@@ -2803,6 +2825,8 @@ int main(int argc, char** argv) {
             buurt.drawOpaque(world, eye);
             spawner.draw(world);
             cafetarias.drawOpaque(world, eye);
+            delete psDraw;
+            psDraw = new Prof::Scope("teken treinen", true);
             for (Train* t : traffic.trains()) {
                 CarPose c = t->carPose(t->carCount() / 2);
                 if (std::hypot(c.x - eye.x, c.z - eye.z) < std::min(2600.0f, world.drawDistance + 600.0f) && trainVisible(t)) t->drawOpaque(world);
@@ -2829,6 +2853,8 @@ int main(int argc, char** argv) {
                 drawMesh(nm);
                 destroyMesh(nm);
             }
+            delete psDraw;
+            psDraw = new Prof::Scope("teken personen", true);
             // personages: reizigers, conducteurs, machinisten en (derde persoon) jijzelf
             {
                 std::vector<PersonDraw> persons;
@@ -2944,6 +2970,8 @@ int main(int argc, char** argv) {
                 charR.end();
                 world.beginDraw(vp, eye);
             }
+            delete psDraw;
+            psDraw = new Prof::Scope("teken glas", true);
             world.beginTransparent();
             stations.drawGlass(world);
             buses.drawGlass(world, eye);
@@ -2957,7 +2985,10 @@ int main(int argc, char** argv) {
             }
             world.endTransparent();
             glBindVertexArray(0);
+            delete psDraw;
+            psDraw = new Prof::Scope("afwerking (scene)", true);
             renderer.endScene();
+            delete psDraw;
         } else {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glViewport(0, 0, w, h);
@@ -3093,7 +3124,8 @@ int main(int argc, char** argv) {
             }
         } else if (!noHud) {
             // ---------- minimap ----------
-            map.drawMini(text, mctx, w, h);
+            { Prof::Scope pm("minimap", true); map.drawMini(text, mctx, w, h); }
+            Prof::Scope* psHud = new Prof::Scope("HUD", true);
 
             // ---------- HUD ----------
             text.begin(w, h);
@@ -3416,7 +3448,33 @@ int main(int argc, char** argv) {
                 spawner.msgT = 4;
             }
             text.end();
+            delete psHud;
         }
+        delete psFrame;
+        // ---------- prestatiemeter (F3) ----------
+        if (Prof::st().on) {
+            const Prof::State& P = Prof::st();
+            text.begin(w, h);
+            float fs3 = 16 * ui, lh3 = 20 * ui, bx = w - 470 * ui, by = 320 * ui;  // onder de klok
+            float cC = bx + 340 * ui, cG = bx + 440 * ui;                          // rechterkant van de kolommen
+            int nT = trainOk ? (int)traffic.trains().size() : 0;
+            text.rect(bx - 10 * ui, by - 8 * ui, 460 * ui, lh3 * (P.s.size() + 4.5f), {0, 0, 0, 0.72f});
+            text.text(bx, by, fmt("%.0f fps  (%.1f ms per beeld)   F3: uit", P.fps, P.frameMs), fs3, {1, 0.85f, 0.2f, 1});
+            text.text(bx, by + lh3, fmt("%lld tekenopdrachten, %d treinen, %d tegels", P.lastDraws, nT, world.loadedTiles()), fs3, {1, 1, 1, 1});
+            auto right = [&](float xr, float y, const std::string& t, Color4 c) { text.text(xr - text.measure(t, fs3), y, t, fs3, c); };
+            text.text(bx, by + lh3 * 2, "onderdeel", fs3, {0.7f, 0.8f, 1, 1});
+            right(cC, by + lh3 * 2, "CPU ms", {0.7f, 0.8f, 1, 1});
+            right(cG, by + lh3 * 2, "GPU ms", {0.7f, 0.8f, 1, 1});
+            for (size_t i = 0; i < P.s.size(); i++) {
+                const Prof::Section& x = P.s[i];
+                float y = by + lh3 * (3 + i);
+                text.text(bx, y, x.name, fs3, {1, 1, 1, 1});
+                right(cC, y, fmt("%.2f", x.cpu), {1, 1, 1, 1});
+                right(cG, y, x.hasGpu && P.gpuOk ? fmt("%.2f", x.gpu) : std::string("-"), {1, 1, 1, 1});
+            }
+            text.end();
+        }
+        if (!uiMode && in.pressed[VK_F3]) Prof::st().on = !Prof::st().on;
         // ---------- multiplayer: namen boven de hoofden, chat, spelerslijst ----------
         if (net.connected() && state == PLAYING) {
             text.begin(w, h);
@@ -3493,7 +3551,11 @@ int main(int argc, char** argv) {
             renderer.saveScreenshot(shotPath);
             break;
         }
-        Platform::swap();
+        {
+            Prof::Scope ps("wachten op scherm (swap)", true);
+            Platform::swap();
+        }
+        Prof::endFrame(dt * 1000.0);
         // fps-limiet: de rest van de frametijd slapen (grof met Sleep, het laatste stukje wachten)
         if (FPS_LIMIT[setFps] > 0 && !shotPath) {
             static double nextFrame = 0;

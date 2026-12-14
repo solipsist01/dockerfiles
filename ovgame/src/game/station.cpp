@@ -4,6 +4,7 @@
 //  - AHN: hoogte van het spoor (perrons = spoor + 0,8 m)
 // Alles wordt opgebouwd in het lokale stationsassenstelsel (u langs de sporen, v naar het noorden).
 #include "station.h"
+#include <chrono>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -672,6 +673,37 @@ ShopStyle style(Vec3 bg, Vec3 fg) { return {bg, fg, Vec3(0.55f, 0.53f, 0.50f), b
 
 // Kleine hoogteverschuiving per OSM-perron (0, 1,5 of 3 cm): aangrenzende perronvlakken overlappen in OSM soms een
 // stukje; op precies dezelfde hoogte geeft dat op afstand z-fighting (knipperen).
+// Snelle opzoektabellen voor het bouwen van de perrons (vroeger: per perronrand het hele land doorlopen)
+struct StationLookup {
+    const World* w = nullptr;
+    size_t nRails = 0, nPoints = 0, nPlat = 0;
+    std::unordered_map<long long, std::vector<std::pair<float, float>>> railGrid;  // railpunten (elk 2e, zoals voorheen) per vak van 50 m
+    std::vector<const MapPoint*> stations;                                          // alleen stationspunten
+    struct Box { float x0, z0, x1, z1; };
+    std::vector<Box> platBox;                                                       // omhullende per OSM-perron
+};
+static long long lkKey(int cx, int cz) { return ((long long)cx << 32) ^ (long long)(unsigned)cz; }
+static const StationLookup& stationLookup(const World& world) {
+    static StationLookup L;
+    if (L.w == &world && L.nRails == world.rails.size() && L.nPoints == world.points.size() && L.nPlat == world.platforms.size()) return L;
+    L = StationLookup();
+    L.w = &world;
+    L.nRails = world.rails.size();
+    L.nPoints = world.points.size();
+    L.nPlat = world.platforms.size();
+    for (const RailLine& r : world.rails)
+        for (size_t q = 0; q < r.pts.size(); q += 2)
+            L.railGrid[lkKey((int)std::floor(r.pts[q].x / 50.0f), (int)std::floor(r.pts[q].z / 50.0f))].push_back({r.pts[q].x, r.pts[q].z});
+    for (const MapPoint& mp : world.points)
+        if (mp.kind == POINT_STATION) L.stations.push_back(&mp);
+    for (const OsmPlatform& p : world.platforms) {
+        StationLookup::Box b{1e9f, 1e9f, -1e9f, -1e9f};
+        for (auto& q : p.pts) { b.x0 = std::min(b.x0, q.first); b.z0 = std::min(b.z0, q.second); b.x1 = std::max(b.x1, q.first); b.z1 = std::max(b.z1, q.second); }
+        L.platBox.push_back(b);
+    }
+    return L;
+}
+
 float platOffset(const World& w, const OsmPlatform& p) { return (float)((&p - w.platforms.data()) % 3) * 0.015f; }
 
 bool inPassage(float u, float v, float margin) {
@@ -695,11 +727,21 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
         Vec3 m = (a + b) * 0.5f;
         if (pointInPoly(P, m.x + n.x * 0.5f, m.z + n.z * 0.5f)) n = n * -1.0f;
         float best = 1e9f;
-        for (const RailLine& r : world.rails)
-            for (size_t q = 0; q < r.pts.size(); q += 2) {
-                if (std::fabs(r.pts[q].x - m.x) > len + 10 || std::fabs(r.pts[q].z - m.z) > len + 10) continue;
-                best = std::min(best, std::hypot(r.pts[q].x - (m.x + n.x * 1.65f), r.pts[q].z - (m.z + n.z * 1.65f)));
-            }
+        {
+            const StationLookup& L = stationLookup(world);
+            float R = len + 10;
+            int cx0 = (int)std::floor((m.x - R) / 50.0f), cx1 = (int)std::floor((m.x + R) / 50.0f);
+            int cz0 = (int)std::floor((m.z - R) / 50.0f), cz1 = (int)std::floor((m.z + R) / 50.0f);
+            for (int gx = cx0; gx <= cx1; gx++)
+                for (int gz = cz0; gz <= cz1; gz++) {
+                    auto it = L.railGrid.find(lkKey(gx, gz));
+                    if (it == L.railGrid.end()) continue;
+                    for (const auto& q : it->second) {
+                        if (std::fabs(q.first - m.x) > R || std::fabs(q.second - m.z) > R) continue;
+                        best = std::min(best, std::hypot(q.first - (m.x + n.x * 1.65f), q.second - (m.z + n.z * 1.65f)));
+                    }
+                }
+        }
         if (best > 2.0f) continue;
         float ehd = std::atan2(u.x, u.z);
         // iets boven het perron (een paar mm gaf op afstand z-fighting); de onderkant zit onder het perronvlak
@@ -708,8 +750,8 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
     }
     // stationsmidden (overkapping)
     Vec3 stc(cx, 0, cz);
-    for (const MapPoint& mp : world.points)
-        if (mp.kind == POINT_STATION && mp.name == station) stc = Vec3(mp.x, 0, mp.z);
+    for (const MapPoint* mp : stationLookup(world).stations)
+        if (mp->name == station) stc = Vec3(mp->x, 0, mp->z);
     bool canopy = station == "Boxtel" || station == "Vught" || station == "'s-Hertogenbosch";
     float tc = (stc.x - cx) * ax.x + (stc.z - cz) * ax.z;
     float t0 = 1e9f, t1 = -1e9f;
@@ -790,6 +832,10 @@ void platformDetails(SB& s, const World& world, const OsmPlatform& p, const std:
 
 // =====================================================================================
 void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
+    auto stT0 = std::chrono::steady_clock::now();
+    auto stLog = [&](const char* what) {
+        printf("[stations] %s %.2f s\n", what, std::chrono::duration<double>(std::chrono::steady_clock::now() - stT0).count());
+    };
     foodCounters.clear();
     g_food = &foodCounters;
     SB s(col, atlas);
@@ -1274,6 +1320,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     s.sign("Treinen", NS_BLUE, W, 2.0f, PASSAGE_V0 + 6.0f, C - 0.5f, s.U, 0.55f);
     s.sign("Treinen  |  Bus", NS_BLUE, W, 2.0f, PASSAGE_V1 - 4.0f, C - 0.5f, s.U, 0.55f);
 
+    stLog("eindhoven");
     // ================= HALLEN: glazen puien met deuren =================
     struct Ent { float u, v; };
     const Ent ents[] = {{10.0f, 65.9f}, {-10.0f, 65.85f}, {5.0f, -91.7f}, {20.0f, -93.3f}};
@@ -1387,6 +1434,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     s.sign("Eindhoven Centraal", NS_BLUE, W, 0.0f, 66.4f, STATION_FLOOR + STATION_NORTH_HALL_H + 1.0f, s.U * -1.0f, 1.4f);
     s.sign("Eindhoven Centraal", NS_BLUE, W, 12.0f, -93.5f, STATION_FLOOR + STATION_SOUTH_HALL_H + 1.2f, s.U, 1.6f);
 
+    stLog("hallen");
     // ================= ANDERE STATIONS: perrons uit OSM =================
     // Strijp-S: perronhoogte en trapgaten
     SB ss(col, atlas, 1);
@@ -1437,8 +1485,8 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         uint32_t base = (uint32_t)s.op.v.size();
         Vec3 topCol = PLATFORM_TOP;
         float topEx = EX_PLAIN;
-        for (const MapPoint& mp : world.points)
-            if (mp.kind == POINT_STATION && mp.name == "Best" && std::hypot(mp.x - p.pts[0].first, mp.z - p.pts[0].second) < 350) {
+        for (const MapPoint* mpp : stationLookup(world).stations)
+            if (mpp->name == "Best" && std::hypot(mpp->x - p.pts[0].first, mpp->z - p.pts[0].second) < 350) {
                 topCol = Vec3(0.55f, 0.30f, 0.24f);  // rode klinkers (Best)
                 topEx = EX_PAVER;
             }
@@ -1454,9 +1502,14 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
                 // binnenrand tussen twee aansluitende perronvlakken (bijv. spoor 2 en 3): geen zijwand
                 Vec3 m = (A + B) * 0.5f;
                 bool shared = false;
-                for (const OsmPlatform& o : world.platforms)
+                const StationLookup& L = stationLookup(world);
+                for (size_t oi = 0; oi < world.platforms.size() && !shared; oi++) {
+                    const OsmPlatform& o = world.platforms[oi];
+                    const StationLookup::Box& bb = L.platBox[oi];
+                    if (m.x < bb.x0 - 1 || m.x > bb.x1 + 1 || m.z < bb.z0 - 1 || m.z > bb.z1 + 1) continue;  // ver weg: overslaan
                     if (&o != &p && (pointInPoly(o.pts, m.x + n.x * 0.5f, m.z + n.z * 0.5f) || pointInPoly(o.pts, m.x - n.x * 0.5f, m.z - n.z * 0.5f)))
                         shared = true;
+                }
                 if (shared) continue;
             }
             // in stukjes, niet boven een trapgat (Strijp-S)
@@ -1486,11 +1539,10 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         cx /= p.pts.size(); cz /= p.pts.size();
         std::string st;
         float best = 1e9f;
-        for (const MapPoint& mp : world.points)
-            if (mp.kind == POINT_STATION) {
-                float d = std::hypot(mp.x - cx, mp.z - cz);
-                if (d < best) { best = d; st = mp.name; }
-            }
+        for (const MapPoint* mp : stationLookup(world).stations) {
+            float d = std::hypot(mp->x - cx, mp->z - cz);
+            if (d < best) { best = d; st = mp->name; }
+        }
         if (st.empty() || best > 400) continue;
         // hoofdas van het perron
         float sxx = 0, szz = 0, sxz = 0;
@@ -1555,6 +1607,7 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         if (st != "Best") platformDetails(s, world, p, st, ax, cx, cz);
     }
 
+    stLog("osm-perrons");
     // ================= naar GPU =================
     // in vakken van 400 m opknippen (per driehoek, op het zwaartepunt), zodat alleen wat in beeld en dichtbij is
     // getekend wordt (alle stations langs de lijn zitten anders in een paar enorme meshes)
@@ -1578,9 +1631,13 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
         }
         for (auto& kv : cells) out.push_back(kv.second.upload());
     };
+    stLog("eigen stations + perrons");
     buildStrijpS(ss, world, pss);
+    stLog("strijp-s");
     buildBestStation(world, col, atlas, s.op, s.gl, elevators, bestCenter, bestPlatformY, bestHallY);
+    stLog("best");
     split(s.op, opaque_);
+    stLog("split");
     {
         MeshBuilder uo, ug;  // Utrecht Centraal: eigen meshes (groot)
         buildUtrechtCentraal(world, col, atlas, uo, ug, elevators, utrechtHall, utrechtPlatform, utrechtHallY);
@@ -1589,7 +1646,9 @@ void Stations::build(const World& world, Collision& col, SignAtlas& atlas) {
     }
     {
         MeshBuilder zo, zg;  // Zwolle: tunnel, opgangen, kappen (zwollestation.cpp)
+        stLog("utrecht");
         buildZwolle(world, col, atlas, zo, zg, elevators, escalators_, boards, zwolleTunnel);
+        stLog("zwolle");
         if (!zo.v.empty()) split(zo, opaque_);
         if (!zg.v.empty()) split(zg, glass_);
     }

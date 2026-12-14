@@ -14,6 +14,9 @@
 typedef char GLchar;
 typedef ptrdiff_t GLsizeiptr;
 typedef ptrdiff_t GLintptr;
+typedef unsigned long long GLuint64;
+#define GL_TIMESTAMP 0x8E28
+#define GL_QUERY_RESULT 0x8866
 
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_ELEMENT_ARRAY_BUFFER 0x8893
@@ -105,8 +108,17 @@ typedef ptrdiff_t GLintptr;
     X(GLenum, glCheckFramebufferStatus, (GLenum t)) \
     X(void, glBlitFramebuffer, (GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLbitfield mask, GLenum filter))
 
+// optioneel (prestatiemeter): ontbreekt het, dan start het spel gewoon
+#define GL_OPT_LIST(X) \
+    X(void, glGenQueries, (GLsizei n, GLuint* ids)) \
+    X(void, glQueryCounter, (GLuint id, GLenum target)) \
+    X(void, glGetQueryObjectui64v, (GLuint id, GLenum p, GLuint64* v))
+
 #define X(ret, name, params) typedef ret(APIENTRY* PFN_##name) params; extern PFN_##name name;
 GL_FUNC_LIST(X)
+#undef X
+#define X(ret, name, params) typedef ret(APIENTRY* PFN_##name) params; extern PFN_##name name;
+GL_OPT_LIST(X)
 #undef X
 
 bool loadGLFunctions();

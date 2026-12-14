@@ -83,6 +83,11 @@ private:
 
     void upload(Layer& l, const std::vector<V>& v, const std::vector<uint32_t>& i);
     void addLine(std::vector<V>& v, std::vector<uint32_t>& idx, const std::vector<std::pair<float, float>>& pts, float ww, float wpx, uint32_t c);
-    void render(int x0, int y0, int w, int h, float cx, float cz, float scale, const MapContext& ctx, int screenW, int screenH, bool mini);
+    // parts: 1 = vaste lagen (gebieden, wegen, spoor), 2 = live (treinen, bussen, speler), 4 = vaste lagen uit de minikaart-buffer
+    void render(int x0, int y0, int w, int h, float cx, float cz, float scale, const MapContext& ctx, int screenW, int screenH, bool mini, int parts = 3);
+    // minikaart: vaste lagen in een eigen textuur (niet elke frame het hele land tekenen); opnieuw bij verplaatsen/zoomen
+    GLuint miniTex_ = 0, miniFbo_ = 0;
+    int miniT_ = 0;
+    float miniCx_ = 0, miniCz_ = 0, miniScale_ = 0;
     void drawLayer(const Layer& l, GLsizei first, GLsizei count);
 };
