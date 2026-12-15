@@ -12,11 +12,18 @@ struct BusSection {
     Mesh body, glass;          // opaak (voertuig-shader) en ramen (glas-shader, transparant)
     float length = 12.0f;
     std::vector<float> doorZ;  // deuren (rechterzijde = lokale -x), midden
+    std::vector<float> doorW;  // breedte van elke deuropening
     float axleF = 0, axleR = 0;  // assen (lokale z); bij de achterwagen: axleF = koppelpunt
 };
 
 struct BusModel {
     bool articulated = false;
+    // Model uit Bus Simulator 21 (tools/bus/bs21.py -> data/trains/<tsName>, maten in buslayout.h). Tot het binnen is
+    // tekent de game het eigen model (body/glass/doorLeaf/bellows) met dezelfde maten.
+    const char* tsName = nullptr;
+    Mesh extras[2];            // bij het BS21-model: informatieschermen, stopknoppen, cabine (per sectie)
+    float floorY = 0.36f;      // lagevloer (gemeten)
+    float signY = 2.75f, signZ = 6.0f;  // frontbord: hoogte en z (voorwagen) achter de voorruit
     BusSection sec[2];         // voorwagen (bij 12 m de hele bus) en achterwagen
     Mesh bellows;              // harmonica (alleen geleed)
     Mesh doorLeaf;             // een deurblad (midden in de oorsprong), wordt per deur twee keer getekend

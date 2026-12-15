@@ -157,6 +157,9 @@ private:
     float s_ = 0, v_ = 0;       // positie vooras langs het pad, snelheid
     float door_ = 0;
     CarPose pose_[2] = {};
+    // tekenen (BS21-model): wielhoek uit de afgelegde weg, en of het model deze frame getekend is
+    mutable float wheelRot_ = 0, wheelX_ = 0, wheelZ_ = 0;
+    mutable bool wheelInit_ = false, tsDrawn_ = false;
     // dienst
     int block_ = -1, blockPos_ = 0, trip_ = -1;
     int next_ = 0;              // volgende halte (index in de richting)
@@ -216,6 +219,8 @@ public:
     void addCollision(Collision& col, Vec3 playerPos) const;
     void drawOpaque(World& world, Vec3 cam, double clock) const;
     void drawGlass(World& world, Vec3 cam) const;
+    // BS21-model van een bus (pass 0 dicht, 1 glas); false = (nog) niet beschikbaar: eigen model tekenen
+    bool drawTsBus(World& world, const CityBus& b, Vec3 cam, int pass) const;
     std::vector<CityBus*> buses();
     const std::vector<BusBay>& bays() const { return bays_; }
     void setAnnouncer(Announcer* a) { ann_ = a; }

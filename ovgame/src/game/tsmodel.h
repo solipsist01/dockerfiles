@@ -69,7 +69,8 @@ private:
         float color[4];
         GLsizei first, count;
     };
-    struct Leaf { int node; int side; float slideZ; float outX; float z = 0; };  // deurblad: schuift slideZ (m), naar buiten outX
+    struct Leaf { int node; int side; float slideZ; float outX; float z = 0; float swing = 0; };  // deurblad: schuift slideZ (m), naar buiten outX;
+    // swing != 0: binnenzwaaideur van een bus (knoop 'doorswing<p|n>...', matrix = scharnier): draait om y, swing = hoek bij open
     struct IDoor { int node, kind; float dx, dz; };  // kind: 0 auto, 1 cabine, 2/3 tussendeur -z/+z
     struct Arm { int node; Vec3 pivot, center; float dir; float maxAng = 1.62f; bool tray = false; };  // tray: inklaptafeltje  // dir: +1 = rug aan +z (voorkant naar -z), -1 andersom
     struct Car {

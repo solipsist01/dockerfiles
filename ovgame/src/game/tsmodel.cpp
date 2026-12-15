@@ -310,6 +310,14 @@ bool TsModel::parse(const std::string& path) {
             lf.slideZ = dir * std::max(0.3f, l.w * 0.92f);
             lf.outX = (l.c.x > 0 ? 1.0f : -1.0f) * 0.06f;
             lf.z = mid;
+            std::string ln = lower(c.nodes[l.node].name);
+            if (ln.compare(0, 9, "doorswing") == 0 && ln.size() > 9) {
+                // binnenzwaaideur (bus): de vrije kant ligt aan +z (p) of -z (n) van het scharnier en zwaait naar binnen
+                // (weg van de deurzijde); deuren aan -x: naar +x
+                float in = l.c.x > 0 ? -1.0f : 1.0f;
+                lf.swing = (ln[9] == 'p' ? 1.0f : -1.0f) * in * 1.50f;
+                lf.z = mid;
+            }
             c.leaves.push_back(lf);
         }
         // armleuningen (knoop 'armrestb*'/'armrestf*', matrix = scharnier) en schermen (lege knoop 'ovscreen*')
@@ -579,6 +587,11 @@ Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
                     for (int q = 1; q < s.nDoor; q++)
                         if (std::fabs(s.doorZ[q] - lf.z) < std::fabs(s.doorZ[k] - lf.z)) k = q;
                     o = std::min(o, s.doorVal[k]);
+                }
+                if (lf.swing != 0) {
+                    float e = o * o * (3 - 2 * o);
+                    l = l * Mat4::rotY(lf.swing * e);
+                    continue;
                 }
                 float out = std::min(1.0f, o * 4.0f);
                 float slide = clampf((o - 0.12f) / 0.88f, 0, 1);

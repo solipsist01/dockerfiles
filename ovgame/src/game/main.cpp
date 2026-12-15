@@ -1539,6 +1539,7 @@ int main(int argc, char** argv) {
                 Vec3 to = tp - player.eye();
                 player.yaw = std::atan2(to.x, -to.z);
                 player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
+                if (kind == 1) player.pitch = std::min(player.pitch, -0.07f);  // bus: op de grond ~25 m voor je
                 std::vector<Spawner::Choice> ch;
                 auto names = traffic.stockNames();
                 for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
@@ -1580,7 +1581,9 @@ int main(int argc, char** argv) {
                     car = std::max(0, std::min(v->carCount() - 1, car));
                     spawner.cancel();
                     if (c.kind == 0 && !((Train*)v)->stock().tsModel.empty()) tsModel(((Train*)v)->stock().tsModel)->loadNow();
+                    if (c.kind == 1) tsModel(c.index == 1 ? "citea18" : "citea12")->loadNow();  // BS21-bus
                     for (float t = 0; t < 2; t += 0.05f) simulate(0.05f, fake);
+                    if (player.vehicle) player.alight(player.pos);
                     CarPose cp = v->carPose(car);
                     Vec3 fw(std::sin(cp.h), 0, std::cos(cp.h)), sd(fw.z, 0, -fw.x);
                     Vec3 ctr(cp.x, cp.y + 1.8f, cp.z);
@@ -1590,7 +1593,16 @@ int main(int argc, char** argv) {
                     Vec3 to = ctr - player.eye();
                     player.yaw = std::atan2(to.x, -to.z);
                     player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
-                    if (wf) fprintf(wf, "bekijken: rijtuig %d van %d, lengte %.1f m\n", car, v->carCount(), traffic.stockLength(c.index));
+                    if (const char* in = getenv("OV_SPAWNIN")) {  // test: binnen staan (lx,lz,kijkhoek graden t.o.v. voren)
+                        float lx = 0, lz = 0, ya = 180;
+                        sscanf(in, "%f,%f,%f", &lx, &lz, &ya);
+                        player.fly = false;
+                        player.board(v, car, lx, lz);
+                        player.yaw = PI - cp.h + ya * PI / 180;
+                        player.pitch = -0.12f;
+                    }
+                    if (wf) fprintf(wf, "bekijken: rijtuig %d van %d, lengte %.1f m, rijtuig op %.1f %.1f (h %.2f), oog %.1f %.1f %.1f\n", car, v->carCount(),
+                                    traffic.stockLength(c.index), cp.x, cp.z, cp.h, player.eye().x, player.eye().y, player.eye().z);
                 } else if (v) {
                     float ex, ey, ez;
                     v->driverEye(ex, ey, ez);

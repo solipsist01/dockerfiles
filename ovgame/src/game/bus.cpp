@@ -1,4 +1,5 @@
 #include "bus.h"
+#include "buslayout.h"
 #include <algorithm>
 #include <vector>
 #include "../engine/meshbuilder.h"
@@ -309,15 +310,24 @@ BusModel buildCitea(bool articulated) {
         m.sec[si].axleF = axles.size() > 1 ? axles[0] : 0;
         m.sec[si].axleR = axles.back();
     };
+    // maten van het BS21-model (buslayout.h, gemeten door tools/bus/bs21.py)
+    const BusLayout& Ly = *busLayout(articulated);
+    auto doorsOf = [&](int si) {
+        std::vector<float> d;
+        for (int k = 0; k < Ly.sec[si].doors; k++) d.push_back(Ly.sec[si].doorZ[k]);
+        return d;
+    };
     if (!articulated) {
-        // VDL Citea SLF-120 Electric: 12,0 m, overhang voor 2,7 m, wielbasis 5,9 m
-        section(0, 12.0f, {6.0f - 2.7f, 6.0f - 2.7f - 5.9f}, {6.0f - 0.85f, -0.4f}, true, true, false, false);
+        // VDL Citea SLF-120 Electric (12 m)
+        const BusLaySec& s0 = Ly.sec[0];
+        section(0, s0.length, {s0.axleF, s0.axleR}, doorsOf(0), true, true, false, false);
     } else {
-        // VDL Citea SLFA-181 Electric: 18,1 m geleed (voorwagen 11,0 m + harmonica 0,7 m + achterwagen 6,4 m)
-        section(0, 11.0f, {5.5f - 2.7f, 5.5f - 2.7f - 5.9f}, {5.5f - 0.85f, -0.9f}, true, false, true, false);
-        section(1, 6.4f, {-0.3f}, {3.2f - 1.3f}, false, true, false, true);
-        m.sec[1].axleF = 3.2f + 0.35f;  // koppelpunt (midden harmonica)
-        const float G = 0.7f;
+        // VDL Citea SLFA-181 Electric: geleed (voorwagen + harmonica + achterwagen)
+        const BusLaySec &s0 = Ly.sec[0], &s1 = Ly.sec[1];
+        section(0, s0.length, {s0.axleF, s0.axleR}, doorsOf(0), true, false, true, false);
+        section(1, s1.length, {s1.axleR}, doorsOf(1), false, true, false, true);
+        m.sec[1].axleF = s1.axleF;  // koppelpunt (midden harmonica)
+        const float G = Ly.jointGap;
         MB b;
         int rings = 9;
         for (int k = 0; k < rings; k++) {
@@ -331,9 +341,31 @@ BusModel buildCitea(bool articulated) {
         m.bellows = b.upload();
         m.jointGap = G;
     }
-    // chauffeur en stuur (voorwagen, cabine links voor)
+    for (int si = 0; si < m.sections(); si++)
+        for (int k = 0; k < Ly.sec[si].doors; k++) m.sec[si].doorW.push_back(Ly.sec[si].doorW[k]);
+    m.tsName = Ly.model;
+    m.floorY = Ly.floor;
+    m.signY = Ly.signY;
+    m.signZ = Ly.signZ;
+    // stoelen, stopknoppen (op de palen, kant van het gangpad) en schermen (onder het plafond) zoals in het BS21-model
+    m.seats.clear();
+    for (int i = 0; i < Ly.seats; i++) {
+        const BusLaySeat& q = Ly.seat[i];
+        m.seats.push_back({q.sec, q.x, q.z, q.facing, q.y, q.top});
+    }
+    m.stopButtons.clear();
+    for (int i = 0; i < Ly.poles; i++) {
+        const BusLayPole& q = Ly.pole[i];
+        float sx = q.x > 0.05f ? 1.0f : (q.x < -0.05f ? -1.0f : 0.0f);
+        float y = std::min(q.y1 - 0.25f, q.y0 + 0.95f);
+        m.stopButtons.push_back({q.sec, q.x - sx * 0.035f, y, q.z});
+    }
+    for (BusModel::Spot& sp : m.screens) sp.y = Ly.ceil - 0.21f;
+    // chauffeur en stuur (voorwagen, cabine links voor), op de cabinevloer van het BS21-model
+    const float FLd = Ly.driverFloor - 0.10f;  // zitting op cabinevloer + 0,45
     {
-        float cz = m.sec[0].length / 2 - 1.3f;
+        float cz = Ly.driverZ;
+        const float FL = FLd;
         MB d;
         d.box({0.62f, FL + 1.0f, cz - 0.05f}, {0.42f, 0.62f, 0.28f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
         d.box({0.62f, FL + 1.48f, cz - 0.02f}, {0.20f, 0.24f, 0.22f}, Vec3(0.80f, 0.62f, 0.50f), MAT_RUBBER);
@@ -367,6 +399,37 @@ BusModel buildCitea(bool articulated) {
         for (float e : {-1.0f, 1.0f}) d.box({0, 1.48f, e * (w / 2 - 0.02f)}, {0.045f, 2.1f, 0.04f}, BUMPER, MAT_PAINT);
         d.box({0.03f, 1.2f, 0}, {0.02f, 0.8f, 0.03f}, Vec3(0.7f, 0.7f, 0.72f), MAT_METAL);  // handgreep
         m.doorLeaf = d.upload();
+    }
+    // extra's bij het BS21-model (dat heeft geen schermen, stopknoppen en bestuurdersplek): per sectie een mesh
+    for (int si = 0; si < m.sections(); si++) {
+        MB e;
+        for (const BusModel::Spot& sp : m.screens) {
+            if (sp.sec != si) continue;
+            e.box({0.0f, sp.y, sp.z + 0.03f}, {0.45f, 0.29f, 0.04f}, Vec3(0.05f, 0.05f, 0.06f), MAT_PAINT);   // behuizing
+            float top = sp.y + 0.145f;
+            e.box({0.0f, (top + Ly.ceil) / 2 + 0.01f, sp.z + 0.03f}, {0.04f, Ly.ceil - top + 0.04f, 0.03f}, POLE * 0.5f, MAT_METAL);
+            e.box({0.0f, sp.y, sp.z + 0.005f}, {0.41f, 0.25f, 0.01f}, Vec3(0.97f, 0.97f, 0.97f), MAT_LIGHT);  // beeld (wit)
+        }
+        for (const BusModel::Spot& b : m.stopButtons) {
+            if (b.sec != si) continue;
+            float sx = b.x > 0.02f ? 1.0f : (b.x < -0.02f ? -1.0f : 0.0f);
+            e.box({b.x, b.y, b.z}, {0.04f, 0.09f, 0.06f}, Vec3(0.85f, 0.85f, 0.86f), MAT_PAINT);
+            e.box({b.x - sx * 0.022f, b.y, b.z}, {0.01f, 0.05f, 0.04f}, STOPBTN, MAT_LIGHT);
+        }
+        if (si == 0) {
+            // lichtkrant achter het ruitje boven de voorruit (de tekst tekent BusFleet er net voor)
+            e.box({0.0f, Ly.signY, Ly.signZ - 0.015f}, {1.85f, Ly.signH, 0.01f}, Vec3(0.015f, 0.015f, 0.018f), MAT_PAINT);
+            float cz = Ly.driverZ;
+            const float FL = FLd;
+            e.box({0.62f, FL + 0.55f, cz}, {0.55f, 0.12f, 0.55f}, DARK, MAT_RUBBER);
+            e.box({0.62f, FL + 0.95f, cz - 0.3f}, {0.55f, 0.8f, 0.08f}, DARK, MAT_RUBBER);
+            e.box({0.62f, FL + 0.32f, cz}, {0.30f, 0.38f, 0.30f}, DARK * 1.5f, MAT_METAL);  // stoelpoot
+            e.tube({0.62f, FL + 0.55f, cz + 0.85f}, {0.62f, FL + 0.95f, cz + 0.62f}, 0.04f, 8, Vec3(0.10f, 0.10f, 0.11f), MAT_RUBBER);
+            e.box({0.62f, FL + 0.62f, cz + 0.88f}, {0.62f, 0.50f, 0.30f}, Vec3(0.09f, 0.09f, 0.10f), MAT_RUBBER);  // dashboard
+            e.box({0.62f, FL + 0.92f, cz + 0.76f}, {0.40f, 0.14f, 0.03f}, Vec3(0.02f, 0.03f, 0.04f), MAT_GLASS);  // instrumenten
+            e.box({0.62f, FL + 0.93f, cz + 0.745f}, {0.10f, 0.06f, 0.01f}, Vec3(0.2f, 0.7f, 1.0f), MAT_LIGHT);
+        }
+        m.extras[si] = e.upload();
     }
     return m;
 }

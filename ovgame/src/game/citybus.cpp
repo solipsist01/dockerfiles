@@ -7,6 +7,7 @@
 #include "../engine/meshbuilder.h"
 #include "announcer.h"
 #include "datastore.h"
+#include "tsmodel.h"
 
 using namespace WorldFormat;
 
@@ -212,8 +213,9 @@ void CityBus::placeBySchedule(double clock) {
 
 bool CityBus::inDoorway(int car, float lz, int side) const {
     (void)side;
-    for (float d : model_->sec[car].doorZ)
-        if (std::fabs(lz - d) < BUS_DOOR_W / 2 - 0.15f) return true;
+    const BusSection& s = model_->sec[car];
+    for (size_t k = 0; k < s.doorZ.size(); k++)
+        if (std::fabs(lz - s.doorZ[k]) < (k < s.doorW.size() ? s.doorW[k] : BUS_DOOR_W) / 2 - 0.15f) return true;
     return false;
 }
 
@@ -1762,14 +1764,14 @@ void BusFleet::collectPeople(std::vector<PersonDraw>& out, Vec3 cam, double cloc
             d.interior = true;
             if (p.st == BusPax::RIDE && p.seat >= 0) {
                 const SeatInfo& si = b->model_->seats[p.seat];
-                float fy = si.y >= 0 ? si.y : BUS_FLOOR;
+                float fy = si.y >= 0 ? si.y : b->model_->floorY;
                 float hx = si.lx - std::sin(si.facing) * 0.10f, hz = si.lz - std::cos(si.facing) * 0.10f;
-                d.pos = b->carToWorld(si.car, hx, fy + 0.45f + 0.09f, hz);
+                d.pos = b->carToWorld(si.car, hx, (si.top >= 0 ? si.top : fy + 0.45f) + 0.09f, hz);
                 d.h = cp.h + si.facing;
                 d.sitting = true;
                 d.anim.kind = p.variant == 2 ? ANIM_SIT_PHONE : ANIM_SIT;
             } else {
-                d.pos = b->carToWorld(p.car, p.lx, BUS_FLOOR, p.lz);
+                d.pos = b->carToWorld(p.car, p.lx, b->model_->floorY, p.lz);
                 d.h = cp.h + p.lh;
                 walkAnim(p.speed);
                 if (p.st == BusPax::CHECKIN && p.path.empty()) d.anim.kind = ANIM_IDLE;
@@ -1951,13 +1953,14 @@ void BusFleet::addCollision(Collision& col, Vec3 p) const {
             for (int side = -1; side <= 1; side += 2) {
                 bool open = side < 0 && b.door_ > 0.8f;
                 std::vector<float> cuts{-L / 2, L / 2};
+                auto dw = [&](size_t q) { return q < s.doorW.size() ? s.doorW[q] : BUS_DOOR_W; };
                 if (open)
-                    for (float d : s.doorZ) { cuts.push_back(d - BUS_DOOR_W / 2 + 0.05f); cuts.push_back(d + BUS_DOOR_W / 2 - 0.05f); }
+                    for (size_t q = 0; q < s.doorZ.size(); q++) { cuts.push_back(s.doorZ[q] - dw(q) / 2 + 0.05f); cuts.push_back(s.doorZ[q] + dw(q) / 2 - 0.05f); }
                 std::sort(cuts.begin(), cuts.end());
                 for (size_t k = 0; k + 1 < cuts.size(); k++) {
                     float a = cuts[k], e = cuts[k + 1], m = (a + e) / 2;
                     bool gap = false;
-                    if (open) for (float d : s.doorZ) if (std::fabs(m - d) < BUS_DOOR_W / 2) gap = true;
+                    if (open) for (size_t q = 0; q < s.doorZ.size(); q++) if (std::fabs(m - s.doorZ[q]) < dw(q) / 2) gap = true;
                     if (!gap && e > a) box(side * (BUS_HW - 0.06f), m, 0.08f, (e - a) / 2);
                 }
             }
@@ -1965,18 +1968,81 @@ void BusFleet::addCollision(Collision& col, Vec3 p) const {
             if (!jointFront) box(0, L / 2 - 0.05f, BUS_HW, 0.1f);
             if (!jointRear) box(0, -L / 2 + 0.05f, BUS_HW, 0.1f);
             Vec3 q = b.carToWorld(c, 0, 0, 0);
-            col.addDynamicFloor({q.x, q.z, ax, az, L / 2 + (b.model_->articulated ? 0.4f : 0.0f), BUS_HW + 0.3f, cp.y + BUS_FLOOR, cp.y + BUS_FLOOR, 0});
+            float fy = cp.y + b.model_->floorY;
+            col.addDynamicFloor({q.x, q.z, ax, az, L / 2 + (b.model_->articulated ? b.model_->jointGap / 2 + 0.05f : 0.0f), BUS_HW + 0.3f, fy, fy, 0});
         }
     }
+}
+
+bool BusFleet::drawTsBus(World& world, const CityBus& b, Vec3 cam, int pass) const {
+    const BusModel* M = b.model_;
+    if (!M->tsName || std::hypot(b.pose_[0].x - cam.x, b.pose_[0].z - cam.z) > 900) return false;
+    TsModel* tm = tsModel(M->tsName);
+    if (!tm->ready() || tm->cars() != M->sections() + (M->articulated ? 1 : 0)) return false;
+    if (pass == 0) {
+        // wielhoek uit de afgelegde weg (voorwagen), vooruit = positief
+        const CarPose& p = b.pose_[0];
+        if (!b.wheelInit_) { b.wheelX_ = p.x; b.wheelZ_ = p.z; b.wheelInit_ = true; }
+        float dx = p.x - b.wheelX_, dz = p.z - b.wheelZ_, d = std::hypot(dx, dz);
+        if (d > 20.0f) d = 0;  // verplaatst (nieuwe rit)
+        float sgn = dx * std::sin(p.h) + dz * std::cos(p.h) >= 0 ? 1.0f : -1.0f;
+        b.wheelRot_ = std::fmod(b.wheelRot_ + sgn * d / 0.45f, 2 * PI);
+        b.wheelX_ = p.x;
+        b.wheelZ_ = p.z;
+    }
+    TsModel::DrawState st;
+    st.wheel = b.wheelRot_;
+    st.doorOpen[1] = b.door_;  // deuren aan lokale -x
+    for (int c = 0; c < M->sections(); c++) {
+        const CarPose& p = b.pose_[c];
+        Vec3 pc(p.x, p.y, p.z);
+        float r = M->sec[c].length * 0.5f + 3.0f;
+        if (!world.visible(pc - Vec3(r, r, r), pc + Vec3(r, r, r))) continue;
+        float dzs[4], dv[4];
+        int n = std::min(4, (int)M->sec[c].doorZ.size());
+        for (int k = 0; k < n; k++) { dzs[k] = M->sec[c].doorZ[k]; dv[k] = b.door_; }
+        st.doorZ = dzs;
+        st.doorVal = dv;
+        st.nDoor = n;
+        tm->drawCar(world, c, Mat4::pose(p.x, p.y, p.z, p.h), st, pass);
+    }
+    if (M->articulated) {
+        const CarPose &f = b.pose_[0], &r = b.pose_[1];
+        Vec3 J = b.carToWorld(0, 0, 0, -M->sec[0].length / 2 - M->jointGap / 2);
+        float h = std::atan2(std::sin(f.h) + std::sin(r.h), std::cos(f.h) + std::cos(r.h));
+        st.nDoor = 0;
+        tm->drawCar(world, 2, Mat4::pose(J.x, (f.y + r.y) / 2, J.z, h), st, pass);
+    }
+    return true;
 }
 
 void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
     world.setMode(MODE_VEHICLE);
     world.setModel(Mat4::identity());
     drawMesh(stopBody_);
+
     for (const auto& bp : buses_) {
         const CityBus& b = *bp;
+        b.tsDrawn_ = false;
         if (std::hypot(b.pose_[0].x - cam.x, b.pose_[0].z - cam.z) > 1600) continue;
+        if (drawTsBus(world, b, cam, 0)) {
+            // model uit BS21: daarbij de eigen schermen/stopknoppen/cabine, chauffeur en stuur
+            b.tsDrawn_ = true;
+            world.setMode(MODE_VEHICLE);
+            for (int c = 0; c < b.carCount(); c++) {
+                const CarPose& p = b.pose_[c];
+                Mat4 m = Mat4::pose(p.x, p.y, p.z, p.h);
+                world.setModel(m);
+                if (std::hypot(p.x - cam.x, p.z - cam.z) < 250) drawMesh(b.model_->extras[c]);  // klein: schermen, knoppen, lichtkrant
+                if (c == 0) {
+                    if (!b.driverAboard_ && !b.free_) drawMesh(b.model_->driver);
+                    const Vec3& wp = b.model_->wheelPos;
+                    world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(-0.45f) * rotZ(-b.steer_ * 7.0f));
+                    drawMesh(b.model_->wheel);
+                }
+            }
+            continue;
+        }
         for (int c = 0; c < b.carCount(); c++) {
             const CarPose& p = b.pose_[c];
             Mat4 m = Mat4::pose(p.x, p.y, p.z, p.h);
@@ -2015,7 +2081,10 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
         if (dist > 600) continue;
         const CarPose& p = b.pose_[0];
         Mat4 m0 = Mat4::pose(p.x, p.y, p.z, p.h);
-        world.setModel(m0 * Mat4::translation(0, 0, b.model_->sec[0].length / 2 + 0.012f));
+        if (b.tsDrawn_)  // BS21-model: achter de voorruit
+            world.setModel(m0 * Mat4::translation(0, b.model_->signY - 2.75f, b.model_->signZ));
+        else
+            world.setModel(m0 * Mat4::translation(0, 0, b.model_->sec[0].length / 2 + 0.012f));
         drawMesh(textMesh_[textIndex(b.display())]);
         if (dist > 30) continue;
         // ---- informatieschermen: lijn + bestemming, volgende 5 haltes met minuten, "STOPT" ----
@@ -2067,6 +2136,7 @@ void BusFleet::drawGlass(World& world, Vec3 cam) const {
     for (const auto& bp : buses_) {
         const CityBus& b = *bp;
         if (std::hypot(b.pose_[0].x - cam.x, b.pose_[0].z - cam.z) > 1600) continue;
+        if (b.tsDrawn_ && drawTsBus(world, b, cam, 1)) continue;
         for (int c = 0; c < b.carCount(); c++) {
             const CarPose& p = b.pose_[c];
             world.setModel(Mat4::pose(p.x, p.y, p.z, p.h));
