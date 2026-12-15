@@ -174,6 +174,7 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
         hasTarget = false;
         targetLabel.clear();
         Hotspot best{Hotspot::SEAT, 0, 0, 0, 0, 0, -1, ""};
+        bool clickUsed = false;
         if (seat < 0) {
             std::vector<Hotspot> hs;
             for (int i = 0; i < v->seatCount(); i++) {
@@ -196,8 +197,27 @@ void Player::update(float dt, const Input& in, const World& world, const Collisi
                 if (length(p - q) < h.radius && t < bestT) { bestT = t; best = h; hasTarget = true; }
             }
             if (hasTarget) targetLabel = best.label;
+        } else {
+            // zittend: tafeltje of armleuning binnen handbereik met de muis (E blijft opstaan)
+            std::vector<Hotspot> hs;
+            v->hotspots(hs);
+            Vec3 e = eye(), f = forward();
+            float bestT = 1e9f;
+            Hotspot nh{Hotspot::SEAT, 0, 0, 0, 0, 0, -1, ""};
+            for (const Hotspot& h : hs) {
+                if (h.kind != Hotspot::DOOR || h.id < 5000 || std::abs(h.car - car) > 1) continue;
+                Vec3 p = v->carToWorld(h.car, h.lx, h.ly, h.lz), d = p - e;
+                float t = dot(d, f);
+                if (t < 0.1f || t > 1.3f) continue;
+                if (length(p - (e + f * t)) < h.radius && t < bestT) { bestT = t; nh = h; }
+            }
+            if (nh.id >= 5000) {
+                hasTarget = true;
+                targetLabel = nh.label.compare(0, 10, "E / klik: ") == 0 ? "klik: " + nh.label.substr(10) : nh.label;
+                if (in.captured && in.lClick) { v->activate(nh); clickUsed = true; }
+            }
         }
-        bool use = in.pressed['E'] || (in.captured && in.lClick);
+        bool use = in.pressed['E'] || (in.captured && in.lClick && !clickUsed);
         if (use && seat < 0 && hasTarget && best.kind == Hotspot::DOOR) v->activate(best);
         if (use && seat < 0 && hasTarget && best.kind == Hotspot::DRIVE) {
             // aan het stuur / achter de lessenaar: jij rijdt

@@ -316,12 +316,18 @@ bool TsModel::parse(const std::string& path) {
         c.armOf.assign(nn, -1);
         for (uint32_t k = 0; k < nn; k++) {
             const std::string& nm = c.nodes[k].name;
-            if (nm.compare(0, 7, "armrest") == 0 && nm.size() > 7 && mn[k].x <= mx[k].x) {
+            bool isArm = nm.compare(0, 7, "armrest") == 0 && nm.size() > 7, isTray = nm.compare(0, 4, "tray") == 0 && nm.size() > 4;
+            if ((isArm || isTray) && mn[k].x <= mx[k].x) {
                 Arm a;
                 a.node = (int)k;
                 a.pivot = Vec3(rest[k].m[12], rest[k].m[13], rest[k].m[14]);
                 a.center = (mn[k] + mx[k]) * 0.5f;
-                a.dir = nm[7] == 'b' ? 1.0f : -1.0f;
+                a.dir = nm[isArm ? 7 : 4] == 'b' ? 1.0f : -1.0f;
+                if (isTray) {  // 'tray<b|f><n>_<graden>': uitklappen tot horizontaal
+                    a.tray = true;
+                    size_t us = nm.find('_');
+                    a.maxAng = (us != std::string::npos ? (float)atof(nm.c_str() + us + 1) : 90.0f) * 3.14159265f / 180.0f;
+                }
                 c.armOf[k] = (int)c.arms.size();
                 c.arms.push_back(a);
             } else if (nm.compare(0, 8, "ovscreen") == 0) {
@@ -537,15 +543,15 @@ bool TsModel::rayZ(int car, float x, float y, float z0, float dirZ, float maxD, 
 }
 
 // armleuning: omhoog = de voorkant (van de rugleuning af) gaat omhoog, tot iets voorbij verticaal (tegen de rugleuning)
-static float armAngle(float dir, float t) {
+static float armAngle(float dir, float t, float maxAng) {
     float e = t * t * (3 - 2 * t);
-    return dir * e * 1.62f;  // ~93 graden
+    return dir * e * maxAng;  // armleuning ~93 graden, tafeltje tot horizontaal
 }
 
 Vec3 TsModel::armPos(int car, int ai, float t) const {
     if (state_ != 2 || car < 0 || car >= (int)cars_.size() || ai < 0 || ai >= (int)cars_[car].arms.size()) return Vec3(0, 0, 0);
     const Arm& a = cars_[car].arms[ai];
-    float ang = armAngle(a.dir, t);
+    float ang = armAngle(a.dir, t, a.maxAng);
     Vec3 d = a.center - a.pivot;  // draaien om x: y' = y cos - z sin, z' = y sin + z cos
     float cs = std::cos(ang), sn = std::sin(ang);
     return a.pivot + Vec3(d.x, d.y * cs - d.z * sn, d.y * sn + d.z * cs);
@@ -586,7 +592,7 @@ Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
         for (int w : c.wheels)
             if (w == n) l = l * rotXm(s.wheel);
         if (n < (int)c.armOf.size() && c.armOf[n] >= 0 && c.armOf[n] < s.nArm && s.arm)
-            l = l * rotXm(armAngle(c.arms[c.armOf[n]].dir, s.arm[c.armOf[n]]));
+            l = l * rotXm(armAngle(c.arms[c.armOf[n]].dir, s.arm[c.armOf[n]], c.arms[c.armOf[n]].maxAng));
         m = m * l;
     }
     return m;

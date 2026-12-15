@@ -947,8 +947,10 @@ void Train::hotspots(std::vector<Hotspot>& out) const {
             for (int a = 0; a < armOff_[car + 1] - armOff_[car]; a++) {
                 int g = armOff_[car] + a;
                 Vec3 p = tm->armPos(car, a, arm_[g]);
-                out.push_back({Hotspot::DOOR, car, sg * p.x, p.y, sg * p.z, 0.13f, 5000 + g,
-                               armTarget_[g] > 0.5f ? "E / klik: armleuning omlaag" : "E / klik: armleuning omhoog"});
+                bool tray = tm->armIsTray(car, a);
+                out.push_back({Hotspot::DOOR, car, sg * p.x, p.y, sg * p.z, tray ? 0.16f : 0.13f, 5000 + g,
+                               tray ? (armTarget_[g] > 0.5f ? "E / klik: tafeltje inklappen" : "E / klik: tafeltje uitklappen")
+                                    : (armTarget_[g] > 0.5f ? "E / klik: armleuning omlaag" : "E / klik: armleuning omhoog")});
             }
         }
     }

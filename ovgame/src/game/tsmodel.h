@@ -38,7 +38,8 @@ public:
     // Armleuningen aan de gangkant (los uit het model gehaald, tools/ts/tsmodel.py extract_armrests): ze scharnieren
     // aan de kant van de rugleuning omhoog. Posities in het model (canoniek rijtuig). t = 0 omlaag .. 1 omhoog.
     int armCount(int car) const { return state_ == 2 && car >= 0 && car < (int)cars_.size() ? (int)cars_[car].arms.size() : 0; }
-    Vec3 armPos(int car, int a, float t) const;  // midden van de leuning bij stand t
+    Vec3 armPos(int car, int a, float t) const;
+    bool armIsTray(int car, int a) const { return armCount(car) > a && a >= 0 && cars_[car].arms[a].tray; }  // midden van de leuning bij stand t
     // Schermen in het interieur (lege knopen 'ovscreen*'): midden, breedte- en hoogtevector, kijkrichting
     struct Screen { Vec3 c, right, up, n; };
     const std::vector<Screen>& screens(int car) const;
@@ -70,7 +71,7 @@ private:
     };
     struct Leaf { int node; int side; float slideZ; float outX; float z = 0; };  // deurblad: schuift slideZ (m), naar buiten outX
     struct IDoor { int node, kind; float dx, dz; };  // kind: 0 auto, 1 cabine, 2/3 tussendeur -z/+z
-    struct Arm { int node; Vec3 pivot, center; float dir; };  // dir: +1 = rug aan +z (voorkant naar -z), -1 andersom
+    struct Arm { int node; Vec3 pivot, center; float dir; float maxAng = 1.62f; bool tray = false; };  // tray: inklaptafeltje  // dir: +1 = rug aan +z (voorkant naar -z), -1 andersom
     struct Car {
         std::string name;
         std::vector<Arm> arms;
