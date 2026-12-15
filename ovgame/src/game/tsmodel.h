@@ -33,6 +33,7 @@ public:
         bool inside = false;         // speler zit in de trein: TS-interieur in plaats van het eenvoudige
         const float* arm = nullptr;  // per armleuning van dit rijtuig: 0 omlaag .. 1 omhoog (nArm stuks)
         int nArm = 0;
+        float cabDoor = 0;           // cabinedeur van dit rijtuig: 0 dicht .. 1 open
     };
     // Armleuningen aan de gangkant (los uit het model gehaald, tools/ts/tsmodel.py extract_armrests): ze scharnieren
     // aan de kant van de rugleuning omhoog. Posities in het model (canoniek rijtuig). t = 0 omlaag .. 1 omhoog.
@@ -68,6 +69,7 @@ private:
         GLsizei first, count;
     };
     struct Leaf { int node; int side; float slideZ; float outX; float z = 0; };  // deurblad: schuift slideZ (m), naar buiten outX
+    struct IDoor { int node, kind; float dx, dz; };  // kind: 0 auto, 1 cabine, 2/3 tussendeur -z/+z
     struct Arm { int node; Vec3 pivot, center; float dir; };  // dir: +1 = rug aan +z (voorkant naar -z), -1 andersom
     struct Car {
         std::string name;
@@ -78,6 +80,7 @@ private:
         std::vector<Node> nodes;
         std::vector<Batch> batches;
         std::vector<Leaf> leaves;
+        std::vector<IDoor> idoors;
         std::vector<Vec3> buttons; // deurknoppen (canoniek), zie doorButton
         std::vector<float> probe;  // driehoeken (9 floats) die ongeveer loodrecht op z staan, voor rayZ
         std::vector<int> wheels;   // knopen die om x draaien

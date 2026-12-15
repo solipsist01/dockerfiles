@@ -57,6 +57,7 @@ void Train::start(const Service* s, const Collision& col) {
     snd_.doors = doorOpen_;
     snd_.soundSet = rs_->soundSet.empty() ? nullptr : rs_->soundSet.c_str();
     gang_.assign(std::max(0, rs_->cars - 1), 0.0f);  // tussendeuren dicht
+    if (getenv("OV_CABOPEN")) for (int e = 0; e < 2; e++) cabDoor_[e] = cabDoorTarget_[e] = 1.0f;  // test: cabinedeuren open
     gangTarget_ = gang_;
     gangTimer_ = gang_;
     seatLook.assign(rs_->seats.size(), -1);
@@ -718,6 +719,7 @@ bool Train::drawTs(World& world, int pass) const {
         st.doorZ = dz;
         st.doorVal = dv;
         st.nDoor = 2;
+        st.cabDoor = cs != 0 ? cabDoor_[cs > 0 ? 0 : 1] : 0.0f;
         if (armsReady() && armOff_[i + 1] > armOff_[i]) {
             st.arm = &arm_[armOff_[i]];
             st.nArm = armOff_[i + 1] - armOff_[i];

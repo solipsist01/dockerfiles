@@ -160,7 +160,7 @@ bool TsModel::parse(const std::string& path) {
     r.bytes(magic, 4);
     if (memcmp(magic, "OVTM", 4)) return false;
     uint32_t ver = r.get<uint32_t>();
-    if (ver < 1 || ver > 2) return false;
+    if (ver < 1 || ver > 3) return false;
     uint32_t nt = r.get<uint32_t>();
     for (uint32_t i = 0; i < nt && r.ok; i++) {
         Tex t;
@@ -272,6 +272,17 @@ bool TsModel::parse(const std::string& path) {
                 b.node = -1;
             }
             c.batches.push_back(b);
+        }
+        if (ver >= 3) {  // versie 3: uitgesneden tussen-/cabinedeuren (knoop, soort, schuifweg, midden)
+            uint32_t nd = r.get<uint32_t>();
+            for (uint32_t k = 0; k < nd && r.ok; k++) {
+                IDoor d;
+                d.node = r.get<int32_t>();
+                d.kind = r.get<uint8_t>();
+                d.dx = r.get<float>(); d.dz = r.get<float>();
+                r.get<float>(); r.get<float>(); r.get<float>();
+                if (d.node >= 0 && d.node < (int)nn) c.idoors.push_back(d);
+            }
         }
         // deurbladen herkennen en per zijde groeperen tot deuropeningen
         struct L { int node; Vec3 c; float w; };
@@ -566,6 +577,11 @@ Mat4 TsModel::nodeMatrix(const Car& c, int node, const DrawState& s) const {
                 float out = std::min(1.0f, o * 4.0f);
                 float slide = clampf((o - 0.12f) / 0.88f, 0, 1);
                 l = Mat4::translation(lf.outX * out, 0, lf.slideZ * slide) * l;
+            }
+        for (const IDoor& d : c.idoors)
+            if (d.node == n && d.kind == 1 && s.cabDoor > 0) {  // cabinedeur: schuift opzij
+                float o = s.cabDoor * s.cabDoor * (3 - 2 * s.cabDoor);
+                l = Mat4::translation(d.dx * o, 0, d.dz * o) * l;
             }
         for (int w : c.wheels)
             if (w == n) l = l * rotXm(s.wheel);
