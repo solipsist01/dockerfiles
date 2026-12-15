@@ -1,5 +1,8 @@
 #pragma once
-// Gegenereerd door tools/bus/bs21.py: maten van de VDL Citea-modellen uit Bus Simulator 21 (data/trains/citea12, citea18).
+// Gegenereerd door tools/bus/bs21.py: maten van de busmodellen uit Bus Simulator 21 (data/trains/<model>).
+// Typen: 0 VDL Citea SLF-120, 1 VDL Citea SLFA-181 (geleed), 2 BYD 12 m, 3 BYD 18 m (geleed).
+// cab = 1: het model heeft een eigen chauffeursplek (stoel en dashboard): zitting (x, bovenkant, z) en het stuur
+// (midden x, y, z en kanteling om x) voor het eigen stuur en de chauffeur van de game.
 // Per sectie (voorwagen eerst): lengte, assen (lokale z; achterwagen: axleF = koppelpunt), deuren (z midden, breedte).
 // Stoelen: sectie, x, z (midden zitting), kijkrichting (0 = +z), vloer, bovenkant zitting. Palen: sectie, x, z, y0, y1.
 // Deuren aan lokale -x. y = 0 is de weg.
@@ -7,7 +10,8 @@
 struct BusLaySeat { int sec; float x, z, facing, y, top; };
 struct BusLayPole { int sec; float x, z, y0, y1; };
 struct BusLaySec { float length, axleF, axleR; int doors; float doorZ[4], doorW[4]; };
-struct BusLayout { const char* model; int sections; BusLaySec sec[2]; float jointGap, floor, ceil, driverZ, driverFloor, signY, signZ, signH;
+struct BusLayout { const char* model; int sections; BusLaySec sec[2]; float jointGap, floor, ceil, driverZ, driverFloor, signY, signZ, signH; int cab;
+                   float cabSeatX, cabSeatY, cabSeatZ, cabWheelX, cabWheelY, cabWheelZ, cabWheelTilt;
                    int seats; const BusLaySeat* seat; int poles; const BusLayPole* pole; };
 
 static const BusLaySeat kSeats_citea12[] = {
@@ -99,13 +103,121 @@ static const BusLayPole kPoles_citea18[] = {
     {1, -0.543f, 2.736f, 0.666f, 2.580f},
     {1, -0.543f, -2.704f, 0.666f, 2.580f},
 };
+static const BusLaySeat kSeats_byd12[] = {
+    {0, 0.954f, -4.745f, 0.0000f, 0.385f, 1.178f},
+    {0, 0.491f, -4.745f, 0.0000f, 0.385f, 1.178f},
+    {0, 0.954f, -4.032f, 0.0000f, 0.738f, 1.178f},
+    {0, 0.491f, -4.032f, 0.0000f, 0.738f, 1.178f},
+    {0, -0.499f, -3.138f, 3.1416f, 0.385f, 1.178f},
+    {0, -0.963f, -3.138f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.954f, -3.138f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.491f, -3.138f, 3.1416f, 0.385f, 1.178f},
+    {0, -0.499f, -2.168f, 0.0000f, 0.385f, 1.178f},
+    {0, -0.963f, -2.168f, 0.0000f, 0.385f, 1.178f},
+    {0, 0.954f, -2.168f, 0.0000f, 0.385f, 1.178f},
+    {0, 0.491f, -2.168f, 0.0000f, 0.385f, 1.178f},
+    {0, -0.499f, 0.180f, 0.0000f, 0.387f, 0.830f},
+    {0, -0.963f, 0.180f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.964f, 0.909f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.501f, 0.909f, 0.0000f, 0.390f, 0.830f},
+    {0, -0.499f, 0.909f, 0.0000f, 0.388f, 0.830f},
+    {0, -0.963f, 0.909f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.964f, 1.665f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.501f, 1.665f, 0.0000f, 0.390f, 0.830f},
+    {0, -0.499f, 1.665f, 0.0000f, 0.389f, 0.830f},
+    {0, -0.963f, 1.665f, 0.0000f, 0.527f, 0.830f},
+    {0, -0.630f, 2.392f, 3.1416f, 0.385f, 0.833f},
+    {0, -0.995f, 2.392f, 3.1416f, 0.385f, 0.833f},
+    {0, 0.994f, 2.735f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.630f, 2.735f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.994f, 3.699f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.630f, 3.699f, 3.1416f, 0.385f, 1.178f},
+    {0, -0.630f, 3.699f, 0.0000f, 0.385f, 1.178f},
+    {0, -0.995f, 3.699f, 0.0000f, 0.385f, 1.178f},
+};
+static const BusLayPole kPoles_byd12[] = {
+    {0, -0.503f, 4.171f, 0.734f, 2.336f},
+    {0, -0.530f, 2.728f, 0.626f, 2.568f},
+    {0, 0.402f, 2.289f, 1.126f, 2.339f},
+    {0, 0.377f, 0.434f, 0.765f, 2.302f},
+    {0, -0.584f, -0.265f, 0.629f, 2.667f},
+    {0, -0.378f, -1.652f, 0.734f, 2.302f},
+    {0, 0.378f, -1.656f, 0.734f, 2.302f},
+    {0, -0.376f, -3.690f, 0.734f, 2.302f},
+};
+static const BusLaySeat kSeats_byd18[] = {
+    {1, 0.914f, -2.402f, 0.0000f, 0.394f, 1.190f},
+    {1, 0.448f, -2.402f, 0.0000f, 0.394f, 1.190f},
+    {1, -0.015f, -2.402f, 0.0000f, 0.738f, 1.190f},
+    {1, 0.904f, -1.637f, 0.0000f, 0.734f, 1.191f},
+    {1, 0.440f, -1.637f, 0.0000f, 0.734f, 1.191f},
+    {1, 0.908f, -0.761f, 3.1416f, 1.008f, 1.221f},
+    {1, 0.445f, -0.761f, 3.1416f, 1.008f, 1.221f},
+    {1, -0.536f, -0.835f, 3.1416f, 0.385f, 1.178f},
+    {1, -1.000f, -0.835f, 3.1416f, 0.385f, 1.178f},
+    {1, 0.908f, 0.129f, 0.0000f, 0.385f, 1.223f},
+    {1, 0.445f, 0.129f, 0.0000f, 0.385f, 1.223f},
+    {1, -0.522f, 0.129f, 0.0000f, 0.385f, 1.223f},
+    {1, -0.986f, 0.129f, 0.0000f, 0.385f, 1.223f},
+    {1, 0.918f, 2.593f, 0.0000f, 0.527f, 0.830f},
+    {1, 0.455f, 2.593f, 0.0000f, 0.394f, 0.830f},
+    {1, 0.918f, 3.258f, 0.0000f, 0.533f, 0.830f},
+    {1, 0.455f, 3.258f, 0.0000f, 0.423f, 0.830f},
+    {1, -0.811f, 3.384f, 3.1416f, 0.429f, 0.830f},
+    {0, -0.545f, -3.138f, 0.0000f, 0.383f, 1.178f},
+    {0, -1.009f, -3.138f, 0.0000f, 0.363f, 1.178f},
+    {0, 0.908f, -3.149f, 0.0000f, 0.390f, 1.178f},
+    {0, 0.445f, -3.149f, 0.0000f, 0.390f, 1.178f},
+    {0, -0.545f, -0.792f, 0.0000f, 0.387f, 0.830f},
+    {0, -1.009f, -0.792f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.921f, 0.163f, 0.0000f, 0.525f, 0.830f},
+    {0, 0.458f, 0.163f, 0.0000f, 0.390f, 0.830f},
+    {0, -0.542f, 0.202f, 0.0000f, 0.389f, 0.830f},
+    {0, -1.009f, 0.204f, 0.0000f, 0.527f, 0.830f},
+    {0, 0.942f, 1.025f, 3.1416f, 0.385f, 0.829f},
+    {0, 0.577f, 1.025f, 3.1416f, 0.385f, 0.829f},
+    {0, -0.676f, 1.029f, 3.1416f, 0.385f, 0.833f},
+    {0, -1.041f, 1.029f, 3.1416f, 0.385f, 0.833f},
+    {0, 0.948f, 2.336f, 3.1416f, 0.385f, 1.178f},
+    {0, 0.584f, 2.336f, 3.1416f, 0.385f, 1.178f},
+    {0, -0.676f, 2.336f, 0.0000f, 0.385f, 1.178f},
+    {0, -1.041f, 2.336f, 0.0000f, 0.385f, 1.178f},
+};
+static const BusLayPole kPoles_byd18[] = {
+    {0, -0.553f, 2.807f, 0.734f, 2.334f},
+    {0, -0.582f, 1.364f, 0.626f, 2.568f},
+    {0, 0.346f, -0.267f, 0.765f, 2.302f},
+    {0, -0.413f, -1.278f, 0.596f, 2.380f},
+    {0, -0.414f, -2.673f, 0.382f, 2.380f},
+    {0, 0.350f, -2.713f, 0.734f, 2.302f},
+    {0, -0.725f, -5.541f, 0.430f, 1.670f},
+    {1, 0.432f, 3.747f, 0.850f, 2.466f},
+    {1, -0.599f, 3.747f, 0.768f, 2.466f},
+    {1, 0.347f, 2.169f, 0.765f, 2.302f},
+    {1, -0.414f, 2.125f, 0.596f, 2.380f},
+    {1, -0.414f, 0.734f, 0.382f, 2.380f},
+    {1, 0.346f, 0.672f, 0.734f, 2.302f},
+    {1, -0.414f, -1.320f, 0.375f, 2.380f},
+};
 
-inline const BusLayout* busLayout(bool articulated) {
+enum { BUS_CITEA12 = 0, BUS_CITEA18 = 1, BUS_BYD12 = 2, BUS_BYD18 = 3, BUS_TYPES = 4 };
+inline const BusLayout* busLayout(int type) {
     static const BusLayout k_citea12 = {"citea12", 1, {{12.287f, 3.103f, -2.709f, 3, {4.749f, -0.295f, -4.337f, 0.000f}, {1.358f, 1.386f, 1.386f, 0.000f}}, {0, 0, 0, 0, {0, 0, 0, 0}, {0, 0, 0, 0}}},
-        0.000f, 0.385f, 2.523f, 4.734f, 0.703f, 2.764f, 5.568f, 0.418f,
+        0.000f, 0.385f, 2.523f, 4.734f, 0.703f, 2.764f, 5.568f, 0.418f, 0,
+        0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
         (int)(sizeof(kSeats_citea12) / sizeof(BusLaySeat)), kSeats_citea12, (int)(sizeof(kPoles_citea12) / sizeof(BusLayPole)), kPoles_citea12};
     static const BusLayout k_citea18 = {"citea18", 2, {{9.064f, 1.789f, -3.470f, 2, {3.038f, -1.794f, 0.000f, 0.000f}, {1.089f, 1.462f, 0.000f, 0.000f}}, {7.489f, 4.545f, -0.342f, 2, {2.040f, -2.000f, 0.000f, 0.000f}, {1.462f, 1.462f, 0.000f, 0.000f}}},
-        1.601f, 0.325f, 2.642f, 3.087f, 0.695f, 2.575f, 3.796f, 0.325f,
+        1.601f, 0.325f, 2.642f, 3.087f, 0.695f, 2.575f, 3.796f, 0.325f, 0,
+        0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f,
         (int)(sizeof(kSeats_citea18) / sizeof(BusLaySeat)), kSeats_citea18, (int)(sizeof(kPoles_citea18) / sizeof(BusLayPole)), kPoles_citea18};
-    return articulated ? &k_citea18 : &k_citea12;
+    static const BusLayout k_byd12 = {"byd12", 1, {{12.206f, 3.242f, -2.658f, 3, {4.892f, -0.950f, -4.388f, 0.000f}, {1.429f, 1.417f, 1.417f, 0.000f}}, {0, 0, 0, 0, {0, 0, 0, 0}, {0, 0, 0, 0}}},
+        0.000f, 0.385f, 2.620f, 4.917f, 0.635f, 2.546f, 5.742f, 0.476f, 1,
+        0.627f, 1.069f, 4.889f, 0.626f, 1.270f, 5.450f, 1.059f,
+        (int)(sizeof(kSeats_byd12) / sizeof(BusLaySeat)), kSeats_byd12, (int)(sizeof(kPoles_byd12) / sizeof(BusLayPole)), kPoles_byd12};
+    static const BusLayout k_byd18 = {"byd18", 2, {{9.480f, 1.879f, -3.720f, 2, {3.529f, -1.974f, 0.000f, 0.000f}, {1.429f, 1.424f, 0.000f, 0.000f}}, {7.498f, 4.560f, -0.298f, 2, {1.440f, -2.017f, 0.000f, 0.000f}, {1.424f, 1.431f, 0.000f, 0.000f}}},
+        1.623f, 0.385f, 2.447f, 3.494f, 0.635f, 2.625f, 4.319f, 0.603f, 1,
+        0.575f, 1.069f, 3.559f, 0.574f, 1.270f, 4.121f, 1.059f,
+        (int)(sizeof(kSeats_byd18) / sizeof(BusLaySeat)), kSeats_byd18, (int)(sizeof(kPoles_byd18) / sizeof(BusLayPole)), kPoles_byd18};
+    static const BusLayout* all[] = {&k_citea12, &k_citea18, &k_byd12, &k_byd18};
+    return all[type < 0 || type >= 4 ? 0 : type];
 }

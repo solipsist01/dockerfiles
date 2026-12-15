@@ -141,7 +141,7 @@ public:
     int netId = -1;          // kopie: wereldwijde id (1000000 + eigenaar * 1000 + nummer)
     Vec3 spawnP;
     float spawnH = 0;
-    bool spawnArt = false;
+    int spawnType = 0;       // bustype (buslayout.h), ook voor multiplayer
     void netTarget(Vec3 r, Vec3 r2, float h, float v, float door, float steer) { netR_ = r; netR2_ = r2; netH_ = h; v_ = v; netDoor_ = door; steer_ = steer; netHave_ = true; }
     void netState(Vec3& r, Vec3& r2, float& h, float& v, float& door, float& steer) const { r = mR_; r2 = mR2_; h = mh_; v = v_; door = door_; steer = steer_; }
 
@@ -239,9 +239,9 @@ public:
     // dienst rijden: bus voor deze rit klaarzetten op de eerste halte (na reset en klok zetten)
     CityBus* startDuty(int tripIdx, double clock);
     // eigen bus (spawnmenu): midden van de bus op p, rijrichting heading; geen chauffeur, staat stil met open deuren
-    CityBus* spawnFree(Vec3 p, float heading, bool articulated);
+    CityBus* spawnFree(Vec3 p, float heading, int type);  // type: BUS_CITEA12 .. BUS_BYD18 (buslayout.h)
     void removeFree(const Vehicle* keep);   // eigen neergezette bussen weg (niet de kopieën van anderen)
-    CityBus* spawnRemote(int netId, Vec3 p, float heading, bool articulated);  // multiplayer: bus van een ander
+    CityBus* spawnRemote(int netId, Vec3 p, float heading, int type);  // multiplayer: bus van een ander
     CityBus* findNet(int netId) const;
     void removeNet(int netId);
     DutyStats duty;
@@ -250,7 +250,8 @@ private:
     friend class CityBus;
     const World* world_ = nullptr;
     Announcer* ann_ = nullptr;
-    BusModel citea12_, citea18_;
+    BusModel models_[4];  // per bustype (BUS_CITEA12, BUS_CITEA18, BUS_BYD12, BUS_BYD18)
+    const BusModel* modelOf(int type) const { return &models_[type >= 0 && type < 4 ? type : 0]; }
     std::vector<BusLine> lines_;
     SignAtlas atlas_;
     GLuint atlasTex_ = 0;

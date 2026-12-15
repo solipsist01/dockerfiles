@@ -18,6 +18,9 @@ struct BusSection {
 
 struct BusModel {
     bool articulated = false;
+    int type = 0;              // BUS_CITEA12 .. BUS_BYD18 (buslayout.h)
+    const char* title = "";    // "VDL Citea SLF-120 Electric (12 m)" enz.
+    float wheelTilt = -0.45f;  // kanteling van het stuur (om x)
     // Model uit Bus Simulator 21 (tools/bus/bs21.py -> data/trains/<tsName>, maten in buslayout.h). Tot het binnen is
     // tekent de game het eigen model (body/glass/doorLeaf/bellows) met dezelfde maten.
     const char* tsName = nullptr;
@@ -42,4 +45,4 @@ constexpr float BUS_HW = 1.275f;      // halve breedte (2,55 m)
 constexpr float BUS_FLOOR = 0.36f;    // lagevloer
 constexpr float BUS_DOOR_W = 1.2f;
 
-BusModel buildCitea(bool articulated);
+BusModel buildBus(int type);  // type: BUS_CITEA12 .. BUS_BYD18 (buslayout.h)

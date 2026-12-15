@@ -6,6 +6,7 @@
 #include <sstream>
 #include "../engine/meshbuilder.h"
 #include "announcer.h"
+#include "buslayout.h"
 #include "datastore.h"
 #include "tsmodel.h"
 
@@ -345,7 +346,7 @@ std::vector<std::string> CityBus::infoLines(double clock) const {
         if (stopReq_) o.push_back("Stopknop: halte aangevraagd");
         o.push_back("Reizigers: " + std::to_string(passengers()));
     }
-    o.push_back(model_->articulated ? "Bus: VDL Citea SLFA-181 Electric (18 m, geleed)" : "Bus: VDL Citea SLF-120 Electric (12 m)");
+    o.push_back(std::string("Bus: ") + model_->title);
     if (L) o.push_back("Vervoerder: " + L->operatorName);
     return o;
 }
@@ -975,8 +976,7 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     SignAtlas& atlas = atlas_;
     atlas.begin();
     world_ = &world;
-    citea12_ = buildCitea(false);
-    citea18_ = buildCitea(true);
+    for (int t = 0; t < BUS_TYPES; t++) models_[t] = buildBus(t);
     bays_ = world.bays;
     for (const char* l : {"18", "8", "9", "24", "156", "401", "402"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
     prepareStops();
@@ -1086,7 +1086,7 @@ void BusFleet::spawnBlock(int bi, double clock, Vec3 playerPos) {
     b.id = nextId_++;
     b.fleet_ = this;
     // VDL Citea 12 m, op lijn 401 en 402 altijd de gelede 18 m
-    b.model_ = lines_[dirs_[trips_[B.trips[pos]].dir].line].articulated ? &citea18_ : &citea12_;
+    b.model_ = modelOf(lines_[dirs_[trips_[B.trips[pos]].dir].line].articulated ? BUS_CITEA18 : BUS_CITEA12);
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(B.trips[pos], false, false);
@@ -1784,12 +1784,12 @@ void BusFleet::collectPeople(std::vector<PersonDraw>& out, Vec3 cam, double cloc
 }
 
 // ============================== dienst rijden (bus) ==============================
-CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
+CityBus* BusFleet::spawnFree(Vec3 p, float heading, int type) {
     auto bus = std::make_unique<CityBus>();
     CityBus& b = *bus;
     b.id = nextId_++;
     b.fleet_ = this;
-    b.model_ = articulated ? &citea18_ : &citea12_;
+    b.model_ = modelOf(type);
     b.free_ = true;
     b.manual_ = true;
     b.state_ = CityBus::OFFDUTY;
@@ -1806,7 +1806,7 @@ CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
     b.seatTaken_.assign(b.model_->seats.size(), 0);
     b.spawnP = p;
     b.spawnH = heading;
-    b.spawnArt = articulated;
+    b.spawnType = b.model_->type;
     b.poseFromManual();
     if (b.model_->articulated)
         for (int k = 0; k < 20; k++) b.poseFromManual();
@@ -1814,8 +1814,8 @@ CityBus* BusFleet::spawnFree(Vec3 p, float heading, bool articulated) {
     return &b;
 }
 
-CityBus* BusFleet::spawnRemote(int netId, Vec3 p, float heading, bool articulated) {
-    CityBus* b = spawnFree(p, heading, articulated);
+CityBus* BusFleet::spawnRemote(int netId, Vec3 p, float heading, int type) {
+    CityBus* b = spawnFree(p, heading, type);
     b->remote_ = true;
     b->netId = netId;
     return b;
@@ -1852,7 +1852,7 @@ CityBus* BusFleet::startDuty(int tripIdx, double clock) {
     b.id = nextId_++;
     b.fleet_ = this;
     const LineTrip& T = trips_[tripIdx];
-    b.model_ = lines_[dirs_[T.dir].line].articulated ? &citea18_ : &citea12_;
+    b.model_ = modelOf(lines_[dirs_[T.dir].line].articulated ? BUS_CITEA18 : BUS_CITEA12);
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(tripIdx, false, false);
@@ -2037,7 +2037,7 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
                 if (c == 0) {
                     if (!b.driverAboard_ && !b.free_) drawMesh(b.model_->driver);
                     const Vec3& wp = b.model_->wheelPos;
-                    world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(-0.45f) * rotZ(-b.steer_ * 7.0f));
+                    world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(b.model_->wheelTilt) * rotZ(-b.steer_ * 7.0f));
                     drawMesh(b.model_->wheel);
                 }
             }
@@ -2051,7 +2051,7 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
             if (c == 0) {
                 if (!b.driverAboard_ && !b.free_) drawMesh(b.model_->driver);
                 const Vec3& wp = b.model_->wheelPos;
-                world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(-0.45f) * rotZ(-b.steer_ * 7.0f));
+                world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(b.model_->wheelTilt) * rotZ(-b.steer_ * 7.0f));
                 drawMesh(b.model_->wheel);
             }
             float open = b.door_;

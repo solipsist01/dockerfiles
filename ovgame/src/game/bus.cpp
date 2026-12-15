@@ -286,9 +286,16 @@ void interior(MB& b, BusModel& m, int sec, float z0, float z1, const std::vector
 
 }  // namespace
 
-BusModel buildCitea(bool articulated) {
+BusModel buildBus(int type) {
+    // maten van het BS21-model (buslayout.h, gemeten door tools/bus/bs21.py)
+    const BusLayout& Ly = *busLayout(type);
+    const bool articulated = Ly.sections == 2;
+    static const char* kTitles[] = {"VDL Citea SLF-120 Electric (12 m)", "VDL Citea SLFA-181 Electric (18 m, geleed)",
+                                    "BYD K9UD Electric (12 m)", "BYD 18 m Electric (geleed)"};
     BusModel m;
     m.articulated = articulated;
+    m.type = type;
+    m.title = kTitles[type >= 0 && type < BUS_TYPES ? type : 0];
     auto section = [&](int si, float L, std::vector<float> axles, std::vector<float> doorZ, bool isFront, bool isRear, bool joinedBehind, bool joinedFront) {
         MB b, g;
         float zf = L / 2, zr = -L / 2;
@@ -310,19 +317,17 @@ BusModel buildCitea(bool articulated) {
         m.sec[si].axleF = axles.size() > 1 ? axles[0] : 0;
         m.sec[si].axleR = axles.back();
     };
-    // maten van het BS21-model (buslayout.h, gemeten door tools/bus/bs21.py)
-    const BusLayout& Ly = *busLayout(articulated);
     auto doorsOf = [&](int si) {
         std::vector<float> d;
         for (int k = 0; k < Ly.sec[si].doors; k++) d.push_back(Ly.sec[si].doorZ[k]);
         return d;
     };
     if (!articulated) {
-        // VDL Citea SLF-120 Electric (12 m)
+        // 12 m (VDL Citea SLF-120, BYD K9UD)
         const BusLaySec& s0 = Ly.sec[0];
         section(0, s0.length, {s0.axleF, s0.axleR}, doorsOf(0), true, true, false, false);
     } else {
-        // VDL Citea SLFA-181 Electric: geleed (voorwagen + harmonica + achterwagen)
+        // geleed (voorwagen + harmonica + achterwagen): VDL Citea SLFA-181, BYD 18 m
         const BusLaySec &s0 = Ly.sec[0], &s1 = Ly.sec[1];
         section(0, s0.length, {s0.axleF, s0.axleR}, doorsOf(0), true, false, true, false);
         section(1, s1.length, {s1.axleR}, doorsOf(1), false, true, false, true);
@@ -362,16 +367,20 @@ BusModel buildCitea(bool articulated) {
     }
     for (BusModel::Spot& sp : m.screens) sp.y = Ly.ceil - 0.21f;
     // chauffeur en stuur (voorwagen, cabine links voor), op de cabinevloer van het BS21-model
-    const float FLd = Ly.driverFloor - 0.10f;  // zitting op cabinevloer + 0,45
+    // eigen cabine (BYD): zitting en stuur gemeten in het model; anders de eigen stoel (zitting op cabinevloer + 0,51)
+    const float FLd = Ly.cab ? Ly.cabSeatY - 0.61f : Ly.driverFloor - 0.10f;
+    const float DX = Ly.cab ? Ly.cabSeatX : 0.62f;  // midden van de chauffeursstoel (lokale x)
     {
-        float cz = Ly.driverZ;
+        float cz = Ly.cab ? Ly.cabSeatZ : Ly.driverZ;
         const float FL = FLd;
+        // handen aan het stuur (bij de eigen cabine: het gemeten stuur)
+        const float hy = Ly.cab ? Ly.cabWheelY - 0.02f : FL + 1.02f, hz = Ly.cab ? Ly.cabWheelZ - 0.13f : cz + 0.45f;
         MB d;
-        d.box({0.62f, FL + 1.0f, cz - 0.05f}, {0.42f, 0.62f, 0.28f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
-        d.box({0.62f, FL + 1.48f, cz - 0.02f}, {0.20f, 0.24f, 0.22f}, Vec3(0.80f, 0.62f, 0.50f), MAT_RUBBER);
-        d.box({0.62f, FL + 0.72f, cz + 0.25f}, {0.38f, 0.16f, 0.45f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
+        d.box({DX, FL + 1.0f, cz - 0.05f}, {0.42f, 0.62f, 0.28f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
+        d.box({DX, FL + 1.48f, cz - 0.02f}, {0.20f, 0.24f, 0.22f}, Vec3(0.80f, 0.62f, 0.50f), MAT_RUBBER);
+        d.box({DX, FL + 0.72f, cz + 0.25f}, {0.38f, 0.16f, 0.45f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
         for (int s = -1; s <= 1; s += 2)  // armen naar het stuur
-            d.tube({0.62f + s * 0.20f, FL + 1.22f, cz}, {0.62f + s * 0.17f, FL + 1.02f, cz + 0.45f}, 0.045f, 6, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
+            d.tube({DX + s * 0.20f, FL + 1.22f, cz}, {DX + s * 0.17f, hy, hz}, 0.045f, 6, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
         m.driver = d.upload();
         // stuur: rond, in het xy-vlak rond de oorsprong (wordt gekanteld en gedraaid getekend)
         MB w;
@@ -386,8 +395,9 @@ BusModel buildCitea(bool articulated) {
         w.box({0, 0, 0.02f}, {0.10f, 0.10f, 0.05f}, Vec3(0.12f, 0.12f, 0.13f), MAT_RUBBER);
         w.box({0, R, 0}, {0.03f, 0.02f, 0.04f}, Vec3(0.9f, 0.6f, 0.1f), MAT_PAINT);  // markering bovenaan
         m.wheel = w.upload();
-        m.wheelPos = Vec3(0.62f, FL + 1.02f, cz + 0.58f);
-        m.driverEye = Vec3(0.62f, FL + 1.50f, cz - 0.02f);
+        m.wheelPos = Ly.cab ? Vec3(Ly.cabWheelX, Ly.cabWheelY, Ly.cabWheelZ) : Vec3(0.62f, FL + 1.02f, cz + 0.58f);
+        if (Ly.cab) m.wheelTilt = Ly.cabWheelTilt;
+        m.driverEye = Vec3(DX, FL + 1.50f, cz - 0.02f);
     }
     // deurblad (rechterzijde, lokale -x): glas met rand
     {
@@ -419,6 +429,7 @@ BusModel buildCitea(bool articulated) {
         if (si == 0) {
             // lichtkrant achter het ruitje boven de voorruit (de tekst tekent BusFleet er net voor)
             e.box({0.0f, Ly.signY, Ly.signZ - 0.015f}, {1.85f, Ly.signH, 0.01f}, Vec3(0.015f, 0.015f, 0.018f), MAT_PAINT);
+            if (Ly.cab) { m.extras[si] = e.upload(); continue; }  // stoel en dashboard zitten in het model
             float cz = Ly.driverZ;
             const float FL = FLd;
             e.box({0.62f, FL + 0.55f, cz}, {0.55f, 0.12f, 0.55f}, DARK, MAT_RUBBER);

@@ -44,6 +44,7 @@
 #include "omroep.h"
 #include "character.h"
 #include "citybus.h"
+#include "buslayout.h"
 #include "taxi.h"
 #include "roads.h"
 #include "mcdonalds.h"
@@ -1532,6 +1533,13 @@ int main(int argc, char** argv) {
                         if (d < bd && r.main) { bd = d; tp = Vec3(q.x, q.y, q.z); }
                     }
                 Vec3 d = railways.trackDir(tp, Vec3(1, 0, 0)), side(-d.z, 0, d.x);
+                if (const char* sa = getenv("OV_SPAWNAT")) {  // test: op een eigen plek (x,z,richting), bv. op een weg
+                    float ax = 0, az = 0, ah = 0;
+                    sscanf(sa, "%f,%f,%f", &ax, &az, &ah);
+                    tp = Vec3(ax, world.heightAt(ax, az), az);
+                    d = Vec3(std::sin(ah), 0, std::cos(ah));
+                    side = Vec3(-d.z, 0, d.x);
+                }
                 player.fly = false;
                 player.vehicle = nullptr;
                 player.pos = tp + side * 9.0f;
@@ -1543,8 +1551,10 @@ int main(int argc, char** argv) {
                 std::vector<Spawner::Choice> ch;
                 auto names = traffic.stockNames();
                 for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
-                ch.push_back({"VDL Citea 12 m", 1, 0});
-                ch.push_back({"VDL Citea 18 m (geleed)", 1, 1});
+                ch.push_back({"VDL Citea 12 m", 1, BUS_CITEA12});
+                ch.push_back({"VDL Citea 18 m (geleed)", 1, BUS_CITEA18});
+                ch.push_back({"BYD 12 m", 1, BUS_BYD12});
+                ch.push_back({"BYD 18 m (geleed)", 1, BUS_BYD18});
                 spawner.setChoices(ch);
                 Input fake;
                 fake.captured = true;
@@ -1564,14 +1574,14 @@ int main(int argc, char** argv) {
                 spawner.closeMenu();
                 spawner.startPlacingFirst();
                 const Spawner::Choice c = spawner.choice();
-                float tl = c.kind == 0 ? traffic.stockLength(c.index) : 0, bl = c.index == 1 ? 18.0f : 12.0f;
+                float tl = c.kind == 0 ? traffic.stockLength(c.index) : 0, bl = busLayout(c.index)->sections == 2 ? 18.0f : 12.0f;
                 spawner.preview(world, railways, player.eye(), player.forward(), tl, bl);
                 if (wf) fprintf(wf, "keuze: %s  geldig: %d  plek %.1f %.1f\n", c.label.c_str(), (int)spawner.valid(), spawner.spot().x, spawner.spot().z);
                 Vehicle* v = nullptr;
                 std::string err;
                 if (spawner.valid()) {
                     if (c.kind == 0) v = traffic.spawnFree(c.index, spawner.spot(), spawner.dir(), railways, collision, err);
-                    else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), c.index == 1);
+                    else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), c.index);
                 }
                 if (wf) fprintf(wf, "neergezet: %d %s\n", (int)(v != nullptr), err.c_str());
                 if (v && getenv("OV_SPAWNLOOK")) {
@@ -1581,7 +1591,7 @@ int main(int argc, char** argv) {
                     car = std::max(0, std::min(v->carCount() - 1, car));
                     spawner.cancel();
                     if (c.kind == 0 && !((Train*)v)->stock().tsModel.empty()) tsModel(((Train*)v)->stock().tsModel)->loadNow();
-                    if (c.kind == 1) tsModel(c.index == 1 ? "citea18" : "citea12")->loadNow();  // BS21-bus
+                    if (c.kind == 1) tsModel(busLayout(c.index)->model)->loadNow();  // BS21-bus
                     for (float t = 0; t < 2; t += 0.05f) simulate(0.05f, fake);
                     if (player.vehicle) player.alight(player.pos);
                     CarPose cp = v->carPose(car);
@@ -2214,7 +2224,7 @@ int main(int argc, char** argv) {
                 local = t;
             } else if (v.kind == 2) {
                 CityBus* b = buses.findNet(v.gid());
-                if (!b) { b = buses.spawnRemote(v.gid(), v.p, std::atan2(v.dir.x, v.dir.z), v.type == 1); v.stNew = !v.st.empty(); }
+                if (!b) { b = buses.spawnRemote(v.gid(), v.p, std::atan2(v.dir.x, v.dir.z), v.type); v.stNew = !v.st.empty(); }
                 if (b && v.stNew && v.st.size() >= 8)
                     b->netTarget(Vec3(v.st[0], 0, v.st[1]), Vec3(v.st[2], 0, v.st[3]), v.st[4], v.st[5], v.st[6], v.st[7]);
                 local = b;
@@ -2249,7 +2259,7 @@ int main(int argc, char** argv) {
             int uid = ownBusUid(b), key = 20000 + uid;
             present.insert(key);
             if (!netAnnounced.count(key)) {
-                net.sendVehAdd(uid, 2, b->spawnArt ? 1 : 0, b->spawnP, Vec3(std::sin(b->spawnH), 0, std::cos(b->spawnH)));
+                net.sendVehAdd(uid, 2, b->spawnType, b->spawnP, Vec3(std::sin(b->spawnH), 0, std::cos(b->spawnH)));
                 netAnnounced.insert(key);
             }
             Vec3 r, r2;
@@ -2464,8 +2474,10 @@ int main(int argc, char** argv) {
                         auto names = traffic.stockNames();
                         for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
                     }
-                    ch.push_back({"VDL Citea 12 m", 1, 0});
-                    ch.push_back({"VDL Citea 18 m (geleed)", 1, 1});
+                    ch.push_back({"VDL Citea 12 m", 1, BUS_CITEA12});
+                    ch.push_back({"VDL Citea 18 m (geleed)", 1, BUS_CITEA18});
+                    ch.push_back({"BYD 12 m", 1, BUS_BYD12});
+                    ch.push_back({"BYD 18 m (geleed)", 1, BUS_BYD18});
                     spawner.setChoices(ch);
                     spawner.openMenu();
                 }
@@ -2540,14 +2552,14 @@ int main(int argc, char** argv) {
         // spawnmenu: plaatsen (voor de simulatie, zodat E/klik niet ook iets anders doet)
         if (spawner.placing() && !uiMode && state == PLAYING) {
             const Spawner::Choice ch = spawner.choice();
-            float tl = ch.kind == 0 ? traffic.stockLength(ch.index) : 0, bl = ch.index == 1 ? 18.0f : 12.0f;
+            float tl = ch.kind == 0 ? traffic.stockLength(ch.index) : 0, bl = busLayout(ch.index)->sections == 2 ? 18.0f : 12.0f;
             if (in.pressed['R']) { spawner.flip(); in.pressed['R'] = false; }
             spawner.preview(world, railways, player.eye(), player.forward(), tl, bl);
             if ((in.pressed['E'] || in.lClick) && spawner.valid()) {
                 Vehicle* v = nullptr;
                 std::string err;
                 if (ch.kind == 0) v = traffic.spawnFree(ch.index, spawner.spot(), spawner.dir(), railways, collision, err);
-                else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), ch.index == 1);
+                else v = buses.spawnFree(spawner.spot(), std::atan2(spawner.dir().x, spawner.dir().z), ch.index);
                 if (v) {
                     float ex, ey, ez;
                     v->driverEye(ex, ey, ez);
