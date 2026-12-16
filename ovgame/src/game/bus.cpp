@@ -296,6 +296,7 @@ BusModel buildBus(int type) {
     m.articulated = articulated;
     m.type = type;
     m.title = kTitles[type >= 0 && type < BUS_TYPES ? type : 0];
+    m.soundSet = type == BUS_BYD12 || type == BUS_BYD18 ? "bus_byd" : "bus_citea";
     auto section = [&](int si, float L, std::vector<float> axles, std::vector<float> doorZ, bool isFront, bool isRear, bool joinedBehind, bool joinedFront) {
         MB b, g;
         float zf = L / 2, zr = -L / 2;

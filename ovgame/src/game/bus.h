@@ -21,6 +21,7 @@ struct BusModel {
     int type = 0;              // BUS_CITEA12 .. BUS_BYD18 (buslayout.h)
     const char* title = "";    // "VDL Citea SLF-120 Electric (12 m)" enz.
     float wheelTilt = -0.45f;  // kanteling van het stuur (om x)
+    const char* soundSet = "bus_citea";  // geluid uit BS21 (data/audio/<set>, tools/bus/bs21_sound.py)
     // Model uit Bus Simulator 21 (tools/bus/bs21.py -> data/trains/<tsName>, maten in buslayout.h). Tot het binnen is
     // tekent de game het eigen model (body/glass/doorLeaf/bellows) met dezelfde maten.
     const char* tsName = nullptr;

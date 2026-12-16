@@ -572,6 +572,47 @@ std::vector<CityBus*> BusFleet::buses() {
     return v;
 }
 
+int BusFleet::lineBusType(int li) const {
+    const BusLine& L = lines_[li];
+    return L.busType >= 0 ? L.busType : L.articulated ? BUS_CITEA18 : BUS_CITEA12;
+}
+
+// Routes die niet in world.bin staan (tekst, Latin-1):  route <sleutel> <naam> / p x y z lim / s x z s lat flags naam / end
+void BusFleet::loadExtraRoutes(const std::string& file) {
+    std::ifstream in(file);
+    if (!in) return;
+    std::string line;
+    BusRoute* cur = nullptr;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() < 2 || line[0] == '#') continue;
+        if (line.rfind("route ", 0) == 0) {
+            extraRoutes_.emplace_back();
+            cur = &extraRoutes_.back();
+            std::istringstream ls(line.substr(6));
+            ls >> cur->ref;
+            std::getline(ls, cur->name);
+            cur->name = trim(cur->name);
+        } else if (!cur) {
+            continue;
+        } else if (line[0] == 'p' && line[1] == ' ') {
+            BusRoutePoint p{};
+            if (sscanf(line.c_str() + 2, "%f %f %f %f", &p.x, &p.y, &p.z, &p.lim) == 4) cur->pts.push_back(p);
+        } else if (line[0] == 's' && line[1] == ' ') {
+            BusRouteStop st{};
+            int fl = 0, used = 0;
+            if (sscanf(line.c_str() + 2, "%f %f %f %f %d %n", &st.x, &st.z, &st.s, &st.lat, &fl, &used) >= 5) {
+                st.flags = (uint8_t)fl;
+                st.name = trim(line.substr(2 + used));
+                cur->stops.push_back(st);
+            }
+        } else if (line == "end") {
+            cur = nullptr;
+        }
+    }
+    printf("Extra busroutes: %zu uit %s\n", extraRoutes_.size(), file.c_str());
+}
+
 // Dienstregeling van een lijn inlezen (data/bus/lijnNN.txt) en ritten + omlopen maken voor vandaag en morgen.
 //   busboek-formaat (lijn 18): rit <richting> halte=hh:mm;...  (alleen hoofdhaltes, haltenamen zoals in OSM)
 //   GTFS-formaat ("bron gtfs"): halte <id> <x> <z> <Plaats, Naam>
@@ -581,7 +622,8 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
     std::ifstream in(file);
     if (!in) { printf("Geen dienstregeling: %s\n", file.c_str()); return false; }
     std::map<std::string, std::string> place, spoken;
-    std::string destName[2], ref, oper = "Hermes";
+    std::string destName[2], ref, oper = "Hermes", routeKey;
+    int busType = -1;
     bool gtfs = false;
     struct GStop { float x = 0, z = 0; std::string place, name; };
     std::map<std::string, GStop> gstops;
@@ -599,6 +641,10 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         rest = trim(rest);
         if (key == "lijn") {
             ref = rest;
+        } else if (key == "route") {
+            routeKey = rest;  // sleutel van een route uit data/bus/routes_*.txt (lijnnummer komt ook elders voor)
+        } else if (key == "bus") {
+            busType = rest == "byd12" ? BUS_BYD12 : rest == "byd18" ? BUS_BYD18 : rest == "citea18" ? BUS_CITEA18 : rest == "citea12" ? BUS_CITEA12 : -1;
         } else if (key == "vervoerder") {
             oper = rest;
         } else if (key == "bron") {
@@ -665,13 +711,19 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         L.ref = ref;
         L.operatorName = oper;
         L.articulated = ref == "401" || ref == "402";  // HOV-lijnen: altijd gelede bussen
+        L.busType = busType;
+        L.routeKey = routeKey;
+        if (busType >= 0) L.articulated = busType == BUS_CITEA18 || busType == BUS_BYD18;
         lines_.push_back(L);
     }
     // ---- richtingen: alle OSM-routes van deze lijn ----
     const size_t d0 = dirs_.size();
-    for (size_t i = 0; i < world_->busRoutes.size(); i++) {
-        const BusRoute& r = world_->busRoutes[i];
-        if (r.ref != ref || r.stops.size() < 2 || r.pts.size() < 2) continue;
+    std::vector<const BusRoute*> routes;
+    if (routeKey.empty()) for (const BusRoute& r : world_->busRoutes) { if (r.ref == ref) routes.push_back(&r); }
+    else for (const BusRoute& r : extraRoutes_) { if (r.ref == routeKey) routes.push_back(&r); }
+    for (const BusRoute* rp : routes) {
+        const BusRoute& r = *rp;
+        if (r.stops.size() < 2 || r.pts.size() < 2) continue;
         LineDir D;
         D.line = li;
         D.ref = ref;
@@ -706,7 +758,7 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         // legacy: richting 0 en 1 vast (eindbestemming 0 / 1)
         dirs_.push_back(std::move(D));
     }
-    if (dirs_.size() == d0) { printf("Buslijn %s: geen route in world.bin\n", ref.c_str()); return false; }
+    if (dirs_.size() == d0) { printf("Buslijn %s: geen route in %s\n", ref.c_str(), routeKey.empty() ? "world.bin" : routeKey.c_str()); return false; }
     // busboek: richting r.dir -> OSM-route met de bijbehorende eindbestemming
     int legacyDir[2] = {-1, -1};
     if (!gtfs)
@@ -979,6 +1031,9 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     for (int t = 0; t < BUS_TYPES; t++) models_[t] = buildBus(t);
     bays_ = world.bays;
     for (const char* l : {"18", "8", "9", "24", "156", "401", "402"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
+    // Zwolle (BYD, RRReis): routes uit data/bus/routes_zwolle.txt (tools/bus/zwolle_lines.py)
+    loadExtraRoutes(dataDir + "/bus/routes_zwolle.txt");
+    for (const char* l : {"zw8", "zw10"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
     prepareStops();
     buildStops(atlas);
     writeAnnouncementList(dataDir);
@@ -1086,7 +1141,7 @@ void BusFleet::spawnBlock(int bi, double clock, Vec3 playerPos) {
     b.id = nextId_++;
     b.fleet_ = this;
     // VDL Citea 12 m, op lijn 401 en 402 altijd de gelede 18 m
-    b.model_ = modelOf(lines_[dirs_[trips_[B.trips[pos]].dir].line].articulated ? BUS_CITEA18 : BUS_CITEA12);
+    b.model_ = modelOf(lineBusType(dirs_[trips_[B.trips[pos]].dir].line));
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(B.trips[pos], false, false);
@@ -1852,7 +1907,7 @@ CityBus* BusFleet::startDuty(int tripIdx, double clock) {
     b.id = nextId_++;
     b.fleet_ = this;
     const LineTrip& T = trips_[tripIdx];
-    b.model_ = modelOf(lines_[dirs_[T.dir].line].articulated ? BUS_CITEA18 : BUS_CITEA12);
+    b.model_ = modelOf(lineBusType(dirs_[T.dir].line));
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(tripIdx, false, false);

@@ -733,11 +733,19 @@ int main(int argc, char** argv) {
     // geluid: een paar synthesizerkanalen voor de dichtstbijzijnde treinen
     const int SOUND_SLOTS = 4;
     TrainSound trainSound[SOUND_SLOTS];
-    bool audioOn = !shotPath && Audio::init([&](float* o, int n) {
+    // bussen: eigen kanalen met het opgenomen geluid uit Bus Simulator 21 (data/audio/bus_byd, bus_citea)
+    const int BUS_SOUND_SLOTS = 3;
+    TrainSound busSound[BUS_SOUND_SLOTS];
+    std::map<int, std::pair<float, float>> busSpeed;  // bus-id -> (vorige snelheid, afgevlakte versnelling)
+    auto mixAll = [&](float* o, int n) {
         for (int k = 0; k < SOUND_SLOTS; k++) trainSound[k].mix(o, n);
+        for (int k = 0; k < BUS_SOUND_SLOTS; k++) busSound[k].mix(o, n);
         announcer.mix(o, n);
         omroep.mix(o, n);
-    });
+    };
+    // test: OV_AUDIODUMP=bestand schrijft de geluidsmix (stereo s16le, 44,1 kHz) per frame weg, ook zonder geluidskaart/met --shot
+    FILE* audioDump = getenv("OV_AUDIODUMP") ? fopen(getenv("OV_AUDIODUMP"), "wb") : nullptr;
+    bool audioOn = audioDump || (!shotPath && Audio::init(mixAll));
 
     Player player;
     auto applyLook = [&]() {
@@ -1090,7 +1098,7 @@ int main(int argc, char** argv) {
                 }
                 const BusLine& L = buses.lines()[D.line];
                 it.info = std::to_string(n) + " haltes, rijtijd " + std::to_string((int)((T.plan[T.last] - T.plan[T.first]) / 60)) + " min, aankomst " +
-                          hm(T.plan[T.last]) + ".\nBus: " + (L.articulated ? "VDL Citea SLFA-181 Electric (18 m, geleed)" : "VDL Citea SLF-120 Electric (12 m)") +
+                          hm(T.plan[T.last]) + ".\nBus: " + buses.modelOf(buses.lineBusType(D.line))->title +
                           ", vervoerder " + L.operatorName + ".\nRoute: " + route + ".";
                 menu.dutyItems.push_back(it);
             }
@@ -1183,7 +1191,7 @@ int main(int argc, char** argv) {
             int best = -1;
             const auto& trips = buses.trips();
             for (size_t k = 0; k < trips.size(); k++)
-                if (buses.dirs()[trips[k].dir].ref == argv[i + 1] && trips[k].plan[trips[k].first] >= t0 &&
+                if ((buses.dirs()[trips[k].dir].ref == argv[i + 1] || buses.lines()[buses.dirs()[trips[k].dir].line].routeKey == argv[i + 1]) && trips[k].plan[trips[k].first] >= t0 &&
                     (best < 0 || trips[k].plan[trips[k].first] < trips[best].plan[trips[best].first]))
                     best = (int)k;
             if (best >= 0) dutyStarted = startDuty(0, best, 0, 0);
@@ -2680,6 +2688,80 @@ int main(int argc, char** argv) {
                 trainSound[k].set(tr.sound(), gain * 0.9f, pan, inside, rec);
             }
         }
+        if (audioOn) {
+            // bussen: dichtstbijzijnde drie, alleen als hun geluidsset er al is (anders zou TrainSound een trein synthetiseren)
+            if (!trainOk) SoundSet::updateAll();
+            std::vector<std::pair<float, const CityBus*>> nearB;
+            for (const CityBus* b : buses.buses()) {
+                float best = 1e9f;
+                Vec3 bp;
+                for (int c = 0; c < b->carCount(); c++) {
+                    CarPose p = b->carPose(c);
+                    Vec3 cp(p.x, p.y + 1.5f, p.z);
+                    float d = length(cp - player.eye());
+                    if (d < best) { best = d; bp = cp; }
+                }
+                if (player.vehicle == b) best = -1;
+                if (best < 250) nearB.push_back({best, b});
+            }
+            std::sort(nearB.begin(), nearB.end(), [](auto& a, auto& b) { return a.first < b.first; });
+            for (int k = 0; k < BUS_SOUND_SLOTS; k++) {
+                const SoundSet* rec = nullptr;
+                const CityBus* b = k < (int)nearB.size() && state != MENU ? nearB[k].second : nullptr;
+                if (b) rec = SoundSet::get(b->model()->soundSet);
+                if (!b || !rec || !rec->parsed()) {
+                    TrainSoundState silent;
+                    silent.id = -1;
+                    busSound[k].set(silent, 0, 0, false);
+                    continue;
+                }
+                auto& sp = busSpeed[b->id];
+                float v = std::fabs(b->speed()), dtS = std::max(1e-3f, dt);
+                sp.second += ((v - sp.first) / dtS - sp.second) * std::min(1.0f, dtS * 3.0f);
+                sp.first = v;
+                TrainSoundState s;
+                s.id = 1000000 + b->id;
+                s.speed = v;
+                s.effort = clampf(sp.second / 1.2f, -1, 1);
+                if (v > 0.3f && s.effort < 0.03f && s.effort > -0.03f) s.effort = 0.03f;  // rijdend: handrem los
+                s.doors = b->doorPos();
+                s.beeping = b->stopRequested();
+                s.soundSet = b->model()->soundSet;
+                bool inside = player.vehicle == b;
+                float gain = 1.0f, pan = 0.0f;
+                if (!inside) {
+                    CarPose p = b->carPose(0);
+                    Vec3 cp(p.x, p.y + 1.5f, p.z);
+                    float d = std::max(0.0f, nearB[k].first - 3.0f);
+                    gain = 1.0f / (1.0f + std::pow(d / 10.0f, 1.6f));
+                    Vec3 to = normalize(cp - player.eye());
+                    Vec3 rightV(std::cos(player.yaw), 0, std::sin(player.yaw));
+                    pan = clampf(dot(to, rightV), -1, 1) * 0.7f;
+                }
+                busSound[k].set(s, gain * 0.8f, pan, inside, rec);
+                if (audioDump && k == 0) {  // test: toestand van het dichtstbijzijnde busgeluid
+                    static double lastLog = -1;
+                    double now = trainOk ? traffic.clock() : fallbackClock;
+                    if (std::fabs(now - lastLog) >= 1.0) {
+                        lastLog = now;
+                        printf("[busgeluid] %s bus %d set %s afstand %.0f m gain %.2f v %.1f effort %.2f deuren %.2f\n", hhmm(now).c_str(), b->id,
+                               b->model()->soundSet, nearB[k].first, gain * 0.8f, v, s.effort, s.doors);
+                    }
+                }
+            }
+        }
+        if (audioDump) {
+            static double owed = 0;
+            owed += dt * 44100.0;
+            int nf = (int)owed;
+            owed -= nf;
+            std::vector<float> buf((size_t)nf * 2, 0.0f);
+            if (nf) mixAll(buf.data(), nf);
+            std::vector<int16_t> pcm(buf.size());
+            for (size_t i = 0; i < buf.size(); i++) pcm[i] = (int16_t)clampf(buf[i] * 32767.0f, -32768.0f, 32767.0f);
+            fwrite(pcm.data(), 2, pcm.size(), audioDump);
+            fflush(audioDump);
+        }
 
         // ---------- interactie ----------
         std::string prompt;
@@ -3727,6 +3809,7 @@ int main(int argc, char** argv) {
             }
         }
     }
-    if (audioOn) Audio::shutdown();
+    if (audioOn && !audioDump) Audio::shutdown();
+    if (audioDump) fclose(audioDump);
     return 0;
 }
