@@ -298,7 +298,7 @@ std::vector<std::string> CityBus::infoLines(double clock) const {
         o.push_back("Lijn " + D.ref + " naar " + destination());
         o.push_back("Bestuurd door: jou (dienst)");
         int k = dutyAt_ >= 0 ? dutyAt_ : next_;
-        if (k <= T.last) o.push_back((dutyAt_ >= 0 ? "Staat bij: " : "Volgende halte: ") + D.stops[k].name);
+        if (k <= T.last) o.push_back((dutyAt_ >= 0 ? std::string("Staat bij: ") : nextStopLabel() + ": ") + D.stops[k].name);
         double dl = dutyDelay(clock);
         int m = (int)std::lround(dl / 60.0);
         o.push_back(m > 0 ? "Vertraging: +" + std::to_string(m) + " min" : m < 0 ? "Te vroeg: " + std::to_string(-m) + " min" : "Op tijd: ja");
@@ -327,13 +327,13 @@ std::vector<std::string> CityBus::infoLines(double clock) const {
             o.push_back("Staat bij: " + cur);
             o.push_back("Vertrek: " + hm(std::max(depart_, clock)) + " (over " + std::to_string((int)std::ceil(departureIn() / 60.0)) + " min)");
             std::string ns = nextStop();
-            if (!ns.empty()) o.push_back("Volgende halte: " + ns);
+            if (!ns.empty()) o.push_back(nextStopLabel() + ": " + ns);
         } else {
             int k = next_;
             if (k <= T.last) {
                 double eta = T.plan[k] + delay(clock);
                 int mins = (int)std::ceil(std::max(0.0, eta - clock) / 60.0);
-                o.push_back("Volgende halte: " + D.stops[k].name + (mins <= 0 ? " (< 1 min)" : " (" + std::to_string(mins) + " min)"));
+                o.push_back(nextStopLabel() + ": " + D.stops[k].name + (mins <= 0 ? " (< 1 min)" : " (" + std::to_string(mins) + " min)"));
             }
         }
         const LineStop& ls = D.stops[T.last];
@@ -572,9 +572,15 @@ std::vector<CityBus*> BusFleet::buses() {
     return v;
 }
 
-int BusFleet::lineBusType(int li) const {
+std::string CityBus::nextStopLabel() const {
+    if (trip_ >= 0 && fleet_) return fleet_->lines_[dir().line].nextLabel;
+    return "Volgende halte";
+}
+
+int BusFleet::lineBusType(int li, int k) const {
     const BusLine& L = lines_[li];
-    return L.busType >= 0 ? L.busType : L.articulated ? BUS_CITEA18 : BUS_CITEA12;
+    if (!L.busTypes.empty()) return L.busTypes[(size_t)std::max(k, 0) % L.busTypes.size()];
+    return L.articulated ? BUS_CITEA18 : BUS_CITEA12;
 }
 
 // Routes die niet in world.bin staan (tekst, Latin-1):  route <sleutel> <naam> / p x y z lim / s x z s lat flags naam / end
@@ -622,8 +628,8 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
     std::ifstream in(file);
     if (!in) { printf("Geen dienstregeling: %s\n", file.c_str()); return false; }
     std::map<std::string, std::string> place, spoken;
-    std::string destName[2], ref, oper = "Hermes", routeKey;
-    int busType = -1;
+    std::string destName[2], ref, oper = "Hermes", routeKey, nextLabel;
+    std::vector<int> busTypes;
     bool gtfs = false;
     struct GStop { float x = 0, z = 0; std::string place, name; };
     std::map<std::string, GStop> gstops;
@@ -644,7 +650,16 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         } else if (key == "route") {
             routeKey = rest;  // sleutel van een route uit data/bus/routes_*.txt (lijnnummer komt ook elders voor)
         } else if (key == "bus") {
-            busType = rest == "byd12" ? BUS_BYD12 : rest == "byd18" ? BUS_BYD18 : rest == "citea18" ? BUS_CITEA18 : rest == "citea12" ? BUS_CITEA12 : -1;
+            // "bus a,b,c": namen uit buslayout.h; onbekende namen (model nog niet omgezet) worden overgeslagen
+            std::stringstream bs(rest);
+            std::string nm;
+            while (std::getline(bs, nm, ',')) {
+                nm = trim(nm);
+                for (int t = 0; t < BUS_TYPES; t++)
+                    if (nm == busLayout(t)->model) { busTypes.push_back(t); break; }
+            }
+        } else if (key == "volgende") {
+            nextLabel = rest;  // opschrift voor de volgende halte ("Nekstap")
         } else if (key == "vervoerder") {
             oper = rest;
         } else if (key == "bron") {
@@ -711,9 +726,13 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         L.ref = ref;
         L.operatorName = oper;
         L.articulated = ref == "401" || ref == "402";  // HOV-lijnen: altijd gelede bussen
-        L.busType = busType;
+        L.busTypes = busTypes;
         L.routeKey = routeKey;
-        if (busType >= 0) L.articulated = busType == BUS_CITEA18 || busType == BUS_BYD18;
+        if (!nextLabel.empty()) L.nextLabel = nextLabel;
+        if (!busTypes.empty()) {
+            L.articulated = false;
+            for (int t : busTypes) L.articulated |= busLayout(t)->sections > 1;
+        }
         lines_.push_back(L);
     }
     // ---- richtingen: alle OSM-routes van deze lijn ----
@@ -928,6 +947,7 @@ void BusFleet::makeBlocks(int line, size_t firstTrip) {
             blocks_.push_back({});
             best = (int)blocks_.size() - 1;
             blocks_[best].start = dep;
+            blocks_[best].lineSeq = (int)(blocks_.size() - 1 - b0);
         }
         blocks_[best].trips.push_back(ti);
         blocks_[best].end = T.plan[T.last];
@@ -1027,13 +1047,26 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     (void)sharedAtlas;  // de bussen hebben een eigen atlas (honderden haltenamen passen niet meer in de gedeelde)
     SignAtlas& atlas = atlas_;
     atlas.begin();
+    extern int g_signAtlasFull;
+    const int atlasFull0 = g_signAtlasFull;  // de teller is globaal (ook stations/treinen): alleen de bus-atlas tellen
     world_ = &world;
     for (int t = 0; t < BUS_TYPES; t++) models_[t] = buildBus(t);
     bays_ = world.bays;
     for (const char* l : {"18", "8", "9", "24", "156", "401", "402"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
-    // Zwolle (BYD, RRReis): routes uit data/bus/routes_zwolle.txt (tools/bus/zwolle_lines.py)
-    loadExtraRoutes(dataDir + "/bus/routes_zwolle.txt");
-    for (const char* l : {"zw8", "zw10"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
+    // Extra lijnen (Zwolle, Utrecht ...): data/bus/extra.txt (tools/bus/city_lines.py): "routes <bestand>" / "lijn <sleutel>"
+    {
+        std::ifstream ex(dataDir + "/bus/extra.txt");
+        std::string line;
+        while (std::getline(ex, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::istringstream ls(line);
+            std::string k, v;
+            ls >> k >> v;
+            if (v.empty() || v.find('/') != std::string::npos || v.find('\\') != std::string::npos) continue;
+            if (k == "routes") loadExtraRoutes(dataDir + "/bus/" + v);
+            else if (k == "lijn") loadTimetable(dataDir + "/bus/lijn" + v + ".txt", weekday);
+        }
+    }
     prepareStops();
     buildStops(atlas);
     writeAnnouncementList(dataDir);
@@ -1045,7 +1078,7 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     }
     for (const std::string& t : texts_) {
         MeshBuilder m;
-        SignRect r = atlas.add(t, Vec3(0.02f, 0.02f, 0.02f), Vec3(1.0f, 0.62f, 0.10f), 56, true, 0.3f);
+        SignRect r = atlas.add(t, Vec3(0.02f, 0.02f, 0.02f), Vec3(1.0f, 0.62f, 0.10f), 40, true, 0.3f);  // 40 px: met Utrecht erbij past 56 niet meer in de atlas
         float h = 0.22f, w = std::min(1.9f, h * r.aspect);
         h = w / r.aspect;
         Vec3 n(0, 0, 1);
@@ -1059,7 +1092,7 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     // informatieschermen in de bus: losse teksten, links of rechts uitgelijnd op de oorsprong (beeld naar -z)
     const Vec3 SCR(1.0f, 1.0f, 1.0f), BLUE_T(0.04f, 0.20f, 0.58f);  // wit scherm, blauwe letters
     auto screenText = [&](const std::string& s, Vec3 bg, Vec3 fg, float h, float maxW, bool rightAlign) {
-        SignRect r = atlas.add(s, bg, fg, 34, true, 0.15f);
+        SignRect r = atlas.add(s, bg, fg, 22, true, 0.15f);  // schermtekst is ~3 cm hoog: 22 px is genoeg
         float w = h * r.aspect;
         if (w > maxW) { w = maxW; h = w / r.aspect; }
         MeshBuilder m;
@@ -1080,9 +1113,9 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     for (const std::string& t : texts_) headers_.push_back(screenText(t, BLUE_T, Vec3(1, 1, 1), 0.036f, 0.38f, false));
     stopBanner_ = screenText("  STOPT  ", Vec3(0.80f, 0.05f, 0.05f), Vec3(1, 1, 1), 0.030f, 0.18f, false);
     atlasTex_ = atlas.finish();
-    extern int g_signAtlasFull;
+    const int atlasFull = g_signAtlasFull - atlasFull0;
     printf("Bussen: %zu lijnen, %zu richtingen, %zu ritten, %zu omlopen, %zu haltenamen%s\n", lines_.size(), dirs_.size(), trips_.size(), blocks_.size(),
-           screenNames_.size(), g_signAtlasFull ? " - LET OP: tekstatlas vol" : "");
+           screenNames_.size(), atlasFull ? (" - LET OP: tekstatlas vol (" + std::to_string(atlasFull) + " teksten)").c_str() : "");
 }
 
 void BusFleet::bindAtlas(World& world) const { world.bindSignTexture(atlasTex_); }
@@ -1141,7 +1174,7 @@ void BusFleet::spawnBlock(int bi, double clock, Vec3 playerPos) {
     b.id = nextId_++;
     b.fleet_ = this;
     // VDL Citea 12 m, op lijn 401 en 402 altijd de gelede 18 m
-    b.model_ = modelOf(lineBusType(dirs_[trips_[B.trips[pos]].dir].line));
+    b.model_ = modelOf(lineBusType(dirs_[trips_[B.trips[pos]].dir].line, B.lineSeq));
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(B.trips[pos], false, false);
@@ -1907,7 +1940,7 @@ CityBus* BusFleet::startDuty(int tripIdx, double clock) {
     b.id = nextId_++;
     b.fleet_ = this;
     const LineTrip& T = trips_[tripIdx];
-    b.model_ = modelOf(lineBusType(dirs_[T.dir].line));
+    b.model_ = modelOf(lineBusType(dirs_[T.dir].line, bi >= 0 ? blocks_[bi].lineSeq : 0));
     b.block_ = bi;
     b.blockPos_ = pos;
     b.startTrip(tripIdx, false, false);

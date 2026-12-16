@@ -1,6 +1,7 @@
 #pragma once
 // Tekstatlas voor borden: elke tekst wordt met GDI op een eigen achtergrondkleur in een textuur gezet.
 #include <map>
+#include <vector>
 #include <string>
 #include "../engine/meshbuilder.h"
 
@@ -26,5 +27,7 @@ private:
     void* bmp_ = nullptr;
     uint8_t* bits_ = nullptr;
     int x_ = 0, y_ = 0, rowH_ = 0;
+    struct Shelf { int y, h, x; };
+    std::vector<Shelf> shelves_;  // planken per teksthoogte: geen verlies door gemengde hoogtes in een rij
     std::map<std::string, SignRect> cache_;  // identieke borden delen dezelfde plek in de atlas
 };

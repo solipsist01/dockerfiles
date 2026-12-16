@@ -1559,10 +1559,7 @@ int main(int argc, char** argv) {
                 std::vector<Spawner::Choice> ch;
                 auto names = traffic.stockNames();
                 for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
-                ch.push_back({"VDL Citea 12 m", 1, BUS_CITEA12});
-                ch.push_back({"VDL Citea 18 m (geleed)", 1, BUS_CITEA18});
-                ch.push_back({"BYD 12 m", 1, BUS_BYD12});
-                ch.push_back({"BYD 18 m (geleed)", 1, BUS_BYD18});
+                for (int t = 0; t < BUS_TYPES; t++) ch.push_back({busTitle(t), 1, t});
                 spawner.setChoices(ch);
                 Input fake;
                 fake.captured = true;
@@ -2482,10 +2479,7 @@ int main(int argc, char** argv) {
                         auto names = traffic.stockNames();
                         for (size_t k = 0; k < names.size(); k++) ch.push_back({names[k], 0, (int)k});
                     }
-                    ch.push_back({"VDL Citea 12 m", 1, BUS_CITEA12});
-                    ch.push_back({"VDL Citea 18 m (geleed)", 1, BUS_CITEA18});
-                    ch.push_back({"BYD 12 m", 1, BUS_BYD12});
-                    ch.push_back({"BYD 18 m (geleed)", 1, BUS_BYD18});
+                    for (int t = 0; t < BUS_TYPES; t++) ch.push_back({busTitle(t), 1, t});
                     spawner.setChoices(ch);
                     spawner.openMenu();
                 }
@@ -3416,7 +3410,7 @@ int main(int argc, char** argv) {
                     lines.push_back({fmt("Halte: %s   vertrek over %s", inBus->currentStop().c_str(), mmss(inBus->departureIn()).c_str()), WHITE});
                 else if (inBus->stopped())
                     lines.push_back({"Eindhalte " + inBus->currentStop() + " - iedereen uitstappen", WHITE});
-                else lines.push_back({fmt("Volgende halte: %s   %.0f km/u", nx.empty() ? "-" : nx.c_str(), inBus->speed() * 3.6f), WHITE});
+                else lines.push_back({fmt("%s: %s   %.0f km/u", inBus->nextStopLabel().c_str(), nx.empty() ? "-" : nx.c_str(), inBus->speed() * 3.6f), WHITE});
                 if (inBus->stopRequested()) lines.push_back({"STOP aangevraagd - de bus stopt bij " + nx, {1, 0.4f, 0.3f, 1}});
                 lines.push_back({std::string(player.seat >= 0 ? "Je zit" : "Je staat") + "   |   B: stopknop", INFO});
             } else {
@@ -3522,7 +3516,7 @@ int main(int argc, char** argv) {
                     if (inBus->dutyStop() >= 0)
                         nl.push_back({"Halte " + D.stops[k].name + (k == T.last ? " (eindhalte)" : "") + "   vertrek " + hhmm(T.plan[k]), WHITE});
                     else
-                        nl.push_back({fmt("Volgende halte: %s  (%.0f m)   gepland %s", D.stops[k].name.c_str(), std::max(0.0f, ds), hhmm(T.plan[k]).c_str()), WHITE});
+                        nl.push_back({fmt("%s: %s  (%.0f m)   gepland %s", inBus->nextStopLabel().c_str(), D.stops[k].name.c_str(), std::max(0.0f, ds), hhmm(T.plan[k]).c_str()), WHITE});
                 }
                 Color4 dc;
                 double bdl = inBus->dutyDelay(clock);

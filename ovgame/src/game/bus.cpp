@@ -290,13 +290,17 @@ BusModel buildBus(int type) {
     // maten van het BS21-model (buslayout.h, gemeten door tools/bus/bs21.py)
     const BusLayout& Ly = *busLayout(type);
     const bool articulated = Ly.sections == 2;
-    static const char* kTitles[] = {"VDL Citea SLF-120 Electric (12 m)", "VDL Citea SLFA-181 Electric (18 m, geleed)",
-                                    "BYD K9UD Electric (12 m)", "BYD 18 m Electric (geleed)"};
     BusModel m;
     m.articulated = articulated;
     m.type = type;
-    m.title = kTitles[type >= 0 && type < BUS_TYPES ? type : 0];
-    m.soundSet = type == BUS_BYD12 || type == BUS_BYD18 ? "bus_byd" : "bus_citea";
+    m.title = busTitle(type);
+    // geluid (tools/bus/bs21_sound.py): BYD en Citea eigen opnames; overige elektrische bussen de eCitaro, diesel de MAN
+    {
+        const std::string nm = Ly.model;
+        auto starts = [&](const char* p) { return nm.rfind(p, 0) == 0; };
+        m.soundSet = starts("byd") ? "bus_byd" : starts("citea") ? "bus_citea"
+                   : starts("ebusco") || starts("ecitaro") || starts("volvo") ? "bus_ecitaro" : "bus_man";
+    }
     auto section = [&](int si, float L, std::vector<float> axles, std::vector<float> doorZ, bool isFront, bool isRear, bool joinedBehind, bool joinedFront) {
         MB b, g;
         float zf = L / 2, zr = -L / 2;

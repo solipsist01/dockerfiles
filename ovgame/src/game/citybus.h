@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 #include "bus.h"
+#include "buslayout.h"
 #include "character.h"
 #include "collision.h"
 #include "signs.h"
@@ -59,7 +60,8 @@ struct BusLine {
     std::string ref, operatorName;   // "401", "Hermes"
     bool articulated = false;        // VDL Citea SLFA-181 (18 m) in plaats van SLF-120 (12 m)
     std::string routeKey;            // "zw8": route uit data/bus/routes_*.txt (leeg = world.bin, op lijnnummer)
-    int busType = -1;                // vast bustype (BUS_BYD12 ...; kopregel "bus byd12"), -1 = Citea 12/18 m
+    std::string nextLabel = "Volgende halte";  // kopregel "volgende Nekstap" (Zwolle, RRReis)
+    std::vector<int> busTypes;       // bustypen (BUS_*; kopregel "bus byd12,byd18"), per omloop om de beurt; leeg = Citea 12/18 m
 };
 struct LineDir {
     int line = 0;                    // index in BusFleet::lines_
@@ -80,6 +82,7 @@ struct LineTrip {
 struct LineBlock {                   // omloop: ritten die dezelfde bus achter elkaar rijdt
     std::vector<int> trips;
     double start = 0, end = 0;
+    int lineSeq = 0;                 // volgnummer binnen de lijn (kiest het bustype bij gemengde lijnen)
     bool spawned = false, done = false;
 };
 
@@ -126,6 +129,7 @@ public:
     float doorPos() const { return door_; }        // 0 dicht .. 1 open
     const BusModel* model() const { return model_; }
     bool stopRequested() const { return stopReq_; }
+    std::string nextStopLabel() const;  // "Volgende halte" of het opschrift van de lijn ("Nekstap" in Zwolle)
     std::string nextStop() const;        // naam van de volgende halte
     std::string currentStop() const;     // halte waar de bus staat ("" = rijdt)
     std::string display() const;         // frontbord
@@ -249,8 +253,8 @@ public:
     CityBus* findNet(int netId) const;
     void removeNet(int netId);
     DutyStats duty;
-    int lineBusType(int li) const;  // BUS_* van de bussen op deze lijn
-    const BusModel* modelOf(int type) const { return &models_[type >= 0 && type < 4 ? type : 0]; }
+    int lineBusType(int li, int k = 0) const;  // BUS_* van de k-de omloop op deze lijn
+    const BusModel* modelOf(int type) const { return &models_[type >= 0 && type < BUS_TYPES ? type : 0]; }
 
 private:
     friend class CityBus;
@@ -258,7 +262,7 @@ private:
     std::vector<BusRoute> extraRoutes_;  // routes buiten world.bin (data/bus/routes_*.txt, bv. Zwolle)
     void loadExtraRoutes(const std::string& file);
     Announcer* ann_ = nullptr;
-    BusModel models_[4];  // per bustype (BUS_CITEA12, BUS_CITEA18, BUS_BYD12, BUS_BYD18)
+    BusModel models_[BUS_TYPES];  // per bustype (buslayout.h)
     std::vector<BusLine> lines_;
     SignAtlas atlas_;
     GLuint atlasTex_ = 0;

@@ -23,6 +23,7 @@ bool SignAtlas::begin() {
     bmp_ = bmp;
     bits_ = (uint8_t*)bits;
     x_ = 2; y_ = 2; rowH_ = 0;
+    shelves_.clear();
     return true;
 }
 
@@ -45,25 +46,34 @@ SignRect SignAtlas::addNew(const std::string& text, Vec3 bg, Vec3 fg, int height
     GetTextExtentPoint32A(dc, text.c_str(), (int)text.size(), &sz);
     int padx = (int)(height * padX), pady = (int)(height * 0.25f);
     int w = sz.cx + padx * 2, h = sz.cy + pady * 2;
-    if (x_ + w + 2 > SA) { x_ = 2; y_ += rowH_ + 2; rowH_ = 0; }
-    if (y_ + h + 2 > SA) { SelectObject(dc, old); DeleteObject(font); g_signAtlasFull++; return {0, 0, 0, 0, 1}; }  // atlas vol
-    RECT r{x_, y_, x_ + w, y_ + h};
+    // plank zoeken met (bijna) dezelfde hoogte en genoeg ruimte; anders een nieuwe plank onderaan (y_ = eerste vrije rij)
+    Shelf* sh = nullptr;
+    for (Shelf& s : shelves_)
+        if (s.h >= h && s.h <= h + h / 6 + 2 && s.x + w + 2 <= SA) { sh = &s; break; }
+    if (!sh) {
+        if (y_ + h + 2 > SA || w + 4 > SA) { SelectObject(dc, old); DeleteObject(font); g_signAtlasFull++; return {0, 0, 0, 0, 1}; }  // atlas vol
+        shelves_.push_back({y_, h, 2});
+        y_ += h + 2;
+        sh = &shelves_.back();
+    }
+    x_ = sh->x;
+    const int rowY = sh->y;
+    sh->x += w + 2;
+    RECT r{x_, rowY, x_ + w, rowY + h};
     HBRUSH br = CreateSolidBrush(RGB((int)(bg.x * 255), (int)(bg.y * 255), (int)(bg.z * 255)));
     FillRect(dc, &r, br);
     DeleteObject(br);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB((int)(fg.x * 255), (int)(fg.y * 255), (int)(fg.z * 255)));
-    TextOutA(dc, x_ + padx, y_ + pady, text.c_str(), (int)text.size());
+    TextOutA(dc, x_ + padx, rowY + pady, text.c_str(), (int)text.size());
     GdiFlush();
     SelectObject(dc, old);
     DeleteObject(font);
     SignRect sr;
     // halve pixel naar binnen om randbloeding te voorkomen
-    sr.u0 = (x_ + 0.5f) / SA; sr.v0 = (y_ + 0.5f) / SA;
-    sr.u1 = (x_ + w - 0.5f) / SA; sr.v1 = (y_ + h - 0.5f) / SA;
+    sr.u0 = (x_ + 0.5f) / SA; sr.v0 = (rowY + 0.5f) / SA;
+    sr.u1 = (x_ + w - 0.5f) / SA; sr.v1 = (rowY + h - 0.5f) / SA;
     sr.aspect = (float)w / h;
-    x_ += w + 2;
-    rowH_ = std::max(rowH_, h);
     return sr;
 }
 
