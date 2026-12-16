@@ -16,7 +16,8 @@ RUN go mod download && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /ovs
 
 # ---------- Windows-client (mingw-w64) en installer (NSIS) ----------
 FROM ubuntu:24.04 AS client
-RUN apt-get update \
+RUN echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80retries \
+    && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 nsis \
     && rm -rf /var/lib/apt/lists/*
