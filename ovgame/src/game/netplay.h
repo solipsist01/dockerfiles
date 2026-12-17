@@ -7,8 +7,10 @@
 //   - spelers: positie, kijkrichting, animatie en in welk voertuig ze zitten. In een trein of bus wordt de positie
 //     t.o.v. het rijtuig gestuurd, zodat iemand netjes meerijdt in jouw kopie van die trein.
 //   - chat (T)
+#include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include "../net/net.h"
@@ -77,7 +79,11 @@ public:
     void disconnect();
     bool connected() const { return connected_; }
     std::string lostReason;          // waarom de verbinding wegviel ("" = niet weggevallen)
-    bool serverDown = false;         // weggevallen omdat de server niet meer antwoordt (of zomaar weg is): client stopt
+    bool serverDown = false;         // weggevallen omdat de server niet meer antwoordt (of zomaar weg is): je speelt alleen verder
+                                     // en de game verbindt vanzelf opnieuw zodra de server er weer is (zie main.cpp)
+    // Is de server er weer? Vraagt /api/status op in een eigen thread (de game hapert dus niet als hij nog weg is).
+    void startProbe(const std::string& baseUrl);
+    int probeResult();               // -2 geen vraag uitstaan, -1 nog bezig, 0 nee, 1 ja (0/1 worden maar een keer gegeven)
     static constexpr double SERVER_TIMEOUT = 10.0;  // s zonder enig bericht van de server
 
     // Elke frame: berichten verwerken, andere spelers afvlakken. findVehicle: voertuig bij (soort, id) of nullptr.
@@ -104,6 +110,7 @@ public:
     int pingMs = -1;
 
 private:
+    std::shared_ptr<std::atomic<int>> probe_;
     void handle(const std::string& msg, double now);
     void addChat(const std::string& name, const std::string& text, bool system, double now);
     Net::WebSocket ws_;

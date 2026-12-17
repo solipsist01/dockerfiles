@@ -2277,7 +2277,10 @@ int main(int argc, char** argv) {
             else ++it;
         }
     };
+    std::string reconnectUrl;   // niet leeg: de server viel weg, de game verbindt vanzelf opnieuw (zie de hoofdlus)
+    double reconnectAt = 0;
     auto doConnect = [&]() {
+        reconnectUrl.clear();
         std::string url = Net::normalizeBase(menu.mpUrl);
         loadingScreen("Verbinden met " + url + "...");
         std::string e;
@@ -2516,17 +2519,21 @@ int main(int argc, char** argv) {
         prevNow = now;
         if (net.connected()) {
             net.update(now, dt, findVehicle);
-            if (!net.connected() && net.serverDown) {
-                // server weg: de client stopt (met melding)
-                Platform::setCapture(false);
-                MessageBoxA(nullptr, (net.lostReason + "\n\nOV Game wordt afgesloten. Probeer het later opnieuw.").c_str(), "OV Game - server ligt eruit",
-                            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-                break;
-            }
             if (!net.connected()) {
                 menu.mpConnected = false;
-                notice = "Multiplayer: " + net.lostReason;
-                noticeT = 8;
+                if (net.serverDown) {
+                    // server weg (of de verbinding hapert, bijv. op 4G/5G): niet afsluiten, alleen verder spelen en op de
+                    // achtergrond opnieuw verbinden zodra de server er weer is
+                    reconnectUrl = menu.mpUrl;
+                    reconnectAt = now + 3;
+                    notice = "Verbinding met de server kwijt - je speelt alleen verder. Opnieuw verbinden gaat vanzelf.";
+                    noticeT = 10;
+                    printf("Multiplayer: %s - alleen verder spelen, opnieuw verbinden op de achtergrond\n", net.lostReason.c_str());
+                    fflush(stdout);
+                } else {
+                    notice = "Multiplayer: " + net.lostReason;
+                    noticeT = 8;
+                }
             } else if (net.hasClock() && menu.gameRunning) {
                 double sc = net.serverClock(now);
                 double cur = trainOk ? traffic.clock() : fallbackClock;
@@ -2545,6 +2552,29 @@ int main(int argc, char** argv) {
                     double corr = std::max(-0.9 * rawDt, std::min(1.0, drift * std::min(1.0, rawDt * 2.0 + 0.02)));
                     worldDt = (float)(rawDt + corr);
                 }
+            }
+        }
+
+        // server was weg: elke 5 s (op de achtergrond) kijken of hij er weer is, dan opnieuw verbinden op dezelfde plek
+        if (!net.connected() && !reconnectUrl.empty() && menu.gameRunning) {
+            int pr = net.probeResult();
+            if (pr == 1) {
+                std::string e;
+                if (net.connect(reconnectUrl, menu.mpPassword, chars[activeChar], e)) {
+                    menu.mpConnected = true;
+                    menu.mpServerName = net.serverName;
+                    reconnectUrl.clear();
+                    notice = "Weer verbonden met " + net.serverName;
+                    noticeT = 5;
+                    printf("Multiplayer: weer verbonden met %s\n", net.serverName.c_str());
+                    fflush(stdout);
+                    last = Platform::time();  // het verbinden telt niet als speeltijd
+                } else {
+                    reconnectAt = now + 5;
+                }
+            } else if (pr != -1 && now >= reconnectAt) {
+                net.startProbe(reconnectUrl);
+                reconnectAt = now + 5;
             }
         }
 
@@ -3234,6 +3264,7 @@ int main(int argc, char** argv) {
             if (act == Menu::START) startGame(menu.startChoice + 1, menu.minutes);
             else if (act == Menu::CONNECT) doConnect();
             else if (act == Menu::DISCONNECT) {
+                reconnectUrl.clear();
                 net.disconnect();
                 menu.mpConnected = false;
                 menu.screen = Menu::PAUSE;
@@ -3274,6 +3305,7 @@ int main(int argc, char** argv) {
                 }
             }
             else if (act == Menu::TO_MAIN) {
+                reconnectUrl.clear();
                 menu.gameRunning = false;
                 menu.screen = Menu::MAIN;
                 if (net.connected()) { net.disconnect(); menu.mpConnected = false; }

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <thread>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -105,6 +106,21 @@ void NetPlay::disconnect() {
     players_.clear();
     vehicles_.clear();
     clockAt_ = 0;
+}
+
+void NetPlay::startProbe(const std::string& baseUrl) {
+    if (probe_ && probe_->load() == -1) return;  // vorige vraag loopt nog
+    auto st = std::make_shared<std::atomic<int>>(-1);
+    probe_ = st;
+    std::string url = Net::normalizeBase(baseUrl) + "/api/status";
+    std::thread([st, url]() { st->store(Net::get(url, nullptr, 4000).ok() ? 1 : 0); }).detach();
+}
+
+int NetPlay::probeResult() {
+    if (!probe_) return -2;
+    int v = probe_->load();
+    if (v >= 0) probe_.reset();
+    return v;
 }
 
 void NetPlay::sendVehAdd(int uid, int kind, int type, Vec3 p, Vec3 dir) {
