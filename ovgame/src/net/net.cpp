@@ -173,10 +173,11 @@ struct WebSocket::Impl {
         Impl* p = (Impl*)self;
         std::string cur;
         std::vector<char> buf(1 << 16);
+        HINTERNET ws = p->ws;  // eigen kopie: close() zet p->ws op nullptr terwijl deze thread nog wacht
         for (;;) {
             DWORD got = 0;
             WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
-            DWORD e = WinHttpWebSocketReceive(p->ws, buf.data(), (DWORD)buf.size(), &got, &type);
+            DWORD e = WinHttpWebSocketReceive(ws, buf.data(), (DWORD)buf.size(), &got, &type);
             if (e != NO_ERROR) {
                 EnterCriticalSection(&p->cs);
                 if (p->reason.empty()) p->reason = "Verbinding verbroken (fout " + std::to_string(e) + ")";
@@ -188,7 +189,7 @@ struct WebSocket::Impl {
                 USHORT status = 0;
                 char rb[128];
                 DWORD rl = 0;
-                WinHttpWebSocketQueryCloseStatus(p->ws, &status, rb, sizeof rb, &rl);
+                WinHttpWebSocketQueryCloseStatus(ws, &status, rb, sizeof rb, &rl);
                 EnterCriticalSection(&p->cs);
                 if (p->reason.empty()) p->reason = rl ? std::string(rb, rl) : "De server heeft de verbinding gesloten";
                 if (!rl) p->abrupt = 1;  // gesloten zonder reden (server gestopt); met reden = weggestuurd
@@ -281,7 +282,10 @@ std::string WebSocket::closeReason() const {
 
 void WebSocket::close() {
     if (p_->ws) {
-        if (p_->alive) WinHttpWebSocketClose(p_->ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+        // Shutdown stuurt alleen het close-frame en wacht NIET op het antwoord van de server. WinHttpWebSocketClose wacht
+        // daar wel op, terwijl de lezer-thread datzelfde antwoord kan wegkapen: via Cloudflare hing de game dan 30 s of
+        // langer ("terug naar hoofdmenu" / "verbinding verbreken" leek vast te lopen, vooral op de Steam Deck).
+        if (p_->alive) WinHttpWebSocketShutdown(p_->ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
         WinHttpCloseHandle(p_->ws);  // maakt ook een wachtende Receive los
         p_->ws = nullptr;
     }

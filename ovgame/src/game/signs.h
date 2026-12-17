@@ -12,6 +12,7 @@ struct SignRect {
 
 class SignAtlas {
 public:
+    int usedHeight() const { return y_; }  // eerste vrije rij (diagnose: hoe vol is de atlas)
     bool begin();
     // Tekst op achtergrond. Kleuren 0..1. height = letterhoogte in pixels in de atlas.
     SignRect add(const std::string& text, Vec3 bg, Vec3 fg, int height = 64, bool bold = true, float padX = 0.35f);

@@ -1000,8 +1000,8 @@ void BusFleet::buildStops(SignAtlas& atlas) {
             box(body, plate, 0.03f, 0.62f, 0.52f, Vec3(0.95f, 0.95f, 0.95f), MAT_PAINT);
             box(body, P + Vec3(0, 1.45f, 0) + t * 0.06f, 0.05f, 0.55f, 0.36f, FRAME, MAT_PAINT);  // dienstregelingkastje
             {
-                SignRect rl = atlas.add(refText, Vec3(0.02f, 0.30f, 0.62f), Vec3(1, 1, 1), 44, true, 0.25f);
-                SignRect rn = atlas.add(st.name, Vec3(0.96f, 0.96f, 0.96f), Vec3(0.05f, 0.05f, 0.08f), 34, true, 0.2f);
+                SignRect rl = atlas.add(refText, Vec3(0.02f, 0.30f, 0.62f), Vec3(1, 1, 1), 32, true, 0.25f);  // paalbord: 32/26 px (met Amsterdam erbij paste 44/34 niet)
+                SignRect rn = atlas.add(st.name, Vec3(0.96f, 0.96f, 0.96f), Vec3(0.05f, 0.05f, 0.08f), 26, true, 0.2f);
                 SignRect rb = atlas.add("bus", Vec3(0.96f, 0.96f, 0.96f), Vec3(0.02f, 0.30f, 0.62f), 40, true, 0.2f);
                 for (int s = -1; s <= 1; s += 2) {
                     Vec3 c = plate + t * (s * 0.02f);
@@ -1112,10 +1112,11 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     // koppen: dezelfde teksten als de frontborden (index = textIndex)
     for (const std::string& t : texts_) headers_.push_back(screenText(t, BLUE_T, Vec3(1, 1, 1), 0.036f, 0.38f, false));
     stopBanner_ = screenText("  STOPT  ", Vec3(0.80f, 0.05f, 0.05f), Vec3(1, 1, 1), 0.030f, 0.18f, false);
+    const int atlasUsed = atlas.usedHeight();
     atlasTex_ = atlas.finish();
     const int atlasFull = g_signAtlasFull - atlasFull0;
-    printf("Bussen: %zu lijnen, %zu richtingen, %zu ritten, %zu omlopen, %zu haltenamen%s\n", lines_.size(), dirs_.size(), trips_.size(), blocks_.size(),
-           screenNames_.size(), atlasFull ? (" - LET OP: tekstatlas vol (" + std::to_string(atlasFull) + " teksten)").c_str() : "");
+    printf("Bussen: %zu lijnen, %zu richtingen, %zu ritten, %zu omlopen, %zu haltenamen, tekstatlas %d%% vol%s\n", lines_.size(), dirs_.size(), trips_.size(), blocks_.size(),
+           screenNames_.size(), atlasUsed * 100 / 4096, atlasFull ? (" - LET OP: tekstatlas vol (" + std::to_string(atlasFull) + " teksten)").c_str() : "");
 }
 
 void BusFleet::bindAtlas(World& world) const { world.bindSignTexture(atlasTex_); }
