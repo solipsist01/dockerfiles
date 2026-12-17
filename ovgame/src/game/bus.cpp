@@ -288,17 +288,20 @@ void interior(MB& b, BusModel& m, int sec, float z0, float z1, const std::vector
 
 BusModel buildBus(int type) {
     // maten van het BS21-model (buslayout.h, gemeten door tools/bus/bs21.py)
-    const BusLayout& Ly = *busLayout(type);
+    const BusLayout& Ly = *vehLayout(type);
     const bool articulated = Ly.sections == 2;
+    const bool rail = Ly.sections == 3;  // tram (tramlayout.h)
     BusModel m;
     m.articulated = articulated;
+    m.rail = rail;
+    m.nsec = Ly.sections;
     m.type = type;
-    m.title = busTitle(type);
+    m.title = vehTitle(type);
     // geluid (tools/bus/bs21_sound.py): BYD en Citea eigen opnames; overige elektrische bussen de eCitaro, diesel de MAN
     {
         const std::string nm = Ly.model;
         auto starts = [&](const char* p) { return nm.rfind(p, 0) == 0; };
-        m.soundSet = starts("byd") ? "bus_byd" : starts("citea") ? "bus_citea"
+        m.soundSet = starts("tram") ? "tram_gvb" : starts("byd") ? "bus_byd" : starts("citea") ? "bus_citea"
                    : starts("ebusco") || starts("ecitaro") || starts("volvo") ? "bus_ecitaro" : "bus_man";
     }
     auto section = [&](int si, float L, std::vector<float> axles, std::vector<float> doorZ, bool isFront, bool isRear, bool joinedBehind, bool joinedFront) {
@@ -327,7 +330,16 @@ BusModel buildBus(int type) {
         for (int k = 0; k < Ly.sec[si].doors; k++) d.push_back(Ly.sec[si].doorZ[k]);
         return d;
     };
-    if (!articulated) {
+    if (rail) {
+        // tram: eigen model zolang het BS21-model niet binnen is (drie bakken, voor en achter een kop)
+        for (int si = 0; si < 3; si++) {
+            const BusLaySec& q = Ly.sec[si];
+            section(si, q.length, {q.axleF, q.axleR}, doorsOf(si), si == 0, si == 2, si < 2, si > 0);
+            m.sec[si].axleF = q.axleF;  // ankers op het spoor (draaistel of koppelpunt)
+            m.sec[si].axleR = q.axleR;
+        }
+        for (int j = 0; j < 2; j++) { m.joint[j][0] = TRAM_JOINT[j][0]; m.joint[j][1] = TRAM_JOINT[j][1]; }
+    } else if (!articulated) {
         // 12 m (VDL Citea SLF-120, BYD K9UD)
         const BusLaySec& s0 = Ly.sec[0];
         section(0, s0.length, {s0.axleF, s0.axleR}, doorsOf(0), true, true, false, false);
@@ -379,7 +391,7 @@ BusModel buildBus(int type) {
         float cz = Ly.cab ? Ly.cabSeatZ : Ly.driverZ;
         const float FL = FLd;
         // handen aan het stuur (bij de eigen cabine: het gemeten stuur)
-        const float hy = Ly.cab ? Ly.cabWheelY - 0.02f : FL + 1.02f, hz = Ly.cab ? Ly.cabWheelZ - 0.13f : cz + 0.45f;
+        const float hy = rail ? FL + 0.95f : Ly.cab ? Ly.cabWheelY - 0.02f : FL + 1.02f, hz = rail ? cz + 0.45f : Ly.cab ? Ly.cabWheelZ - 0.13f : cz + 0.45f;
         MB d;
         d.box({DX, FL + 1.0f, cz - 0.05f}, {0.42f, 0.62f, 0.28f}, Vec3(0.12f, 0.14f, 0.20f), MAT_RUBBER);
         d.box({DX, FL + 1.48f, cz - 0.02f}, {0.20f, 0.24f, 0.22f}, Vec3(0.80f, 0.62f, 0.50f), MAT_RUBBER);
@@ -399,9 +411,9 @@ BusModel buildBus(int type) {
             w.tube({0, 0, 0.01f}, {R * std::cos(a), R * std::sin(a), 0}, 0.014f, 5, Vec3(0.18f, 0.18f, 0.19f), MAT_METAL);
         w.box({0, 0, 0.02f}, {0.10f, 0.10f, 0.05f}, Vec3(0.12f, 0.12f, 0.13f), MAT_RUBBER);
         w.box({0, R, 0}, {0.03f, 0.02f, 0.04f}, Vec3(0.9f, 0.6f, 0.1f), MAT_PAINT);  // markering bovenaan
-        m.wheel = w.upload();
-        m.wheelPos = Ly.cab ? Vec3(Ly.cabWheelX, Ly.cabWheelY, Ly.cabWheelZ) : Vec3(0.62f, FL + 1.02f, cz + 0.58f);
-        if (Ly.cab) m.wheelTilt = Ly.cabWheelTilt;
+        if (!rail) m.wheel = w.upload();  // tram: geen stuur (rijschakelaar in het dashboard)
+        m.wheelPos = rail ? Vec3(DX, FL + 0.95f, cz + 0.55f) : Ly.cab ? Vec3(Ly.cabWheelX, Ly.cabWheelY, Ly.cabWheelZ) : Vec3(0.62f, FL + 1.02f, cz + 0.58f);
+        if (Ly.cab && !rail) m.wheelTilt = Ly.cabWheelTilt;
         m.driverEye = Vec3(DX, FL + 1.50f, cz - 0.02f);
     }
     // deurblad (rechterzijde, lokale -x): glas met rand

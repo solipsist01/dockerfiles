@@ -1258,7 +1258,7 @@ int main(int argc, char** argv) {
         mcd.update(dt, in, mcd.uiOpen(), player.vehicle == &mcd, player.vehicle == &mcd ? player.seat : -1, player.pos);
     };
     if (direct) {
-        buses.update(0.0f, trainOk ? traffic.clock() : fallbackClock, player.pos, nullptr, false);  // bussen die nu rijden
+        buses.update(0.0f, trainOk ? traffic.clock() : fallbackClock, player.pos, player.vehicle, player.seat >= 0);  // bussen die nu rijden (eigen dienst blijft bestuurd)
         if (rideTrain >= 1 && rideTrain <= (int)traffic.trains().size()) player.board(traffic.trains()[rideTrain - 1], 1, 0.0f, 0.0f);
         if (rideDest)
             for (Train* t : traffic.trains())
@@ -1375,7 +1375,7 @@ int main(int argc, char** argv) {
                 for (int k = 1; k < argc; k++)
                     if (strcmp(argv[k], "--boardat") == 0 && k + 1 < argc)
                         for (CityBus* b : buses.buses())
-                            if (b->currentStop() == argv[k + 1]) { player.board(b, 0, 0.0f, 0.0f); break; }
+                            if (b->currentStop() == argv[k + 1] && (!getenv("OV_BOARDTRAM") || b->isTram())) { player.board(b, 0, 0.0f, 0.0f); break; }  // OV_BOARDTRAM=1: alleen een tram
                 for (float t = 0; t < S; t += 0.05f) {
                     none.pressed['B'] = false;
                     CityBus* mine = nullptr;
@@ -3435,6 +3435,8 @@ int main(int argc, char** argv) {
                 lines.push_back({fmt("%.0f km/u%s   deuren %s", std::fabs(inBus->speed()) * 3.6f, inBus->speed() < -0.05f ? " (achteruit)" : "",
                                      inBus->doorOpen() > 0.01f ? "open" : "dicht"), WHITE});
                 if (!player.driving) lines.push_back({player.seat >= 0 ? "Je zit" : "Je staat", INFO});
+            } else if (inBus && player.driving) {
+                lines.push_back({fmt("%.0f km/u", inBus->speed() * 3.6f), WHITE});  // zelf rijden: de rest staat in het dienstpaneel
             } else if (inBus) {
                 lines.push_back({inBus->lineText(), YEL});
                 std::string nx = inBus->nextStop();
@@ -3482,9 +3484,10 @@ int main(int argc, char** argv) {
                 }
                 {
                     std::vector<std::string> deps;
-                    std::string halte = buses.stopInfo(player.pos, clock, deps);
+                    bool tramHalte = false;
+                    std::string halte = buses.stopInfo(player.pos, clock, deps, &tramHalte);
                     if (!halte.empty()) {
-                        lines.push_back({"Bushalte " + halte + (deps.empty() ? "  - vandaag geen bussen meer" : ""), WHITE});
+                        lines.push_back({(tramHalte ? "Tramhalte " : "Bushalte ") + halte + (deps.empty() ? (tramHalte ? "  - vandaag geen trams meer" : "  - vandaag geen bussen meer") : ""), WHITE});
                         for (auto& d : deps) lines.push_back({"   " + d, INFO});
                     }
                 }
@@ -3530,13 +3533,15 @@ int main(int argc, char** argv) {
                 nl.push_back({"Lijn " + D.ref + " naar " + inBus->destination(), YEL});
                 // afslag
                 auto headingAt = [&](float q) { Vec3 a = inBus->posAt(q - 3), b = inBus->posAt(q + 3); return std::atan2(b.x - a.x, b.z - a.z); };
-                std::string turn = "Volg de weg";
+                const bool tramDuty = inBus->isTram();  // tram: geen sturen, wel bochten aankondigen (afremmen)
+                std::string turn = tramDuty ? "Volg het spoor" : "Volg de weg";
                 for (float d = 8; d < 320 && s + d + 70 < inBus->pathEnd(); d += 4) {
                     float dh = wrapAngle(headingAt(s + d + 12) - headingAt(s + d - 12));
                     if (std::fabs(dh) > 0.55f) {
                         float tot = 0, prev = headingAt(s + d - 12);
                         for (float q = d - 8; q < d + 60; q += 4) { float hq = headingAt(s + q); tot += std::fabs(wrapAngle(hq - prev)); prev = hq; }
-                        std::string what = tot > 2.6f ? "rotonde" : dh > 0 ? "linksaf" : "rechtsaf";
+                        std::string what = tramDuty ? (tot > 2.6f ? "keerlus" : dh > 0 ? "bocht naar links" : "bocht naar rechts")
+                                                    : (tot > 2.6f ? "rotonde" : dh > 0 ? "linksaf" : "rechtsaf");
                         turn = d < 25 ? "Nu " + what : "Over " + std::to_string((int)(std::round(d / 10) * 10)) + " m " + what;
                         break;
                     }
@@ -3563,7 +3568,7 @@ int main(int argc, char** argv) {
                 if (inBus->stopRequestedFor(inBus->nextIndex()) && inBus->dutyStop() < 0) nl.push_back({"STOP aangevraagd - stoppen bij " + D.stops[std::min(inBus->nextIndex(), T.last)].name, {1, 0.4f, 0.3f, 1}});
                 else if (waiting > 0 && inBus->dutyStop() < 0) nl.push_back({std::to_string(waiting) + (waiting == 1 ? " reiziger wacht" : " reizigers wachten") + " - stoppen en deuren open (Q)", {1, 0.85f, 0.3f, 1}});
                 else if (inBus->dutyStop() < 0 && k < T.last) nl.push_back({"Geen instappers of stopknop - je mag doorrijden", INFO});
-                nl.push_back({"Reizigers in de bus: " + std::to_string(inBus->passengers()), INFO});
+                nl.push_back({(inBus->isTram() ? "Reizigers in de tram: " : "Reizigers in de bus: ") + std::to_string(inBus->passengers()), INFO});
                 float nw = 0;
                 for (auto& l : nl) nw = std::max(nw, text.measure(l.first, 21 * ui));
                 float nx = (w - nw) / 2 - 16 * ui, ny = 10 * ui;
@@ -3668,10 +3673,14 @@ int main(int argc, char** argv) {
                                  : "W/S rijremschakelaar   Q/R deuren links/rechts   U alle deuren   Spatie bevestigen   K cabine   P stroomafnemer   Backspace snelrem   E opstaan";
             } else if (player.driving && taxis.find(player.vehicle)) {
                 help = "W gas   S rem / achteruit (vasthouden)   A D sturen   E uitstappen (stilstaand)   F5 camera   M kaart";
+            } else if (player.driving && [&] { for (CityBus* b : buses.buses()) if (player.vehicle == b) return b->isTram(); return false; }()) {
+                help = "W gas   S rem / achteruit (vasthouden)   Q deuren   E opstaan   F5 camera   M kaart";
             } else if (player.driving) {
                 help = "W gas   S rem / achteruit (vasthouden)   A D sturen   Q deuren   N navigatielijn   E opstaan   F5 camera   M kaart";
             } else if (player.vehicle) {
-                help = "WASD lopen   E kiezen (richtkruis)   B stopknop (bus)   O kaartje laten zien   F5 camera   M kaart   Esc menu";
+                help = [&] { for (CityBus* b : buses.buses()) if (player.vehicle == b && b->isTram()) return true; return false; }()
+                           ? "WASD lopen   E kiezen (richtkruis)   B stopknop (tram)   O kaartje laten zien   F5 camera   M kaart   Esc menu"
+                           : "WASD lopen   E kiezen (richtkruis)   B stopknop (bus)   O kaartje laten zien   F5 camera   M kaart   Esc menu";
             }
             if (in.pad) {  // controller in gebruik: knoppen in plaats van toetsen
                 help = player.fly ? "Vliegen:  A/RT omhoog   LT omlaag   Y vasthouden = snel   2x A landen   R-stick kijken"

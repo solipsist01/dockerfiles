@@ -10,7 +10,7 @@
 struct BusLaySeat { int sec; float x, z, facing, y, top; };
 struct BusLayPole { int sec; float x, z, y0, y1; };
 struct BusLaySec { float length, axleF, axleR; int doors; float doorZ[4], doorW[4]; };
-struct BusLayout { const char* model; int sections; BusLaySec sec[2]; float jointGap, floor, ceil, driverZ, driverFloor, signY, signZ, signH; int cab;
+struct BusLayout { const char* model; int sections; BusLaySec sec[3]; float jointGap, floor, ceil, driverZ, driverFloor, signY, signZ, signH; int cab;
                    float cabSeatX, cabSeatY, cabSeatZ, cabWheelX, cabWheelY, cabWheelZ, cabWheelTilt;
                    int seats; const BusLaySeat* seat; int poles; const BusLayPole* pole; };
 

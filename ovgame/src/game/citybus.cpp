@@ -104,11 +104,39 @@ float CityBus::limAt(float s) const {
 
 float CityBus::stopS(int k) const {
     const BusSection& f = model_->sec[0];
+    if (model_->rail) return routeOff_ + dir().stops[k].s + 0.5f - (f.length / 2 - f.axleF);  // tram: neus net voorbij het stoppunt
     float doorOff = (f.length / 2 - 0.85f) - f.axleF;  // voordeur t.o.v. de vooras
     return routeOff_ + dir().stops[k].s - doorOff;
 }
 
+// Tram: s_ = draaistel van de voorbak. De middenbak staat met zijn twee draaistellen op het spoor; voor- en achterbak
+// hangen met hun koppelpunt aan de middenbak en staan met hun eigen draaistel op het spoor.
+void CityBus::railPose() {
+    const BusModel& M = *model_;
+    const BusSection &s0 = M.sec[0], &s1 = M.sec[1], &s2 = M.sec[2];
+    float a = (s0.axleF - M.joint[0][0]) + (M.joint[0][1] - s1.axleF);
+    float wb1 = s1.axleF - s1.axleR;
+    float c = (s1.axleR - M.joint[1][0]) + (M.joint[1][1] - s2.axleR);
+    Vec3 B0 = posAt(s_), B1f = posAt(s_ - a), B1r = posAt(s_ - a - wb1), B2 = posAt(s_ - a - wb1 - c);
+    auto dirOf = [](Vec3 f, Vec3 r, float h) {
+        Vec3 d = flat(f - r);
+        float l = std::hypot(d.x, d.z);
+        return l > 0.01f ? d * (1.0f / l) : Vec3(std::sin(h), 0, std::cos(h));
+    };
+    Vec3 d1 = dirOf(B1f, B1r, pose_[1].h);
+    Vec3 c1 = B1r - d1 * s1.axleR;
+    pose_[1] = {c1.x, (B1f.y + B1r.y) / 2, c1.z, std::atan2(d1.x, d1.z)};
+    Vec3 J01 = c1 + d1 * M.joint[0][1], J12 = c1 + d1 * M.joint[1][0];
+    Vec3 d0 = dirOf(B0, J01, pose_[0].h);
+    Vec3 c0 = J01 - d0 * M.joint[0][0];
+    pose_[0] = {c0.x, (B0.y + B1f.y) / 2, c0.z, std::atan2(d0.x, d0.z)};
+    Vec3 d2 = dirOf(J12, B2, pose_[2].h);
+    Vec3 c2 = B2 - d2 * s2.axleR;
+    pose_[2] = {c2.x, (B1r.y + B2.y) / 2, c2.z, std::atan2(d2.x, d2.z)};
+}
+
 void CityBus::computePose() {
+    if (model_->rail) { railPose(); return; }
     const BusSection& f = model_->sec[0];
     float wb = f.axleF - f.axleR;
     Vec3 Pf = posAt(s_), Pr = posAt(s_ - wb);
@@ -182,6 +210,7 @@ void CityBus::startTrip(int tripIdx, bool connect, bool nearPlayer) {
         state_ = LAYOVER;
         atStop_ = T.first;
         depart_ = T.plan[T.first];
+        doorSide_ = model_->rail && D.stops[T.first].lat < 0 ? 1.0f : -1.0f;
         v_ = 0;
         positioning_ = false;
     } else {
@@ -223,6 +252,15 @@ bool CityBus::inDoorway(int car, float lz, int side) const {
 bool CityBus::walkable(int car, float lx, float lz) const {
     const BusSection& s = model_->sec[car];
     float L = s.length;
+    if (model_->rail) {  // tram: doorloop tussen de bakken, deuren aan beide zijden, cabine voor
+        bool jf = car > 0, jr = car < model_->sections() - 1;
+        if ((jr && lz < -L / 2 + 0.3f) || (jf && lz > L / 2 - 0.3f)) return std::fabs(lx) < 0.6f;
+        if (lz > L / 2 - 0.4f || lz < -L / 2 + 0.4f) return false;
+        for (float d : s.doorZ)
+            if (std::fabs(lz - d) < 0.7f) return std::fabs(lx) < BUS_HW - 0.25f;
+        if (car == 0 && lz > L / 2 - 1.9f) return false;  // cabine
+        return std::fabs(lx) < 0.45f;
+    }
     bool articulated = model_->articulated;
     if (articulated && ((car == 0 && lz < -L / 2 + 0.3f) || (car == 1 && lz > L / 2 - 0.3f))) return std::fabs(lx) < 0.6f;
     if (lz > L / 2 - 0.4f || lz < -L / 2 + 0.4f) return false;
@@ -418,7 +456,7 @@ float CityBus::projectS(Vec3 p, float guess) const {
 void CityBus::hotspots(std::vector<Hotspot>& out) const {
     if (driverAboard_) return;
     const Vec3& p = model_->wheelPos;
-    if (!remote_) out.push_back({Hotspot::DRIVE, 0, p.x, p.y, p.z, 0.32f, 0, "E / klik: stuur - zelf rijden"});
+    if (!remote_) out.push_back({Hotspot::DRIVE, 0, p.x, p.y, p.z, 0.32f, 0, model_->rail ? "E / klik: rijschakelaar - zelf de tram besturen" : "E / klik: stuur - zelf rijden"});
     if (inService())
         for (size_t i = 0; i < model_->stopButtons.size(); i++) {
             const BusModel::Spot& b = model_->stopButtons[i];
@@ -506,6 +544,40 @@ void CityBus::updateRemote(float dt) {
 }
 
 void CityBus::updateManual(float dt, bool playerInside) {
+    if (model_->rail) {
+        // tram: alleen gas en rem, hij volgt zijn spoor (pad van de rit)
+        DriveControls c = driverAboard_ ? ctl_ : DriveControls();
+        if (!driverAboard_) {
+            c.brake = 1;
+            if (std::fabs(v_) < 0.1f) manualDoor_ = playerInside || freeNear_;
+        }
+        if (c.doorToggle && std::fabs(v_) < 0.3f) manualDoor_ = !manualDoor_;
+        door_ = clampf(door_ + (manualDoor_ ? dt / 1.2f : -dt / 1.5f), 0, 1);
+        bool shut = !manualDoor_ && door_ <= 0.0f;
+        const float VMAX = 50 / 3.6f, VREV = 2.0f;
+        bool rev = false;
+        if (c.brake > 0 && v_ <= 0.05f && shut && driverAboard_) {
+            reverseHold_ += dt;
+            rev = reverseHold_ > 0.5f;
+        } else if (c.brake <= 0) {
+            reverseHold_ = 0;
+        }
+        if (rev) v_ = std::max(-VREV, v_ - 0.8f * dt);
+        else if (c.brake > 0) v_ = v_ > 0 ? std::max(0.0f, v_ - 2.8f * dt) : std::min(0.0f, v_ + 2.8f * dt);
+        else if (c.throttle > 0 && shut) v_ = v_ < -0.05f ? std::min(0.0f, v_ + 2.5f * dt) : std::min(VMAX, v_ + 1.2f * c.throttle * (1.0f - 0.4f * v_ / VMAX) * dt);
+        else v_ = v_ > 0 ? std::max(0.0f, v_ - 0.15f * dt) : std::min(0.0f, v_ + 0.15f * dt);
+        if (!cum_.empty()) {
+            float end = cum_.back() - 0.5f;
+            s_ += v_ * dt;
+            if (s_ > end) { s_ = end; v_ = 0; }
+            if (s_ < 40.0f) { s_ = 40.0f; v_ = std::max(0.0f, v_); }
+        }
+        steer_ = 0;
+        computePose();
+        mF_ = posAt(s_);
+        mh_ = pose_[0].h;
+        return;
+    }
     const BusSection& f = model_->sec[0];
     float wb = f.axleF - f.axleR;
     DriveControls c = driverAboard_ ? ctl_ : DriveControls();
@@ -655,8 +727,8 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
             std::string nm;
             while (std::getline(bs, nm, ',')) {
                 nm = trim(nm);
-                for (int t = 0; t < BUS_TYPES; t++)
-                    if (nm == busLayout(t)->model) { busTypes.push_back(t); break; }
+                for (int t = 0; t < VEH_TYPES; t++)
+                    if (nm == vehLayout(t)->model) { busTypes.push_back(t); break; }
             }
         } else if (key == "volgende") {
             nextLabel = rest;  // opschrift voor de volgende halte ("Nekstap")
@@ -731,7 +803,7 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         if (!nextLabel.empty()) L.nextLabel = nextLabel;
         if (!busTypes.empty()) {
             L.articulated = false;
-            for (int t : busTypes) L.articulated |= busLayout(t)->sections > 1;
+            for (int t : busTypes) L.articulated |= vehLayout(t)->sections == 2;
         }
         lines_.push_back(L);
     }
@@ -1000,9 +1072,10 @@ void BusFleet::buildStops(SignAtlas& atlas) {
             box(body, plate, 0.03f, 0.62f, 0.52f, Vec3(0.95f, 0.95f, 0.95f), MAT_PAINT);
             box(body, P + Vec3(0, 1.45f, 0) + t * 0.06f, 0.05f, 0.55f, 0.36f, FRAME, MAT_PAINT);  // dienstregelingkastje
             {
-                SignRect rl = atlas.add(refText, Vec3(0.02f, 0.30f, 0.62f), Vec3(1, 1, 1), 32, true, 0.25f);  // paalbord: 32/26 px (met Amsterdam erbij paste 44/34 niet)
-                SignRect rn = atlas.add(st.name, Vec3(0.96f, 0.96f, 0.96f), Vec3(0.05f, 0.05f, 0.08f), 26, true, 0.2f);
-                SignRect rb = atlas.add("bus", Vec3(0.96f, 0.96f, 0.96f), Vec3(0.02f, 0.30f, 0.62f), 40, true, 0.2f);
+                SignRect rl = atlas.add(refText, Vec3(0.02f, 0.30f, 0.62f), Vec3(1, 1, 1), 28, true, 0.25f);  // paalbord: 28/23 px (met de Amsterdamse trams paste 32/26 niet) (met Amsterdam erbij paste 44/34 niet)
+                SignRect rn = atlas.add(st.name, Vec3(0.96f, 0.96f, 0.96f), Vec3(0.05f, 0.05f, 0.08f), 23, true, 0.2f);
+                const bool tram = vehLayout(lineBusType(D.line))->sections == 3;  // tramhalte
+                SignRect rb = atlas.add(tram ? "tram" : "bus", Vec3(0.96f, 0.96f, 0.96f), Vec3(0.02f, 0.30f, 0.62f), 40, true, 0.2f);
                 for (int s = -1; s <= 1; s += 2) {
                     Vec3 c = plate + t * (s * 0.02f);
                     Vec3 right = r * (float)-s;  // leesbaar vanaf beide kanten
@@ -1043,6 +1116,55 @@ void BusFleet::buildStops(SignAtlas& atlas) {
     stopGlass_ = glass.upload();
 }
 
+// Tramsporen (data/bus/rails_*.txt, tools/bus/city_lines.py): 'rail <brug> <tunnel>' / 'q x y z' / 'end'. In de straat
+// liggende groefrails: per spoor twee spoorstaven (1435 mm) met een donkere groef aan de binnenkant, net boven de grond.
+void BusFleet::buildRails() {
+    MeshBuilder m;
+    const Vec3 HEAD(0.58f, 0.58f, 0.60f), GROOVE(0.06f, 0.06f, 0.065f), N(0, 1, 0);
+    size_t pieces = 0;
+    for (const std::string& file : railFiles_) {
+        std::ifstream in(file);
+        std::string line;
+        std::vector<Vec3> pts;
+        auto flush = [&]() {
+            for (size_t k = 0; k + 1 < pts.size(); k++) {
+                Vec3 a = pts[k], b = pts[k + 1];
+                Vec3 t = flat(b - a);
+                float l = std::hypot(t.x, t.z);
+                if (l < 0.01f) continue;
+                t = t * (1.0f / l);
+                // richting van de buren, zodat de strips in bochten aansluiten
+                Vec3 ta = k > 0 ? normalize(flat(a - pts[k - 1]) * 1.0f + t) : t;
+                Vec3 tb = k + 2 < pts.size() ? normalize(flat(pts[k + 2] - b) * 1.0f + t) : t;
+                Vec3 ra(ta.z, 0, -ta.x), rb(tb.z, 0, -tb.x);
+                for (int side = -1; side <= 1; side += 2) {
+                    auto strip = [&](float o0, float o1, Vec3 col, float y) {
+                        Vec3 A0 = a + ra * (side * o0), A1 = a + ra * (side * o1), B0 = b + rb * (side * o0), B1 = b + rb * (side * o1);
+                        A0.y = A1.y = a.y + y;
+                        B0.y = B1.y = b.y + y;
+                        if (side > 0) m.quad(A0, B0, B1, A1, N, col, MAT_METAL);
+                        else m.quad(A1, B1, B0, A0, N, col, MAT_METAL);
+                    };
+                    strip(0.7175f, 0.7825f, HEAD, 0.035f);    // spoorstaaf (kop)
+                    strip(0.6775f, 0.7175f, GROOVE, 0.030f);  // groef
+                }
+            }
+            pieces++;
+            pts.clear();
+        };
+        while (std::getline(in, line)) {
+            if (line.size() > 2 && line[0] == 'q' && line[1] == ' ') {
+                float x, y, z;
+                if (sscanf(line.c_str() + 2, "%f %f %f", &x, &y, &z) == 3) pts.push_back(Vec3(x, world_->heightAt(x, z), z));
+            } else if (line == "end") {
+                flush();
+            }
+        }
+    }
+    railMesh_ = m.upload();
+    if (pieces) printf("Tramsporen: %zu stukken\n", pieces);
+}
+
 void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::string& dataDir, int weekday) {
     (void)sharedAtlas;  // de bussen hebben een eigen atlas (honderden haltenamen passen niet meer in de gedeelde)
     SignAtlas& atlas = atlas_;
@@ -1050,7 +1172,8 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
     extern int g_signAtlasFull;
     const int atlasFull0 = g_signAtlasFull;  // de teller is globaal (ook stations/treinen): alleen de bus-atlas tellen
     world_ = &world;
-    for (int t = 0; t < BUS_TYPES; t++) models_[t] = buildBus(t);
+    for (int t = 0; t < VEH_TYPES; t++) models_[t] = buildBus(t);
+    railFiles_.clear();
     bays_ = world.bays;
     for (const char* l : {"18", "8", "9", "24", "156", "401", "402"}) loadTimetable(dataDir + "/bus/lijn" + l + ".txt", weekday);
     // Extra lijnen (Zwolle, Utrecht ...): data/bus/extra.txt (tools/bus/city_lines.py): "routes <bestand>" / "lijn <sleutel>"
@@ -1064,11 +1187,13 @@ void BusFleet::build(const World& world, SignAtlas& sharedAtlas, const std::stri
             ls >> k >> v;
             if (v.empty() || v.find('/') != std::string::npos || v.find('\\') != std::string::npos) continue;
             if (k == "routes") loadExtraRoutes(dataDir + "/bus/" + v);
+            else if (k == "rails") railFiles_.push_back(dataDir + "/bus/" + v);  // tramsporen
             else if (k == "lijn") loadTimetable(dataDir + "/bus/lijn" + v + ".txt", weekday);
         }
     }
     prepareStops();
     buildStops(atlas);
+    buildRails();
     writeAnnouncementList(dataDir);
     // frontborden (oranje LED-tekst): lijn + bestemming van elke rit
     texts_ = {"Niet instappen"};
@@ -1388,6 +1513,7 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         if (target >= 0 && stopAt - b.s_ < 0.3f && b.v_ < 0.6f) {
             b.v_ = 0;
             b.atStop_ = target;
+            b.doorSide_ = b.model_->rail && D.stops[target].lat < 0 ? 1.0f : -1.0f;  // tram: perron links of rechts
             b.stopReq_ = false;
             if (b.positioning_) {
                 b.positioning_ = false;
@@ -1668,7 +1794,8 @@ void BusFleet::updatePax(float dt, double clock) {
             if (sec.doorZ.size() > 1 && std::fabs(dz - fdz) < 0.1f) continue;  // voordeur is voor instappers
             if (std::fabs(dz - p.lz) < bd) { bd = std::fabs(dz - p.lz); bestZ = dz; }
         }
-        p.path = {Vec3(0, 0, p.lz), Vec3(0, 0, bestZ), Vec3(-BUS_HW + 0.45f, 0, bestZ), Vec3(-BUS_HW - 0.7f, 0, bestZ)};
+        const float ds = b.doorSide_;  // -1 rechts, +1 links (tram)
+        p.path = {Vec3(0, 0, p.lz), Vec3(0, 0, bestZ), Vec3(ds * (BUS_HW - 0.45f), 0, bestZ), Vec3(ds * (BUS_HW + 0.7f), 0, bestZ)};
         p.seat = -1;
         p.st = BusPax::ALIGHT;
     };
@@ -1702,7 +1829,8 @@ void BusFleet::updatePax(float dt, double clock) {
             CityBus& b = *p.bus;
             if (!b.servingStop(p.from)) { p.st = BusPax::WAIT; p.bus = nullptr; break; }
             float fdz = b.frontDoorZ();
-            Vec3 door = b.carToWorld(0, -(BUS_HW + 0.5f), 0, fdz);
+            const float ds = b.doorSide_;
+            Vec3 door = b.carToWorld(0, ds * (BUS_HW + 0.5f), 0, fdz);
             CarPose cp = b.carPose(0);
             Vec3 back(-std::sin(cp.h), 0, -std::cos(cp.h)), right(-std::cos(cp.h), 0, std::sin(cp.h));
             int ahead = p.queue - b.boardServed_;
@@ -1711,10 +1839,10 @@ void BusFleet::updatePax(float dt, double clock) {
             if (arrived && ahead <= 0) {
                 p.st = BusPax::CHECKIN;
                 p.car = 0;
-                p.lx = -BUS_HW + 0.30f;
+                p.lx = ds * (BUS_HW - 0.30f);
                 p.lz = fdz;
-                p.lh = PI / 2;
-                p.path = {Vec3(-BUS_HW + 0.85f, 0, fdz - 0.30f)};
+                p.lh = -ds * PI / 2;
+                p.path = {Vec3(ds * (BUS_HW - 0.85f), 0, fdz - 0.30f)};
                 p.timer = 1.1f;
             }
             break;
@@ -1968,7 +2096,13 @@ void BusFleet::updateDuty(CityBus& b, float dt, double clock, bool aboard) {
     if (b.trip_ < 0) return;
     const LineTrip& T = b.trip();
     const LineDir& D = b.dir();
-    b.s_ = b.projectS(b.mF_, b.s_);
+    if (!b.model_->rail) b.s_ = b.projectS(b.mF_, b.s_);  // tram: s_ is al de plek op het spoor
+    else {
+        int kn = std::min(T.last, std::max(T.first, b.next_));
+        for (int k = std::max(T.first, b.next_ - 1); k <= std::min(T.last, b.next_ + 1); k++)
+            if (std::fabs(b.s_ - b.stopS(k)) < std::fabs(b.s_ - b.stopS(kn))) kn = k;
+        if (b.door_ < 0.05f) b.doorSide_ = D.stops[kn].lat < 0 ? 1.0f : -1.0f;  // deuren aan de kant van het perron
+    }
     float fv = std::fabs(b.v_);
     // halte bedienen: stilstaan met open deuren bij een halte
     if (b.dutyAt_ < 0 && fv < 0.3f && b.door_ > 0.8f) {
@@ -2040,7 +2174,7 @@ void BusFleet::addCollision(Collision& col, Vec3 p) const {
                 col.addDynamicBox({q.x, q.z, ax, az, hz, hx, y0, y1});
             };
             for (int side = -1; side <= 1; side += 2) {
-                bool open = side < 0 && b.door_ > 0.8f;
+                bool open = side == (int)b.doorSide_ && b.door_ > 0.8f;
                 std::vector<float> cuts{-L / 2, L / 2};
                 auto dw = [&](size_t q) { return q < s.doorW.size() ? s.doorW[q] : BUS_DOOR_W; };
                 if (open)
@@ -2053,12 +2187,14 @@ void BusFleet::addCollision(Collision& col, Vec3 p) const {
                     if (!gap && e > a) box(side * (BUS_HW - 0.06f), m, 0.08f, (e - a) / 2);
                 }
             }
-            bool jointFront = b.model_->articulated && c == 1, jointRear = b.model_->articulated && c == 0;
+            bool jointFront = (b.model_->articulated && c == 1) || (b.model_->rail && c > 0);
+            bool jointRear = (b.model_->articulated && c == 0) || (b.model_->rail && c < b.carCount() - 1);
             if (!jointFront) box(0, L / 2 - 0.05f, BUS_HW, 0.1f);
             if (!jointRear) box(0, -L / 2 + 0.05f, BUS_HW, 0.1f);
             Vec3 q = b.carToWorld(c, 0, 0, 0);
             float fy = cp.y + b.model_->floorY;
-            col.addDynamicFloor({q.x, q.z, ax, az, L / 2 + (b.model_->articulated ? b.model_->jointGap / 2 + 0.05f : 0.0f), BUS_HW + 0.3f, fy, fy, 0});
+            float ext = b.model_->articulated ? b.model_->jointGap / 2 + 0.05f : b.model_->rail ? 0.45f : 0.0f;
+            col.addDynamicFloor({q.x, q.z, ax, az, L / 2 + ext, BUS_HW + 0.3f, fy, fy, 0});
         }
     }
 }
@@ -2081,7 +2217,7 @@ bool BusFleet::drawTsBus(World& world, const CityBus& b, Vec3 cam, int pass) con
     }
     TsModel::DrawState st;
     st.wheel = b.wheelRot_;
-    st.doorOpen[1] = b.door_;  // deuren aan lokale -x
+    st.doorOpen[b.doorSide_ < 0 ? 1 : 0] = b.door_;  // deuren aan lokale -x (tram bij een perron links: +x)
     for (int c = 0; c < M->sections(); c++) {
         const CarPose& p = b.pose_[c];
         Vec3 pc(p.x, p.y, p.z);
@@ -2109,6 +2245,7 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
     world.setMode(MODE_VEHICLE);
     world.setModel(Mat4::identity());
     drawMesh(stopBody_);
+    drawMesh(railMesh_);
 
     for (const auto& bp : buses_) {
         const CityBus& b = *bp;
@@ -2127,7 +2264,7 @@ void BusFleet::drawOpaque(World& world, Vec3 cam, double clock) const {
                     if (!b.driverAboard_ && !b.free_) drawMesh(b.model_->driver);
                     const Vec3& wp = b.model_->wheelPos;
                     world.setModel(m * Mat4::translation(wp.x, wp.y, wp.z) * rotX(b.model_->wheelTilt) * rotZ(-b.steer_ * 7.0f));
-                    drawMesh(b.model_->wheel);
+                    if (!b.model_->rail) drawMesh(b.model_->wheel);
                 }
             }
             continue;
@@ -2236,15 +2373,17 @@ void BusFleet::drawGlass(World& world, Vec3 cam) const {
 }
 
 // Halte in de buurt: naam en de eerstvolgende vertrekken
-std::string BusFleet::stopInfo(Vec3 pos, double clock, std::vector<std::string>& lines) const {
+std::string BusFleet::stopInfo(Vec3 pos, double clock, std::vector<std::string>& lines, bool* tram) const {
     lines.clear();
     std::string name;
     float best = 25;
+    int bestDir = -1;
     for (size_t d = 0; d < dirs_.size(); d++)
         for (const LineStop& st : dirs_[d].stops) {
             float dd = std::hypot(pos.x - st.x, pos.z - st.z);
-            if (dd < best) { best = dd; name = st.name; }
+            if (dd < best) { best = dd; name = st.name; bestDir = (int)d; }
         }
+    if (tram) *tram = bestDir >= 0 && vehLayout(lineBusType(dirs_[bestDir].line))->sections == 3;
     if (name.empty()) return "";
     struct Dep { double t; int dir; std::string dest; };
     std::vector<Dep> deps;

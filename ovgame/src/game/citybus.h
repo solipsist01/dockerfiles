@@ -96,7 +96,7 @@ public:
     bool walkable(int car, float lx, float lz) const override;
     bool inDoorway(int car, float lz, int side) const override;
     float doorOpen() const override { return door_; }
-    int doorSide() const override { return -1; }
+    int doorSide() const override { return (int)doorSide_; }
     float halfWidth() const override { return BUS_HW; }
     float jointGap() const override { return model_->jointGap; }
     float floorHeight() const override { return BUS_FLOOR; }
@@ -128,6 +128,7 @@ public:
     float speed() const { return v_; }
     float doorPos() const { return door_; }        // 0 dicht .. 1 open
     const BusModel* model() const { return model_; }
+    bool isTram() const { return model_ && model_->rail; }
     bool stopRequested() const { return stopReq_; }
     std::string nextStopLabel() const;  // "Volgende halte" of het opschrift van de lijn ("Nekstap" in Zwolle)
     std::string nextStop() const;        // naam van de volgende halte
@@ -164,7 +165,8 @@ private:
     float routeOff_ = 0;        // padpositie waar de route begint
     float s_ = 0, v_ = 0;       // positie vooras langs het pad, snelheid
     float door_ = 0;
-    CarPose pose_[2] = {};
+    CarPose pose_[3] = {};
+    float doorSide_ = -1;       // deuren aan deze zijde open: -1 = rechts (lokale -x), +1 = links (tram bij een perron links)
     // tekenen (BS21-model): wielhoek uit de afgelegde weg, en of het model deze frame getekend is
     mutable float wheelRot_ = 0, wheelX_ = 0, wheelZ_ = 0;
     mutable bool wheelInit_ = false, tsDrawn_ = false;
@@ -212,6 +214,7 @@ private:
     float projectS(Vec3 p, float guess) const;  // dichtstbijzijnde padpositie rond guess
     void addPoint(Vec3 p, float lim);
     void computePose();
+    void railPose();            // tram: bakken op het spoor (draaistellen op het pad, koppelpunten aan de middenbak)
     void startTrip(int tripIdx, bool connect, bool nearPlayer);
     void placeBySchedule(double clock);
     void updateManual(float dt, bool playerInside);
@@ -233,7 +236,7 @@ public:
     const std::vector<BusBay>& bays() const { return bays_; }
     void setAnnouncer(Announcer* a) { ann_ = a; }
     // halte in de buurt van pos: naam en de eerstvolgende vertrekken (voor de HUD); "" = geen halte
-    std::string stopInfo(Vec3 pos, double clock, std::vector<std::string>& lines) const;
+    std::string stopInfo(Vec3 pos, double clock, std::vector<std::string>& lines, bool* tram = nullptr) const;
     std::string debugInfo(double clock) const;
     const std::vector<LineDir>& dirs() const { return dirs_; }
     const std::vector<LineTrip>& trips() const { return trips_; }
@@ -254,7 +257,7 @@ public:
     void removeNet(int netId);
     DutyStats duty;
     int lineBusType(int li, int k = 0) const;  // BUS_* van de k-de omloop op deze lijn
-    const BusModel* modelOf(int type) const { return &models_[type >= 0 && type < BUS_TYPES ? type : 0]; }
+    const BusModel* modelOf(int type) const { return &models_[type >= 0 && type < VEH_TYPES ? type : 0]; }
 
 private:
     friend class CityBus;
@@ -262,7 +265,10 @@ private:
     std::vector<BusRoute> extraRoutes_;  // routes buiten world.bin (data/bus/routes_*.txt, bv. Zwolle)
     void loadExtraRoutes(const std::string& file);
     Announcer* ann_ = nullptr;
-    BusModel models_[BUS_TYPES];  // per bustype (buslayout.h)
+    BusModel models_[VEH_TYPES];  // per bustype (buslayout.h) en de tram (tramlayout.h)
+    Mesh railMesh_;               // tramsporen (data/bus/rails_*.txt)
+    std::vector<std::string> railFiles_;
+    void buildRails();
     std::vector<BusLine> lines_;
     SignAtlas atlas_;
     GLuint atlasTex_ = 0;
