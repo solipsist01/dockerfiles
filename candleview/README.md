@@ -1,0 +1,15 @@
+# CandleView
+
+Eigen grafiek-app in de stijl van TradingView: watchlist met crypto-paren en aandelen, candles op 1s t/m 1M,
+zoomen/scrollen, Fibonacci retracements, trendlijnen, horizontale lijnen/stralen, rechthoeken en een meet-tool.
+
+- **Crypto**: publieke Binance market-data API. De browser krijgt live candles via de Binance-websocket (kline + aggTrade).
+- **Aandelen**: Alpaca (gratis API key, `ALPACA_KEY_ID` / `ALPACA_SECRET_KEY`) of anders Yahoo Finance. Live = elke 5 s pollen.
+- **Opslag**: SQLite in `/data/candleview.db`: watchlist, tekeningen per symbool, instellingen en een cache van afgesloten candles
+  (vult geschiedenis aan waar de bron niets meer levert, en dient als terugval als de bron plat ligt).
+
+Grafiek: [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) v5.4 (Apache 2.0), in `static/vendor`.
+
+## Sneltoetsen
+Typ een ticker om te zoeken · Alt+F fib · Alt+T trendlijn · Alt+H horizontale lijn · Alt+J straal · Alt+R rechthoek ·
+Alt+M of Shift+klik meten · Del verwijderen · Ctrl+Z ongedaan maken · +/- zoomen · End naar nu · Esc annuleren

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CandleView</title>
+<meta name="theme-color" content="#0b0e14">
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=1">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><rect x="5" y="9" width="6" height="12" rx="1.5" fill="#f6465d"/><path d="M8 5v4M8 21v5" stroke="#f6465d" stroke-width="2" stroke-linecap="round"/><rect x="18" y="7" width="6" height="15" rx="1.5" fill="#2ebd85"/><path d="M21 3v4M21 22v6" stroke="#2ebd85" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>Candle<b>View</b></span>
+    </div>
+    <button id="symbolBtn" class="symbol-btn" title="Zoek een paar of aandeel (typ gewoon)">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <span id="symDisplay">…</span>
+    </button>
+    <div id="intervals" class="intervals"></div>
+    <div class="sep"></div>
+    <div class="dropdown" id="indDrop">
+      <button class="tb-btn" id="indBtn" title="Indicatoren">
+        <svg viewBox="0 0 24 24"><path d="M3 17c3-6 6-9 9-5s6 1 9-6"/><path d="M3 21h18"/></svg>
+        <span class="lbl">Indicatoren</span>
+      </button>
+      <div class="menu" id="indMenu"></div>
+    </div>
+    <div class="spacer"></div>
+    <div class="quote-head" id="quoteHead">
+      <span class="qh-price" id="qhPrice"></span>
+      <span class="qh-chg" id="qhChg"></span>
+    </div>
+    <div class="live" id="liveState" title="Verbinding"><i></i><span>—</span></div>
+    <button class="tb-btn icon" id="wlToggle" title="Watchlist tonen/verbergen">
+      <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg>
+    </button>
+  </header>
+
+  <nav id="tools" aria-label="Tekengereedschap">
+    <button data-tool="cursor" class="active" title="Cursor (Esc)"><svg viewBox="0 0 24 24"><path d="M6 3.5 18 13l-5.2.8 3 6.2-2.4 1.1-3-6.3L6.5 18.5z"/></svg></button>
+    <button data-tool="trend" title="Trendlijn (Alt+T)"><svg viewBox="0 0 24 24"><path d="M4.5 19.5 19.5 4.5"/><circle cx="4.5" cy="19.5" r="1.8"/><circle cx="19.5" cy="4.5" r="1.8"/></svg></button>
+    <button data-tool="hline" title="Horizontale lijn (Alt+H)"><svg viewBox="0 0 24 24"><path d="M2.5 12h19"/><circle cx="12" cy="12" r="1.8"/></svg></button>
+    <button data-tool="ray" title="Horizontale straal (Alt+J)"><svg viewBox="0 0 24 24"><path d="M6 12h15.5"/><circle cx="6" cy="12" r="1.8"/></svg></button>
+    <button data-tool="fib" title="Fibonacci retracement (Alt+F)"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 9.5h18M3 13.5h18M3 19h18" /><path d="M5 19 19 5" stroke-dasharray="2 2"/></svg></button>
+    <button data-tool="rect" title="Rechthoek (Alt+R)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+    <button data-tool="measure" title="Meten (Alt+M of Shift+klik)"><svg viewBox="0 0 24 24"><path d="M4 20 20 4"/><path d="m7 17 1.5 1.5M10 14l2 2M13 11l1.5 1.5M16 8l2 2"/></svg></button>
+    <div class="tsep"></div>
+    <button data-toggle="magnet" title="Magneet: plak aan open/hoog/laag/slot"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/><path d="M6 8h4M14 8h4"/></svg></button>
+    <button data-toggle="hide" title="Tekeningen verbergen"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+    <button data-action="undo" title="Ongedaan maken (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5.5 5.5 0 0 1 0 11h-2"/></svg></button>
+    <button data-action="clear" title="Alle tekeningen van dit symbool wissen"><svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg></button>
+  </nav>
+
+  <main id="chartWrap">
+    <div id="chart"></div>
+    <canvas id="overlay"></canvas>
+    <div id="legend">
+      <div class="lg-title"><b id="lgSym"></b><span id="lgIv"></span><span id="lgEx"></span><span class="mstate" id="lgMarket"></span></div>
+      <div class="lg-ohlc" id="lgOhlc"></div>
+      <div class="lg-inds" id="lgInds"></div>
+    </div>
+    <div id="drawBar" class="drawbar hidden"></div>
+    <div id="zoomBar">
+      <button data-zoom="out" title="Uitzoomen (-)"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <button data-zoom="in" title="Inzoomen (+)"><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
+      <button data-zoom="fit" title="Alles tonen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <button data-zoom="auto" title="Prijsschaal automatisch"><span>A</span></button>
+      <button data-zoom="now" title="Naar nu (End)"><svg viewBox="0 0 24 24"><path d="m6 6 6 6-6 6M13 6l6 6-6 6"/></svg></button>
+    </div>
+    <div id="chartMsg" class="chart-msg hidden"></div>
+  </main>
+
+  <aside id="watchlist">
+    <div class="wl-head">
+      <span>Watchlist</span>
+      <button class="tb-btn icon" id="wlAdd" title="Toevoegen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div class="wl-cols"><span>Symbool</span><span>Laatste</span><span>Wijz.</span></div>
+    <ul id="wlList"></ul>
+    <div class="wl-foot" id="wlFoot"></div>
+  </aside>
+</div>
+
+<div id="search" class="modal hidden" role="dialog" aria-label="Symbool zoeken">
+  <div class="modal-card">
+    <div class="search-in">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <input id="searchInput" autocomplete="off" spellcheck="false" placeholder="BTC, BTCUSDT, ETH/USDC, NVDA, MSTR, ^GSPC …">
+      <kbd>Esc</kbd>
+    </div>
+    <ul id="searchList"></ul>
+    <div class="search-hint">↑↓ kiezen · <kbd>Enter</kbd> openen · <kbd>Shift</kbd>+<kbd>Enter</kbd> of <b>+</b> aan watchlist toevoegen</div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
+<script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=1"></script>
+</body>
+</html>
