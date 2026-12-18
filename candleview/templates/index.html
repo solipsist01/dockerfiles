@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3">
 </head>
 <body>
 <div id="app">
@@ -34,6 +34,9 @@
       <span class="qh-chg" id="qhChg"></span>
     </div>
     <div class="live" id="liveState" title="Verbinding"><i></i><span>—</span></div>
+    <button class="tb-btn icon" id="cfgBtn" title="Instellingen">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
     <button class="tb-btn icon" id="wlToggle" title="Watchlist tonen/verbergen">
       <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg>
     </button>
@@ -96,10 +99,33 @@
   </div>
 </div>
 
+<div id="config" class="modal hidden" role="dialog" aria-label="Instellingen">
+  <div class="modal-card cfg-card">
+    <div class="cfg-head"><b>Instellingen</b><button class="tb-btn icon" id="cfgClose" title="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <section>
+      <h5>Aandelen-data <span id="cfgState" class="pill"></span></h5>
+      <p class="muted">Crypto komt altijd live van Binance. Voor aandelen (NVDA, MSTR, …) gebruikt CandleView <b>Alpaca</b>:
+        gratis account op <a href="https://app.alpaca.markets/signup" target="_blank" rel="noopener">alpaca.markets</a>,
+        daarna onder <i>Paper Trading → API Keys</i> een key aanmaken. Zonder key valt hij terug op Yahoo (onbetrouwbaar).</p>
+      <label>API Key ID<input id="cfgKey" autocomplete="off" spellcheck="false" placeholder="PK…"></label>
+      <label>Secret Key<input id="cfgSecret" type="password" autocomplete="new-password" spellcheck="false" placeholder=""></label>
+      <label>Feed
+        <select id="cfgFeed"><option value="iex">IEX: realtime, gratis (alleen IEX-volume)</option><option value="sip">SIP: alle beurzen (betaald abonnement)</option></select>
+      </label>
+      <div class="cfg-actions">
+        <button id="cfgDel" class="btn ghost">Key verwijderen</button>
+        <span class="spacer"></span>
+        <span id="cfgMsg" class="muted"></span>
+        <button id="cfgSave" class="btn primary">Opslaan &amp; testen</button>
+      </div>
+    </section>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=3"></script>
 </body>
 </html>

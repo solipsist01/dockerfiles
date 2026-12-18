@@ -26,6 +26,12 @@ DB_PATH = os.environ.get("CANDLEVIEW_DB", "/data/candleview.db")
 BINANCE_API = os.environ.get("BINANCE_API", "https://data-api.binance.vision").rstrip("/")
 BINANCE_WS = os.environ.get("BINANCE_WS", "wss://data-stream.binance.vision").rstrip("/")
 YAHOO_API = os.environ.get("YAHOO_API", "https://query1.finance.yahoo.com").rstrip("/")
+ENV_ALPACA_KEY = os.environ.get("ALPACA_KEY_ID", "").strip()
+ENV_ALPACA_SECRET = os.environ.get("ALPACA_SECRET_KEY", "").strip()
+ALPACA_DATA = os.environ.get("ALPACA_DATA_API", "https://data.alpaca.markets").rstrip("/")
+ALPACA_TRADING = os.environ.get("ALPACA_TRADING_API", "https://paper-api.alpaca.markets").rstrip("/")
+ENV_ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
+SECRET_KEYS = ("alpaca_key_id", "alpaca_secret", "alpaca_feed")  # in settings, nooit via /api/settings
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 INTERVAL_SEC = {
@@ -116,6 +122,28 @@ def init_db():
 
 init_db()
 
+_creds = {"at": 0, "val": None}
+
+
+def alpaca_creds(refresh=False):
+    """(key, secret, feed): uit de webinterface (SQLite), anders uit de omgeving. 10 s gecachet per worker."""
+    if refresh or _creds["val"] is None or time.time() - _creds["at"] > 10:
+        conn = connect()
+        rows = {r["key"]: json.loads(r["value"]) for r in conn.execute(
+            "SELECT key, value FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)}
+        conn.close()
+        key = rows.get("alpaca_key_id") or ENV_ALPACA_KEY
+        secret = rows.get("alpaca_secret") or ENV_ALPACA_SECRET
+        feed = rows.get("alpaca_feed") or ENV_ALPACA_FEED
+        _creds["val"] = (key, secret, feed if feed in ("iex", "sip") else "iex")
+        _creds["at"] = time.time()
+    return _creds["val"]
+
+
+def use_alpaca():
+    key, secret, _feed = alpaca_creds()
+    return bool(key and secret)
+
 ID_RE = re.compile(r"^(BINANCE|STOCK):([A-Z0-9.^=_-]{1,24})$")
 
 
@@ -151,18 +179,21 @@ def cache_before(sid, iv, before, limit):
 
 # ---------------------------------------------------------------- http
 
-def http_json(url, timeout=12, what="bron"):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+def http_json(url, timeout=12, what="bron", headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
+        msg = str(e)
         try:
             body = json.load(e)
-            msg = body.get("msg") or ((body.get("chart") or {}).get("error") or {}).get("description") or str(e)
+            if isinstance(body, dict):
+                msg = (body.get("msg") or body.get("message")
+                       or ((body.get("chart") or {}).get("error") or {}).get("description") or msg)
         except Exception:
-            msg = str(e)
-        raise SourceError(f"{what}: {msg}", 404 if e.code in (400, 404) else 502)
+            pass
+        raise SourceError(f"{what}: {msg}", 404 if e.code in (400, 404, 422) else 502)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise SourceError(f"{what} onbereikbaar: {e}")
 
@@ -448,21 +479,134 @@ def yahoo_search(q):
         return []
 
 
+# ---------------------------------------------------------------- alpaca (aandelen, officiële API met gratis key)
+
+ALPACA_TF = {"1m": "1Min", "3m": "3Min", "5m": "5Min", "15m": "15Min", "30m": "30Min", "1h": "1Hour", "2h": "2Hour",
+             "4h": "4Hour", "6h": "6Hour", "8h": "8Hour", "12h": "12Hour", "1d": "1Day", "1w": "1Week", "1M": "1Month"}
+ALPACA_INTERVALS = [i for i in INTERVAL_SEC if i in ALPACA_TF]
+
+
+def alpaca(path, params=None, base=None, timeout=15, creds=None):
+    key, secret, _feed = creds or alpaca_creds()
+    url = f"{base or ALPACA_DATA}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    return http_json(url, timeout, "Alpaca", {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
+
+
+def feed():
+    return alpaca_creds()[2]
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def from_iso(s):
+    return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
+
+
+def alpaca_assets():
+    def load():
+        rows = alpaca("/v2/assets", {"status": "active", "asset_class": "us_equity"}, base=ALPACA_TRADING, timeout=40)
+        return {a["symbol"]: {"name": a.get("name") or a["symbol"], "exchange": a.get("exchange") or ""}
+                for a in rows if a.get("tradable") and ID_RE.match("STOCK:" + a["symbol"])}
+    return cache.get("alpaca-assets", 12 * 3600, load)
+
+
+def alpaca_clock():
+    return cache.get("alpaca-clock", 30, lambda: alpaca("/v2/clock", base=ALPACA_TRADING))
+
+
+def alpaca_info(sym):
+    a = alpaca_assets().get(sym)
+    if not a:
+        raise SourceError(f"Onbekend aandeel {sym}", 404)
+    snap = alpaca_snapshots([sym]).get(sym) or {}
+    last = ((snap.get("latestTrade") or {}).get("p")) or 10
+    return {
+        "id": f"STOCK:{sym}", "source": "stock", "symbol": sym, "display": sym, "name": a["name"],
+        "exchange": a["exchange"], "type": "aandeel", "currency": "USD",
+        "precision": 2 if last >= 1 else 4, "intervals": ALPACA_INTERVALS, "live": "poll",
+        "timezone": "America/New_York",
+    }
+
+
+def alpaca_klines(sym, iv, end=None, since=None, limit=1000):
+    params = {"timeframe": ALPACA_TF[iv], "feed": feed(), "adjustment": "split"}
+    if since:
+        params.update(start=iso(since), sort="asc", limit=10000)
+    else:
+        params.update(start="2015-01-01T00:00:00Z", sort="desc", limit=limit)
+        if end:
+            params["end"] = iso(end - 1)
+    data = alpaca(f"/v2/stocks/{urllib.parse.quote(sym, safe='')}/bars", params)
+    raw = data.get("bars") or []
+    bars = [{"time": from_iso(b["t"]), "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"], "volume": b["v"]}
+            for b in raw]
+    bars.sort(key=lambda b: b["time"])
+    return bars, bool(data.get("next_page_token")) or len(raw) >= limit
+
+
+def alpaca_snapshots(syms):
+    key = ("asnap", ",".join(sorted(syms)))
+    return cache.get(key, 4, lambda: alpaca("/v2/stocks/snapshots", {"symbols": ",".join(syms), "feed": feed()}))
+
+
+def alpaca_quotes(syms):
+    snaps = alpaca_snapshots(syms)
+    try:
+        is_open = bool(alpaca_clock().get("is_open"))
+    except SourceError:
+        is_open = None
+    out = {}
+    for sym, sn in snaps.items():
+        if not sn:
+            continue
+        last = (sn.get("latestTrade") or {}).get("p") or (sn.get("dailyBar") or {}).get("c")
+        ref = (sn.get("prevDailyBar") or {}).get("c")
+        out[f"STOCK:{sym}"] = {"last": last, "ref": ref, "open": is_open,
+                               "high": (sn.get("dailyBar") or {}).get("h"), "low": (sn.get("dailyBar") or {}).get("l")}
+    return out
+
+
+def alpaca_search(q):
+    try:
+        assets = alpaca_assets()
+    except SourceError:
+        return []
+    qu = q.upper()
+    exact, starts, name = [], [], []
+    for sym, a in assets.items():
+        if sym == qu:
+            exact.append(sym)
+        elif sym.startswith(qu):
+            starts.append(sym)
+        elif len(q) >= 3 and q.lower() in a["name"].lower():
+            name.append(sym)
+    starts.sort(key=lambda s: (len(s), s))
+    name.sort(key=lambda s: (len(s), s))
+    return [{"id": f"STOCK:{s}", "display": s, "name": assets[s]["name"], "exchange": assets[s]["exchange"],
+             "type": "aandeel"} for s in (exact + starts + name)[:15]]
+
+
 # ---------------------------------------------------------------- generic
+
+def stock_intervals():
+    return ALPACA_INTERVALS if use_alpaca() else YAHOO_INTERVALS
+
 
 def info_for(sid):
     _sid, src, sym = parse_id(sid)
     if src == "BINANCE":
         return binance_info(sym)
-    return yahoo_info(sym)
+    return alpaca_info(sym) if use_alpaca() else yahoo_info(sym)
 
 
 def klines_for(sid, iv, end, since, limit):
     _sid, src, sym = parse_id(sid)
-    allowed = BINANCE_INTERVALS if src == "BINANCE" else YAHOO_INTERVALS
+    allowed = BINANCE_INTERVALS if src == "BINANCE" else stock_intervals()
     if iv not in allowed:
         fail("Interval niet beschikbaar voor deze bron")
-    fn = binance_klines if src == "BINANCE" else yahoo_klines
+    fn = binance_klines if src == "BINANCE" else (alpaca_klines if use_alpaca() else yahoo_klines)
     err = None
     try:
         bars, more = fn(sym, iv, end=end, since=since, limit=limit)
@@ -522,7 +666,7 @@ def api_search():
         return {"id": f"BINANCE:{sym}", "display": f"{s['base']}/{s['quote']}",
                 "name": f"{s['base']} / {s['quote']}", "exchange": "Binance", "type": "crypto"}
 
-    stocks = yahoo_search(q)
+    stocks = alpaca_search(q) if use_alpaca() else yahoo_search(q)
     stock_exact = [s for s in stocks if s["display"] == qn]
     stock_rest = [s for s in stocks if s["display"] != qn]
     out = stock_exact + [c(*x) for x in crypto_exact]
@@ -564,7 +708,12 @@ def api_quotes():
                 out.update(binance_quotes(bsyms))
         except SourceError:
             pass
-    if ysyms:
+    if ysyms and use_alpaca():
+        try:
+            out.update(alpaca_quotes(ysyms))
+        except SourceError:
+            pass
+    elif ysyms:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
             for sym, res in zip(ysyms, ex.map(lambda s: _safe(yahoo_quote, s), ysyms)):
                 if res:
@@ -656,6 +805,8 @@ def drawings_put():
 def settings_get():
     out = {}
     for r in db().execute("SELECT key, value FROM settings WHERE key != 'initialized'"):
+        if r["key"] in SECRET_KEYS:
+            continue
         try:
             out[r["key"]] = json.loads(r["value"])
         except ValueError:
@@ -670,11 +821,59 @@ def settings_put():
         fail("Verwacht een object")
     conn = db()
     for k, v in data.items():
-        if isinstance(k, str) and 0 < len(k) <= 64 and k != "initialized":
+        if isinstance(k, str) and 0 < len(k) <= 64 and k != "initialized" and k not in SECRET_KEYS:
             conn.execute("INSERT INTO settings(key, value) VALUES (?,?) "
                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, json.dumps(v)))
     conn.commit()
     return jsonify(ok=True)
+
+
+@app.get("/api/config")
+def config_get():
+    key, secret, fd = alpaca_creds(refresh=True)
+    stored = {r["key"] for r in db().execute("SELECT key FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)}
+    return jsonify(
+        stocks="alpaca" if key and secret else "yahoo",
+        alpaca={"configured": bool(key and secret), "key_hint": (key[:4] + "…" + key[-3:]) if key else "",
+                "feed": fd, "source": "web" if "alpaca_key_id" in stored else ("env" if key else "")},
+    )
+
+
+@app.put("/api/config")
+def config_put():
+    data = request.get_json(silent=True) or {}
+    old_key, old_secret, old_feed = alpaca_creds(refresh=True)
+    key = (data.get("alpaca_key_id") or "").strip() or old_key
+    secret = (data.get("alpaca_secret") or "").strip() or old_secret
+    fd = data.get("alpaca_feed") if data.get("alpaca_feed") in ("iex", "sip") else old_feed
+    if not key or not secret:
+        fail("Vul zowel de Key ID als het Secret in")
+    if len(key) > 100 or len(secret) > 200:
+        fail("Key te lang")
+    # eerst testen, dan pas opslaan
+    try:
+        clock = alpaca("/v2/clock", base=ALPACA_TRADING, creds=(key, secret, fd), timeout=10)
+        alpaca("/v2/stocks/snapshots", {"symbols": "AAPL", "feed": fd}, creds=(key, secret, fd), timeout=10)
+    except SourceError as e:
+        fail(f"Alpaca weigert deze keys: {e}", 400)
+    conn = db()
+    for k, v in (("alpaca_key_id", key), ("alpaca_secret", secret), ("alpaca_feed", fd)):
+        conn.execute("INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     (k, json.dumps(v)))
+    conn.commit()
+    alpaca_creds(refresh=True)
+    cache.data.clear()
+    return jsonify(ok=True, market_open=bool(clock.get("is_open")))
+
+
+@app.delete("/api/config/alpaca")
+def config_delete():
+    conn = db()
+    conn.execute("DELETE FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)
+    conn.commit()
+    alpaca_creds(refresh=True)
+    cache.data.clear()
+    return config_get()
 
 
 if __name__ == "__main__":

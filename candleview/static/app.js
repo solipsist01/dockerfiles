@@ -615,6 +615,49 @@ function connectTickerWs() {
   ws.onclose = () => { if (tick.ws !== ws) return; tick.ws = null; const k = tick.key; tick.key = ''; tick.timer = setTimeout(() => { if (!tick.key) connectTickerWs(); }, 3000); void k; };
 }
 
+// ---------------------------------------------------------------- instellingen
+
+async function openConfig() {
+  $('#config').classList.remove('hidden');
+  $('#cfgMsg').textContent = ''; $('#cfgSecret').value = '';
+  try {
+    const c = await api('/api/config');
+    const st = $('#cfgState');
+    st.textContent = c.alpaca.configured ? 'Alpaca actief' : 'geen key: Yahoo-terugval';
+    st.className = 'pill ' + (c.alpaca.configured ? 'ok' : 'warn');
+    $('#cfgKey').value = '';
+    $('#cfgKey').placeholder = c.alpaca.key_hint ? `opgeslagen: ${c.alpaca.key_hint}${c.alpaca.source === 'env' ? ' (uit compose)' : ''}` : 'PK…';
+    $('#cfgSecret').placeholder = c.alpaca.configured ? '•••••••• (opgeslagen, leeg laten = houden)' : '';
+    $('#cfgFeed').value = c.alpaca.feed || 'iex';
+    $('#cfgDel').classList.toggle('hidden', c.alpaca.source !== 'web');
+  } catch (e) { $('#cfgMsg').textContent = e.message; }
+  setTimeout(() => $('#cfgKey').focus(), 30);
+}
+function closeConfig() { $('#config').classList.add('hidden'); }
+async function afterSourceChange() {
+  await loadWatchlist();
+  if (S.info && S.info.source === 'stock') loadSymbol(S.info.id, S.iv, { keepView: true });
+}
+$('#cfgBtn').addEventListener('click', openConfig);
+$('#cfgClose').addEventListener('click', closeConfig);
+$('#config').addEventListener('mousedown', e => { if (e.target.id === 'config') closeConfig(); });
+$('#config').addEventListener('keydown', e => { if (e.key === 'Escape') closeConfig(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') $('#cfgSave').click(); });
+$('#cfgSave').addEventListener('click', async () => {
+  const btn = $('#cfgSave'); btn.disabled = true; $('#cfgMsg').textContent = 'testen…';
+  try {
+    const r = await api('/api/config', { method: 'PUT', body: {
+      alpaca_key_id: $('#cfgKey').value.trim(), alpaca_secret: $('#cfgSecret').value.trim(), alpaca_feed: $('#cfgFeed').value } });
+    toast(`Alpaca werkt${r.market_open ? ' (beurs open)' : ''}. Aandelen komen nu van Alpaca.`);
+    closeConfig(); afterSourceChange();
+  } catch (e) { $('#cfgMsg').textContent = e.message; }
+  finally { btn.disabled = false; }
+});
+$('#cfgDel').addEventListener('click', async () => {
+  if (!confirm('Alpaca-key verwijderen?')) return;
+  try { await api('/api/config/alpaca', { method: 'DELETE' }); toast('Key verwijderd'); closeConfig(); afterSourceChange(); }
+  catch (e) { $('#cfgMsg').textContent = e.message; }
+});
+
 // ---------------------------------------------------------------- search
 
 let searchSel = 0, searchResults = [], searchSeq = 0;
@@ -797,8 +840,8 @@ function drawOne(g, d, selected, hovered) {
     for (const l of lvls) {
       lineStyle(l.col, hovered || selected ? 1.6 : 1.2); seg(xl, l.y, xr, l.y);
       const txt = `${l.lv} (${fmtP(l.price)})`;
-      if (xl > 130) label(txt, xl - 6, l.y, l.col, 'right');
-      else label(txt, xl + 6, l.y - 8, l.col, 'left');
+      if (xl > 130) label(txt, xl - 4, l.y, l.col, 'right', 'rgba(11,14,20,0.82)');
+      else label(txt, xl + 4, l.y - 10, l.col, 'left', 'rgba(11,14,20,0.82)');
     }
     lineStyle('rgba(160,170,190,0.55)', 1, [4, 4]); seg(a.x, a.y, b.x, b.y); ctx.setLineDash([]);
     if (selected) { handle(a.x, a.y); handle(b.x, b.y); }
@@ -1028,7 +1071,7 @@ $('#drawBar').addEventListener('click', e => {
 
 document.addEventListener('keydown', e => {
   const typing = e.target.closest('input, textarea');
-  if (!$('#search').classList.contains('hidden') || typing) return;
+  if (!$('#search').classList.contains('hidden') || !$('#config').classList.contains('hidden') || typing) return;
   if (e.key === 'Escape') {
     if (S.draft || S.tool !== 'cursor') setTool('cursor');
     else if (S.sel) { S.sel = null; renderDrawBar(); }

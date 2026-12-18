@@ -4,7 +4,7 @@ Eigen grafiek-app in de stijl van TradingView: watchlist met crypto-paren en aan
 zoomen/scrollen, Fibonacci retracements, trendlijnen, horizontale lijnen/stralen, rechthoeken en een meet-tool.
 
 - **Crypto**: publieke Binance market-data API. De browser krijgt live candles via de Binance-websocket (kline + aggTrade).
-- **Aandelen**: Alpaca (gratis API key, `ALPACA_KEY_ID` / `ALPACA_SECRET_KEY`) of anders Yahoo Finance. Live = elke 5 s pollen.
+- **Aandelen**: Alpaca (gratis API key, in te vullen via het tandwiel in de webinterface; of env `ALPACA_KEY_ID`/`ALPACA_SECRET_KEY`), anders Yahoo Finance. Live = elke 5 s pollen.
 - **Opslag**: SQLite in `/data/candleview.db`: watchlist, tekeningen per symbool, instellingen en een cache van afgesloten candles
   (vult geschiedenis aan waar de bron niets meer levert, en dient als terugval als de bron plat ligt).
 
