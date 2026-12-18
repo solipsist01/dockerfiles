@@ -432,7 +432,8 @@ async function loadSymbol(id, iv, opts = {}) {
   S.bars = bars; S.more = more;
   S.loadingOlder = true; // geen automatisch bijladen zolang we de view nog neerzetten
   setAllData();
-  chart.priceScale('right').applyOptions({ autoScale: true });
+  if (changedSym || !opts.keepView) chart.priceScale('right').applyOptions({ autoScale: true }); // auto-zoom houdt je eigen prijsbereik
+  renderAutoScale();
   if (opts.anchor && S.bars.length) await applyAnchor(token, opts.anchor);
   else if (changedSym || !opts.keepView) chart.timeScale().scrollToRealTime();
   if (token !== S.token) return;
@@ -696,7 +697,8 @@ function zoom(what) {
     ts.setVisibleLogicalRange({ from: right - span, to: right });
   } else if (what === 'fit') ts.fitContent();
   else if (what === 'now') ts.scrollToRealTime();
-  else if (what === 'auto') chart.priceScale('right').applyOptions({ autoScale: true });
+  else if (what === 'auto') { const ps = chart.priceScale('right'); ps.applyOptions({ autoScale: !ps.options().autoScale }); }
+  renderAutoScale();
 }
 
 // ---------------------------------------------------------------- settings
@@ -1290,6 +1292,25 @@ chartEl.addEventListener('pointerdown', e => {
   if (S.measureShown) { S.drawings = S.drawings.filter(d => d.type !== 'measure'); S.measureShown = false; needDraw = true; }
 }, true);
 for (const ev of ['mousedown', 'touchstart']) chartEl.addEventListener(ev, e => { if (swallow) block(e); }, { capture: true, passive: false });
+// Slepen in de grafiek: ook omhoog/omlaag. LWC schuift de prijsas alleen mee als autoscale uit staat en beslist dat
+// bij de eerste beweging; dus bij indrukken uitzetten en bij loslaten terugzetten als er nauwelijks verticaal gesleept is.
+let pan = null;
+chartEl.addEventListener('pointerdown', e => {
+  pan = null;
+  if (swallow || e.button !== 0 || e.pointerType === 'touch') return;
+  const p = rel(e); if (!inPane(p) || !S.bars.length) return;
+  const ps = chart.priceScale('right');
+  pan = { y: e.clientY, wasAuto: ps.options().autoScale };
+  if (pan.wasAuto) ps.applyOptions({ autoScale: false });
+}, true);
+window.addEventListener('pointerup', e => {
+  if (!pan) return;
+  const moved = Math.abs(e.clientY - pan.y);
+  if (pan.wasAuto && moved < 6) chart.priceScale('right').applyOptions({ autoScale: true });
+  pan = null; renderAutoScale();
+});
+chartEl.addEventListener('dblclick', () => setTimeout(renderAutoScale, 0)); // LWC: dubbelklik op de prijsas = autoscale terug
+function renderAutoScale() { $('#zoomBar [data-zoom="auto"]').classList.toggle('active', !!chart.priceScale('right').options().autoScale); }
 
 chartEl.addEventListener('pointerleave', () => { mouse.in = false; });
 window.addEventListener('pointermove', e => {

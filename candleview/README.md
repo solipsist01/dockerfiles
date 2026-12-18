@@ -16,5 +16,5 @@ Alt+L long-positie · Alt+S short-positie · Alt+M of Shift+klik meten · Del ve
 
 ## Historie en zoomen
 - Crypto: OKX levert het recente deel; waar OKX ophoudt vult de server aan met Binance (vanaf 2017) en daarvoor Bitstamp (BTC/USD vanaf 2011). Volumes van verschillende beurzen zijn niet vergelijkbaar.
-- **Auto** (naast de intervallen): bij uitzoomen gaat de grafiek naar een groter interval (1m → 5m → 15m → 30m → 1h → 2h → 4h → 12h → 1D → 3D → 1W → 1M), bij inzoomen terug; de muis dicteert: het moment onder de cursor blijft onder de cursor staan. Scrollwiel zoomt rond de cursor, Shift+scroll (of horizontaal scrollen) schuift in de tijd.
+- **Auto** (naast de intervallen): bij uitzoomen gaat de grafiek naar een groter interval (1m → 5m → 15m → 30m → 1h → 2h → 4h → 12h → 1D → 3D → 1W → 1M), bij inzoomen terug; de muis dicteert: het moment onder de cursor blijft onder de cursor staan. Scrollwiel zoomt rond de cursor, Shift+scroll (of horizontaal scrollen) schuift in de tijd. Slepen met links ingedrukt schuift ook omhoog/omlaag (zet de automatische prijsschaal uit; A-knop of dubbelklik op de prijsas zet hem terug).
 - Long/short-positie: tekentool met doel/stop, R:R, positiegrootte uit account × risico%, en of doel of stop het eerst geraakt is. Plaatst (nog) geen orders.
