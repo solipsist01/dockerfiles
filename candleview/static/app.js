@@ -223,12 +223,32 @@ function onTrade(price, qty, tSec) {
   }
 }
 
-const live = { ws: null, timer: null, retry: 0, key: '' };
+const live = { socks: [], timer: null, retry: 0, key: '' };
 function setLiveState(cls, text) { const el = $('#liveState'); el.className = 'live ' + cls; $('span', el).textContent = text; }
+
+// OKX-websocket met abonnementen en ping (OKX sluit na 30 s stilte).
+function okxSocket(path, args, onData, onOpen, onClose) {
+  const ws = new WebSocket(`${CV.wsBase}/ws/v5/${path}`);
+  let ping = null;
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ op: 'subscribe', args }));
+    ping = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 20000);
+    onOpen && onOpen();
+  };
+  ws.onmessage = ev => {
+    if (ev.data === 'pong') return;
+    const m = JSON.parse(ev.data);
+    if (m.data && m.arg) onData(m.arg, m.data);
+  };
+  ws.onclose = () => { clearInterval(ping); onClose && onClose(); };
+  ws.onerror = () => {};
+  return ws;
+}
+function closeSock(ws) { if (!ws) return; ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (_) { /* al dicht */ } }
 
 function stopLive() {
   live.key = '';
-  if (live.ws) { live.ws.onclose = null; live.ws.close(); live.ws = null; }
+  live.socks.forEach(closeSock); live.socks = [];
   clearTimeout(live.timer); live.timer = null;
 }
 function startLive() {
@@ -241,30 +261,32 @@ function startLive() {
   else setLiveState('', 'geen live');
 }
 function connectWs(key, catchUp) {
-  const s = S.info.stream;
-  const url = `${CV.wsBase}/stream?streams=${s}@kline_${S.iv}/${s}@aggTrade`;
+  const inst = S.info.instId, perp = inst.endsWith('-SWAP');
+  const channel = 'candle' + S.info.barMap[S.iv];
   setLiveState('wait', 'verbinden…');
-  const ws = new WebSocket(url);
-  live.ws = ws;
-  ws.onopen = async () => {
-    if (live.key !== key) return;
+  let opened = 0, closed = false;
+  const opened2 = async () => {
+    if (live.key !== key || ++opened < 2) return;
     live.retry = 0; setLiveState('on', 'live');
     if (catchUp) await catchUpBars(key);
   };
-  ws.onmessage = ev => {
-    if (live.key !== key) return;
-    const m = JSON.parse(ev.data); const d = m.data; if (!d) return;
-    if (d.e === 'kline') {
-      const k = d.k;
-      applyBar({ time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
-    } else if (d.e === 'aggTrade') onTrade(+d.p, +d.q, Math.floor(d.T / 1000));
-  };
-  ws.onclose = () => {
-    if (live.key !== key) return;
+  const reconnect = () => {
+    if (live.key !== key || closed) return;
+    closed = true;
+    live.socks.forEach(closeSock); live.socks = [];
     setLiveState('off', 'opnieuw verbinden…');
     live.retry = Math.min(live.retry + 1, 6);
     live.timer = setTimeout(() => { if (live.key === key) connectWs(key, true); }, 1000 * live.retry);
   };
+  const candleWs = okxSocket('business', [{ channel, instId: inst }], (arg, data) => {
+    if (live.key !== key) return;
+    for (const r of data) applyBar({ time: Math.floor(+r[0] / 1000), open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +(perp ? r[6] : r[5]) });
+  }, opened2, reconnect);
+  const tradeWs = okxSocket('public', [{ channel: 'trades', instId: inst }], (arg, data) => {
+    if (live.key !== key) return;
+    for (const t of data) onTrade(+t.px, perp ? 0 : +t.sz, Math.floor(+t.ts / 1000));
+  }, opened2, reconnect);
+  live.socks = [candleWs, tradeWs];
 }
 async function catchUpBars(key) {
   if (!S.bars.length) return;
@@ -300,12 +322,29 @@ document.addEventListener('visibilitychange', () => {
 
 function showMsg(html) { const m = $('#chartMsg'); if (html) { m.innerHTML = html; m.classList.remove('hidden'); } else m.classList.add('hidden'); }
 
+// Candles per symbool+interval in het geheugen: terugwisselen is direct, alleen het nieuwste stuk wordt bijgehaald.
+const barCache = new Map(), infoCache = new Map();
+function cachePut(id, iv, bars, more) {
+  const k = id + '|' + iv; barCache.delete(k);
+  barCache.set(k, { bars, more, at: Date.now() });
+  while (barCache.size > 48) barCache.delete(barCache.keys().next().value);
+}
+function rememberCurrent() { if (S.info && S.bars.length) cachePut(S.info.id, S.iv, S.bars, S.more); }
+async function getInfo(id) {
+  const c = infoCache.get(id);
+  if (c && Date.now() - c.at < 10 * 60 * 1000) return c.info;
+  const info = await api(`/api/info?id=${encodeURIComponent(id)}`);
+  infoCache.set(id, { info, at: Date.now() });
+  return info;
+}
+
 async function loadSymbol(id, iv, opts = {}) {
   const token = ++S.token;
+  rememberCurrent();
   stopLive();
-  showMsg('<span class="spinner"></span>Laden…');
   let info;
-  try { info = await api(`/api/info?id=${encodeURIComponent(id)}`); }
+  if (!infoCache.has(id)) showMsg('<span class="spinner"></span>Laden…');
+  try { info = await getInfo(id); }
   catch (e) { if (token === S.token) { showMsg(''); toast(`${id}: ${e.message}`, true); } return; }
   if (token !== S.token) return;
   if (!info.intervals.includes(iv)) iv = info.intervals.includes('1h') ? '1h' : info.intervals[0];
@@ -314,30 +353,66 @@ async function loadSymbol(id, iv, opts = {}) {
   candles.applyOptions({ priceFormat: { type: 'price', precision: info.precision, minMove: Math.pow(10, -info.precision) } });
   chart.applyOptions({ timeScale: { secondsVisible: iv === '1s' } });
   renderHeader();
-  let res;
-  try { res = await api(`/api/klines?id=${encodeURIComponent(id)}&interval=${iv}&limit=1000`); }
-  catch (e) {
-    if (token !== S.token) return;
-    S.bars = []; setAllData(); showMsg(`Kon data niet laden: ${escapeHtml(e.message)}`); return;
-  }
-  if (token !== S.token) return;
-  S.bars = res.bars; S.more = res.more; S.loadingOlder = false;
   if (changedSym) {
     S.sel = null; S.history = [];
-    try { S.drawings = await api(`/api/drawings?id=${encodeURIComponent(id)}`); } catch (_) { S.drawings = []; }
-    if (token !== S.token) return;
+    S.drawings = [];
+    api(`/api/drawings?id=${encodeURIComponent(id)}`).then(d => { if (token === S.token || (S.info && S.info.id === id)) { S.drawings = d; needDraw = true; } }).catch(() => {});
   }
+  const cached = barCache.get(id + '|' + iv);
+  // vers genoeg om alleen bij te werken? (catch-up levert max ~300 candles)
+  const fresh = cached && (Date.now() - cached.at) / 1000 < IV_SEC[iv] * 250;
+  let res = null;
+  if (cached) {
+    S.bars = cached.bars; S.more = cached.more;
+  } else {
+    showMsg('<span class="spinner"></span>Laden…');
+    try { res = await api(`/api/klines?id=${encodeURIComponent(id)}&interval=${iv}&limit=1000`); }
+    catch (e) {
+      if (token !== S.token) return;
+      S.bars = []; setAllData(); showMsg(`Kon data niet laden: ${escapeHtml(e.message)}`); return;
+    }
+    if (token !== S.token) return;
+    S.bars = res.bars; S.more = res.more;
+  }
+  S.loadingOlder = false;
   setAllData();
   chart.priceScale('right').applyOptions({ autoScale: true });
   if (changedSym || !opts.keepView) chart.timeScale().scrollToRealTime();
   showMsg(S.bars.length ? '' : 'Geen data voor dit interval');
-  if (res.cached) toast('Bron onbereikbaar: candles uit de eigen cache', true);
+  if (res && res.cached) toast('Bron onbereikbaar: candles uit de eigen cache', true);
   renderDrawBar();
   renderWatchlist();
   saveSettings({ symbol: id, interval: iv });
   startLive();
   connectTickerWs();
   if (!S.quotes[id] || info.source === 'stock') refreshQuotes();
+  if (cached && fresh) catchUpBars(live.key);
+  else if (cached) refreshFull(token);
+  prefetch(id, token);
+}
+async function refreshFull(token) {
+  try {
+    const r = await api(`/api/klines?id=${encodeURIComponent(S.info.id)}&interval=${S.iv}&limit=1000`);
+    if (token !== S.token) return;
+    S.bars = r.bars; S.more = r.more; setAllData();
+  } catch (_) { /* we houden de cache */ }
+}
+// Favoriete intervallen van dit symbool alvast ophalen, één voor één.
+async function prefetch(id, token) {
+  await new Promise(r => setTimeout(r, 400));
+  const info = infoCache.get(id) && infoCache.get(id).info; if (!info) return;
+  for (const iv of FAV_IV) {
+    if (!S.info || S.info.id !== id) return;
+    if (!info.intervals.includes(iv) || iv === S.iv) continue;
+    const c = barCache.get(id + '|' + iv);
+    if (c && (Date.now() - c.at) / 1000 < IV_SEC[iv] * 100) continue;
+    try {
+      const r = await api(`/api/klines?id=${encodeURIComponent(id)}&interval=${iv}&limit=1000`);
+      if (S.info && S.info.id === id && S.iv === iv) continue; // inmiddels zelf geladen
+      cachePut(id, iv, r.bars, r.more);
+    } catch (_) { return; }
+  }
+  void token;
 }
 
 async function loadOlder() {
@@ -345,7 +420,7 @@ async function loadOlder() {
   S.loadingOlder = true;
   const token = S.token, first = S.bars[0].time;
   try {
-    const r = await api(`/api/klines?id=${encodeURIComponent(S.info.id)}&interval=${S.iv}&end=${first}&limit=1000`);
+    const r = await api(`/api/klines?id=${encodeURIComponent(S.info.id)}&interval=${S.iv}&end=${first}&limit=500`);
     if (token !== S.token) return;
     const older = r.bars.filter(b => b.time < first);
     S.more = r.more && older.length > 0;
@@ -414,7 +489,7 @@ function renderQuoteHead() {
   const ref = q && q.ref;
   $('#qhPrice').textContent = fmtP(last);
   const ch = $('#qhChg');
-  if (ref) { const p = pct(last, ref); ch.textContent = fmtPct(p) + (S.info.source === 'binance' ? ' 24u' : ''); ch.className = 'qh-chg ' + (p >= 0 ? 'up' : 'down'); }
+  if (ref) { const p = pct(last, ref); ch.textContent = fmtPct(p) + (S.info.source === 'okx' ? ' 24u' : ''); ch.className = 'qh-chg ' + (p >= 0 ? 'up' : 'down'); }
   else ch.textContent = '';
   document.title = `${S.info.display} ${fmtP(last)} · CandleView`;
 }
@@ -495,7 +570,7 @@ async function loadWatchlist() {
   connectTickerWs();
 }
 function wlIcon(w) {
-  const label = (w.source === 'binance' ? (w.display.split('/')[0]) : w.symbol).replace('^', '').slice(0, 4);
+  const label = (w.source === 'okx' ? (w.display.split('/')[0]) : w.symbol).replace('^', '').slice(0, 4);
   const h = hueOf(label);
   return `<span class="wl-ic" style="background:hsl(${h} 70% 62%)">${escapeHtml(label.slice(0, 3))}</span>`;
 }
@@ -507,7 +582,7 @@ function renderWatchlist() {
     const precision = w.precision != null ? w.precision : 2;
     return `<li data-id="${escapeHtml(w.id)}" draggable="true" class="${S.info && S.info.id === w.id ? 'active' : ''}">` +
       wlIcon(w) +
-      `<div class="wl-name"><b>${escapeHtml(w.display)}</b><small>${escapeHtml(w.source === 'binance' ? 'Binance' : w.name)}</small></div>` +
+      `<div class="wl-name"><b>${escapeHtml(w.display)}</b><small>${escapeHtml(w.source === 'okx' ? (w.type === 'perp' ? 'OKX · perpetual' : 'OKX · spot') : w.name)}</small></div>` +
       `<div class="wl-last">${q && q.last != null ? fmt(q.last, precision) : '—'}</div>` +
       `<div class="wl-chg">${p == null ? '' : `<span class="${p >= 0 ? 'up' : 'down'}">${fmtPct(p)}</span>`}</div>` +
       `<button class="wl-del" title="Verwijderen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></li>`;
@@ -534,7 +609,7 @@ function renderWlFoot() {
   if (!info) { f.innerHTML = ''; return; }
   const q = S.quotes[info.id];
   f.innerHTML = `<h4>${escapeHtml(info.display)}</h4><div>${escapeHtml(info.name)}${info.exchange ? ' · ' + escapeHtml(info.exchange) : ''}</div>` +
-    (q ? `<div class="row"><span>${info.source === 'binance' ? '24u open' : 'Vorig slot'}</span><span>${fmt(q.ref, info.precision)}</span></div>` +
+    (q ? `<div class="row"><span>${info.source === 'okx' ? '24u open' : 'Vorig slot'}</span><span>${fmt(q.ref, info.precision)}</span></div>` +
       (q.high != null ? `<div class="row"><span>24u hoog / laag</span><span>${fmt(q.high, info.precision)} / ${fmt(q.low, info.precision)}</span></div>` : '') +
       (q.vol != null ? `<div class="row"><span>24u volume</span><span>${fmtVol(q.vol)} ${escapeHtml(info.currency || '')}</span></div>` : '') : '');
 }
@@ -595,24 +670,28 @@ setInterval(() => {
 
 const tick = { ws: null, key: '', timer: null };
 function connectTickerWs() {
-  const syms = [...new Set(S.watch.filter(w => w.source === 'binance' && !w.broken).map(w => w.stream)
-    .concat(S.info && S.info.source === 'binance' ? [S.info.stream] : []))];
-  const key = syms.sort().join(',');
+  const insts = [...new Set(S.watch.filter(w => w.source === 'okx' && !w.broken).map(w => w.instId)
+    .concat(S.info && S.info.source === 'okx' ? [S.info.instId] : []))];
+  const key = insts.sort().join(',');
   if (key === tick.key && tick.ws) return;
   tick.key = key;
-  if (tick.ws) { tick.ws.onclose = null; tick.ws.close(); tick.ws = null; }
+  closeSock(tick.ws); tick.ws = null;
   clearTimeout(tick.timer);
-  if (!syms.length) return;
-  const ws = new WebSocket(`${CV.wsBase}/stream?streams=${syms.map(s => s + '@miniTicker').join('/')}`);
+  if (!insts.length) return;
+  const ws = okxSocket('public', insts.map(instId => ({ channel: 'tickers', instId })), (arg, data) => {
+    for (const d of data) {
+      const id = 'OKX:' + d.instId, last = +d.last;
+      const vol = +d.volCcy24h * (d.instId.endsWith('-SWAP') ? last : 1);
+      S.quotes[id] = { ...(S.quotes[id] || {}), last, ref: +d.open24h, high: +d.high24h, low: +d.low24h, vol, open: true };
+      updateWlRow(id);
+      if (S.info && S.info.id === id) { renderQuoteHead(); renderWlFoot(); }
+    }
+  }, null, () => {
+    if (tick.ws !== ws) return;
+    tick.ws = null; tick.key = '';
+    tick.timer = setTimeout(() => { if (!tick.key) connectTickerWs(); }, 3000);
+  });
   tick.ws = ws;
-  ws.onmessage = ev => {
-    const d = JSON.parse(ev.data).data; if (!d || d.e !== '24hrMiniTicker') return;
-    const id = 'BINANCE:' + d.s;
-    S.quotes[id] = { ...(S.quotes[id] || {}), last: +d.c, ref: +d.o, high: +d.h, low: +d.l, vol: +d.q, open: true };
-    updateWlRow(id);
-    if (S.info && S.info.id === id) { renderQuoteHead(); renderWlFoot(); }
-  };
-  ws.onclose = () => { if (tick.ws !== ws) return; tick.ws = null; const k = tick.key; tick.key = ''; tick.timer = setTimeout(() => { if (!tick.key) connectTickerWs(); }, 3000); void k; };
 }
 
 // ---------------------------------------------------------------- instellingen
@@ -678,14 +757,14 @@ const runSearch = debounce(async () => {
 function renderSearch(q) {
   const ul = $('#searchList');
   if (!searchResults.length) {
-    ul.innerHTML = `<li class="s-empty">${q ? 'Niets gevonden' : 'Typ een ticker: BTC, ETHUSDC, SOL/USDT, NVDA, MSTR, AAPL, ^GSPC'}</li>`; return;
+    ul.innerHTML = `<li class="s-empty">${q ? 'Niets gevonden' : 'Typ een ticker: BTC, ETH/USDC, SOL, BTC perp, NVDA, MSTR, AAPL'}</li>`; return;
   }
   const inList = new Set(S.watch.map(w => w.id));
   ul.innerHTML = searchResults.map((r, i) => {
     const label = r.display.split('/')[0].replace('^', '').slice(0, 3);
     return `<li data-i="${i}" class="${i === searchSel ? 'sel' : ''}"><span class="wl-ic" style="background:hsl(${hueOf(label)} 70% 62%)">${escapeHtml(label)}</span>` +
       `<span class="s-sym">${escapeHtml(r.display)}</span><span class="s-name">${escapeHtml(r.name)}</span>` +
-      `<span class="s-badge ${r.type === 'crypto' ? 'crypto' : ''}">${escapeHtml(r.type)} · ${escapeHtml(r.exchange)}</span>` +
+      `<span class="s-badge ${r.type === 'crypto' || r.type === 'perp' ? 'crypto' : ''}">${escapeHtml(r.type)} · ${escapeHtml(r.exchange)}</span>` +
       `<button class="s-add ${inList.has(r.id) ? 'in' : ''}" title="${inList.has(r.id) ? 'Staat in watchlist' : 'Aan watchlist toevoegen'}">` +
       (inList.has(r.id) ? '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>') + '</button></li>';
   }).join('');
@@ -1117,7 +1196,7 @@ function frame() {
   renderHeader();
   requestAnimationFrame(frame);
   const wl = loadWatchlist();
-  const sym = S.settings.symbol || 'BINANCE:BTCUSDC';
+  const sym = S.settings.symbol || 'OKX:BTC-USDC';
   await loadSymbol(sym, S.settings.interval || '1h');
   await wl;
   renderWatchlist();

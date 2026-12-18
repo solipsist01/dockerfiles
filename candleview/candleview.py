@@ -1,7 +1,7 @@
 """CandleView: eigen grafiek-app (watchlist, candles, fibs) met SQLite-opslag.
 
 Bronnen:
-  BINANCE:<SYMBOOL>  crypto via de publieke Binance market-data API (live via websocket in de browser)
+  OKX:<INSTID>       crypto (spot + perpetual swaps) via de publieke OKX API (live via websocket in de browser)
   STOCK:<TICKER>     aandelen/ETF's via Alpaca (met API key) of anders Yahoo Finance (live = pollen)
 
 Afgesloten candles gaan in een SQLite-cache; die vult aan waar de bron geen geschiedenis
@@ -14,17 +14,18 @@ import re
 import sqlite3
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import requests
+import requests.adapters
 
 from flask import Flask, abort, g, jsonify, render_template, request
 
 DB_PATH = os.environ.get("CANDLEVIEW_DB", "/data/candleview.db")
-BINANCE_API = os.environ.get("BINANCE_API", "https://data-api.binance.vision").rstrip("/")
-BINANCE_WS = os.environ.get("BINANCE_WS", "wss://data-stream.binance.vision").rstrip("/")
+OKX_API = os.environ.get("OKX_API", "https://www.okx.com").rstrip("/")
+OKX_WS = os.environ.get("OKX_WS", "wss://ws.okx.com:8443").rstrip("/")
 YAHOO_API = os.environ.get("YAHOO_API", "https://query1.finance.yahoo.com").rstrip("/")
 ENV_ALPACA_KEY = os.environ.get("ALPACA_KEY_ID", "").strip()
 ENV_ALPACA_SECRET = os.environ.get("ALPACA_SECRET_KEY", "").strip()
@@ -39,10 +40,9 @@ INTERVAL_SEC = {
     "1h": 3600, "2h": 7200, "4h": 14400, "6h": 21600, "8h": 28800, "12h": 43200,
     "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2592000,
 }
-BINANCE_INTERVALS = list(INTERVAL_SEC)
 YAHOO_INTERVALS = [i for i in INTERVAL_SEC if i != "1s"]
 
-DEFAULT_WATCHLIST = ["BINANCE:BTCUSDC", "BINANCE:BTCUSDT", "BINANCE:ETHUSDC", "BINANCE:SOLUSDC", "STOCK:NVDA", "STOCK:MSTR"]
+DEFAULT_WATCHLIST = ["OKX:BTC-USDC", "OKX:BTC-USDT", "OKX:BTC-USDT-SWAP", "OKX:ETH-USDC", "OKX:SOL-USDC", "STOCK:NVDA", "STOCK:MSTR"]
 
 app = Flask(__name__)
 
@@ -106,11 +106,39 @@ def close_db(_exc):
         conn.close()
 
 
+def _binance_to_okx(sid):
+    sym = sid.split(":", 1)[1]
+    for q in ("FDUSD", "USDC", "USDT", "EUR", "BTC", "ETH", "BNB", "TRY", "BRL"):
+        if sym.endswith(q) and len(sym) > len(q):
+            return f"OKX:{sym[:-len(q)]}-{q}"
+    return None
+
+
+def migrate_binance(conn):
+    """Eenmalig: BINANCE:BTCUSDC -> OKX:BTC-USDC in watchlist, tekeningen en laatst gekozen symbool."""
+    for (sid,) in conn.execute("SELECT id FROM watchlist WHERE id LIKE 'BINANCE:%'").fetchall():
+        new = _binance_to_okx(sid)
+        if new:
+            conn.execute("UPDATE OR IGNORE watchlist SET id=? WHERE id=?", (new, sid))
+        conn.execute("DELETE FROM watchlist WHERE id=?", (sid,))
+    for (sid,) in conn.execute("SELECT id FROM drawings WHERE id LIKE 'BINANCE:%'").fetchall():
+        new = _binance_to_okx(sid)
+        if new:
+            conn.execute("UPDATE OR IGNORE drawings SET id=? WHERE id=?", (new, sid))
+        conn.execute("DELETE FROM drawings WHERE id=?", (sid,))
+    row = conn.execute("SELECT value FROM settings WHERE key='symbol'").fetchone()
+    if row and json.loads(row[0]).startswith("BINANCE:"):
+        new = _binance_to_okx(json.loads(row[0])) or "OKX:BTC-USDC"
+        conn.execute("UPDATE settings SET value=? WHERE key='symbol'", (json.dumps(new),))
+    conn.execute("DELETE FROM candles WHERE id LIKE 'BINANCE:%'")
+
+
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = connect()
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    migrate_binance(conn)
     if conn.execute("SELECT COUNT(*) FROM settings WHERE key='initialized'").fetchone()[0] == 0:
         now = int(time.time())
         for i, sid in enumerate(DEFAULT_WATCHLIST):
@@ -144,13 +172,13 @@ def use_alpaca():
     key, secret, _feed = alpaca_creds()
     return bool(key and secret)
 
-ID_RE = re.compile(r"^(BINANCE|STOCK):([A-Z0-9.^=_-]{1,24})$")
+ID_RE = re.compile(r"^(OKX|STOCK):([A-Z0-9.^=_-]{1,24})$")
 
 
 def parse_id(raw):
     sid = (raw or "").strip().upper()
     if ":" not in sid:
-        sid = "BINANCE:" + sid.replace("/", "")
+        sid = "OKX:" + sid.replace("/", "-")
     m = ID_RE.match(sid)
     if not m:
         fail("Ongeldig symbool")
@@ -179,23 +207,39 @@ def cache_before(sid, iv, before, limit):
 
 # ---------------------------------------------------------------- http
 
+_local = threading.local()
+
+
+def session():
+    """Per thread een requests-sessie: verbindingen (TLS) blijven open tussen requests."""
+    sess = getattr(_local, "sess", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.mount("https://", requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=8))
+        _local.sess = sess
+    return sess
+
+
 def http_json(url, timeout=12, what="bron", headers=None):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json", **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.load(resp)
-    except urllib.error.HTTPError as e:
-        msg = str(e)
+        resp = session().get(url, timeout=timeout,
+                             headers={"User-Agent": UA, "Accept": "application/json", **(headers or {})})
+    except requests.RequestException as e:
+        raise SourceError(f"{what} onbereikbaar: {e}")
+    if resp.status_code >= 400:
+        msg = f"HTTP {resp.status_code}"
         try:
-            body = json.load(e)
+            body = resp.json()
             if isinstance(body, dict):
                 msg = (body.get("msg") or body.get("message")
                        or ((body.get("chart") or {}).get("error") or {}).get("description") or msg)
-        except Exception:
+        except ValueError:
             pass
-        raise SourceError(f"{what}: {msg}", 404 if e.code in (400, 404, 422) else 502)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise SourceError(f"{what} onbereikbaar: {e}")
+        raise SourceError(f"{what}: {msg}", 404 if resp.status_code in (400, 404, 422) else 502)
+    try:
+        return resp.json()
+    except ValueError:
+        raise SourceError(f"{what}: ongeldig antwoord")
 
 
 class TTLCache:
@@ -232,64 +276,130 @@ def decimals_of(step):
     return len(s.split(".")[1]) if "." in s else 0
 
 
-# ---------------------------------------------------------------- binance
+# ---------------------------------------------------------------- okx
 
-def binance(path, params=None, timeout=12):
-    url = f"{BINANCE_API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
-    return http_json(url, timeout, "Binance")
+# interval -> OKX bar (6h en langer in UTC, zodat dagcandles om 00:00 UTC beginnen)
+OKX_BAR = {"1s": "1s", "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "2h": "2H",
+           "4h": "4H", "6h": "6Hutc", "12h": "12Hutc", "1d": "1Dutc", "3d": "3Dutc", "1w": "1Wutc", "1M": "1Mutc"}
+OKX_INTERVALS = [i for i in INTERVAL_SEC if i in OKX_BAR]
+OKX_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=12)
 
 
-def binance_symbols():
+def okx(path, params=None, timeout=10):
+    url = f"{OKX_API}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    data = http_json(url, timeout, "OKX")
+    if str(data.get("code")) != "0":
+        code = str(data.get("code"))
+        raise SourceError(f"OKX: {data.get('msg') or code}", 404 if code in ("51001", "51000") else 502)
+    return data.get("data") or []
+
+
+def okx_instruments():
     def load():
-        info = binance("/api/v3/exchangeInfo", {"permissions": "SPOT", "symbolStatus": "TRADING"}, timeout=30)
         out = {}
-        for s in info.get("symbols", []):
-            tick = "0.01"
-            for f in s.get("filters", []):
-                if f.get("filterType") == "PRICE_FILTER":
-                    tick = f.get("tickSize", tick)
-            out[s["symbol"]] = {"base": s["baseAsset"], "quote": s["quoteAsset"], "precision": decimals_of(tick)}
+        for inst_type in ("SPOT", "SWAP"):
+            for i in okx("/api/v5/public/instruments", {"instType": inst_type}, timeout=30):
+                if i.get("state") != "live":
+                    continue
+                if inst_type == "SPOT":
+                    base, quote = i["baseCcy"], i["quoteCcy"]
+                else:
+                    if i.get("ctType") != "linear":
+                        continue  # alleen USDT/USDC-perps
+                    base, quote = (i.get("ctValCcy") or i["uly"].split("-")[0]), i["settleCcy"]
+                out[i["instId"]] = {"base": base, "quote": quote, "type": inst_type,
+                                    "precision": decimals_of(i.get("tickSz") or "0.01")}
         return out
-    return cache.get("binance-symbols", 6 * 3600, load)
+    return cache.get("okx-instruments", 6 * 3600, load)
 
 
-def binance_info(sym):
-    s = binance_symbols().get(sym)
+def okx_info(inst):
+    s = okx_instruments().get(inst)
     if not s:
-        raise SourceError(f"Onbekend paar {sym}", 404)
+        raise SourceError(f"Onbekend paar {inst}", 404)
+    perp = s["type"] == "SWAP"
     return {
-        "id": f"BINANCE:{sym}", "source": "binance", "symbol": sym,
-        "display": f"{s['base']}/{s['quote']}", "name": f"{s['base']} / {s['quote']}",
-        "exchange": "Binance", "type": "crypto", "currency": s["quote"],
-        "precision": s["precision"], "intervals": BINANCE_INTERVALS, "live": "ws",
-        "stream": sym.lower(),
+        "id": f"OKX:{inst}", "source": "okx", "symbol": inst,
+        "display": f"{s['base']}/{s['quote']}" + (" perp" if perp else ""),
+        "name": f"{s['base']} / {s['quote']}" + (" perpetual swap" if perp else " spot"),
+        "exchange": "OKX", "type": "perp" if perp else "crypto", "currency": s["quote"],
+        "precision": s["precision"], "intervals": OKX_INTERVALS, "live": "ws", "instId": inst,
+        "barMap": OKX_BAR,
     }
 
 
-def binance_klines(sym, iv, end=None, since=None, limit=1000):
-    params = {"symbol": sym, "interval": iv, "limit": min(limit, 1000)}
+def _okx_rows(rows, perp):
+    # [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]; bij swaps is vol in contracten -> volCcy (basismunt)
+    return [{"time": int(r[0]) // 1000, "open": float(r[1]), "high": float(r[2]), "low": float(r[3]),
+             "close": float(r[4]), "volume": float(r[6] if perp else r[5])} for r in rows]
+
+
+def okx_klines(inst, iv, end=None, since=None, limit=1000):
+    bar, sec = OKX_BAR[iv], INTERVAL_SEC[iv]
+    perp = inst.endswith("-SWAP")
+    now = time.time()
     if since:
-        params["startTime"] = int(since) * 1000
-    elif end:
-        params["endTime"] = int(end) * 1000 - 1
-    raw = binance("/api/v3/klines", params)
-    bars = [{"time": k[0] // 1000, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]),
-             "close": float(k[4]), "volume": float(k[5])} for k in raw]
-    return bars, len(raw) >= params["limit"]
+        rows = okx("/api/v5/market/candles", {"instId": inst, "bar": bar, "before": int(since) * 1000 - 1, "limit": 300})
+        return sorted(_okx_rows(rows, perp), key=lambda b: b["time"]), True
+
+    # Venster-indeling: de laatste 1440 candles via /candles (300 per keer), ouder via /history-candles (100 per keer).
+    # Blokken op tijd berekend en parallel opgehaald; overlap (bij gaten in de data) wordt ontdubbeld.
+    top = end * 1000 if end else None
+    if iv == "1M":
+        chunks = [(top, 300 if not end else 100)]
+    else:
+        ref = int(end) if end else (int(now) // sec + 1) * sec
+        chunks, got, cursor = [], 0, ref
+        while got < limit:
+            recent = cursor - 300 * sec > now - 1430 * sec  # /candles bewaart alleen de laatste 1440
+            n = min(300 if recent else 100, limit - got)
+            chunks.append((cursor * 1000 if (end or got) else None, n, recent))
+            cursor -= n * sec
+            got += n
+
+    def fetch(c):
+        after, n = c[0], c[1]
+        recent = c[2] if len(c) > 2 else after is None
+        params = {"instId": inst, "bar": bar, "limit": n}
+        if after:
+            params["after"] = int(after)
+        return okx("/api/v5/market/candles" if recent else "/api/v5/market/history-candles", params)
+
+    results = list(OKX_POOL.map(fetch, chunks)) if len(chunks) > 1 else [fetch(chunks[0])]
+    seen = {}
+    for rows in results:
+        for b in _okx_rows(rows, perp):
+            seen[b["time"]] = b
+    bars = sorted(seen.values(), key=lambda b: b["time"])
+    if end:
+        bars = [b for b in bars if b["time"] < end]
+    more = bool(results[-1]) and len(results[-1]) >= chunks[-1][1]
+    return bars[-limit:], more
 
 
-def binance_quotes(syms):
-    raw = binance("/api/v3/ticker/24hr", {"symbols": json.dumps(syms, separators=(",", ":")), "type": "MINI"})
+def okx_quotes(insts):
+    def load():
+        out = {}
+        for t in ("SPOT", "SWAP"):
+            for r in okx("/api/v5/market/tickers", {"instType": t}):
+                out[r["instId"]] = r
+        return out
+    allt = cache.get("okx-tickers", 4, load)
     out = {}
-    for t in raw:
-        last, open_ = float(t["lastPrice"]), float(t["openPrice"])
-        out[f"BINANCE:{t['symbol']}"] = {"last": last, "ref": open_, "open": True}
+    for inst in insts:
+        r = allt.get(inst)
+        if not r:
+            continue
+        last = float(r["last"])
+        out[f"OKX:{inst}"] = {"last": last, "ref": float(r["open24h"]) or None, "open": True,
+                              "high": float(r["high24h"]), "low": float(r["low24h"]),
+                              "vol": float(r["volCcy24h"]) * (last if inst.endswith("-SWAP") else 1)}
     return out
 
 
 # Vooraf laden (met --preload erven de gunicorn-workers dit van de master).
 try:
-    binance_symbols()
+    okx_instruments()
 except SourceError:
     pass
 
@@ -596,17 +706,17 @@ def stock_intervals():
 
 def info_for(sid):
     _sid, src, sym = parse_id(sid)
-    if src == "BINANCE":
-        return binance_info(sym)
+    if src == "OKX":
+        return okx_info(sym)
     return alpaca_info(sym) if use_alpaca() else yahoo_info(sym)
 
 
 def klines_for(sid, iv, end, since, limit):
     _sid, src, sym = parse_id(sid)
-    allowed = BINANCE_INTERVALS if src == "BINANCE" else stock_intervals()
+    allowed = OKX_INTERVALS if src == "OKX" else stock_intervals()
     if iv not in allowed:
         fail("Interval niet beschikbaar voor deze bron")
-    fn = binance_klines if src == "BINANCE" else (alpaca_klines if use_alpaca() else yahoo_klines)
+    fn = okx_klines if src == "OKX" else (alpaca_klines if use_alpaca() else yahoo_klines)
     err = None
     try:
         bars, more = fn(sym, iv, end=end, since=since, limit=limit)
@@ -633,7 +743,7 @@ def klines_for(sid, iv, end, since, limit):
 
 @app.get("/")
 def index():
-    return render_template("index.html", ws_base=BINANCE_WS)
+    return render_template("index.html", ws_base=OKX_WS)
 
 
 @app.get("/healthz")
@@ -648,23 +758,30 @@ def api_search():
     q = re.sub(r"[^A-Za-z0-9.^=\- ]", "", request.args.get("q", "")).strip()[:30]
     if not q:
         return jsonify([])
-    qn = q.upper().replace(" ", "").replace("-", "")
+    qn = q.upper().replace(" ", "").replace("-", "").replace("/", "")
     crypto_exact, crypto = [], []
     try:
-        syms = binance_symbols()
+        insts = okx_instruments()
     except SourceError:
-        syms = {}
-    quote_rank = {"USDC": 0, "USDT": 1, "EUR": 2, "FDUSD": 3, "BTC": 4, "ETH": 5}
-    for sym, s in syms.items():
-        if sym == qn:
-            crypto_exact.append((sym, s))
-        elif sym.startswith(qn) or s["base"] == qn:
-            crypto.append((sym, s))
-    crypto.sort(key=lambda x: (x[1]["base"] != qn, quote_rank.get(x[1]["quote"], 9), x[0]))
+        insts = {}
+    quote_rank = {"USDC": 0, "USDT": 1, "EUR": 2, "BTC": 3, "ETH": 4}
+    want_perp = "PERP" in qn or "SWAP" in qn
+    qn = qn.replace("PERP", "").replace("SWAP", "")
+    for inst, s_ in insts.items():
+        flat = s_["base"] + s_["quote"]
+        if flat == qn:
+            crypto_exact.append((inst, s_))
+        elif flat.startswith(qn) or s_["base"] == qn:
+            crypto.append((inst, s_))
+    rank = lambda x: (x[1]["base"] != qn, (x[1]["type"] == "SWAP") != want_perp, quote_rank.get(x[1]["quote"], 9), x[0])
+    crypto_exact.sort(key=rank)
+    crypto.sort(key=rank)
 
-    def c(sym, s):
-        return {"id": f"BINANCE:{sym}", "display": f"{s['base']}/{s['quote']}",
-                "name": f"{s['base']} / {s['quote']}", "exchange": "Binance", "type": "crypto"}
+    def c(inst, s_):
+        perp = s_["type"] == "SWAP"
+        return {"id": f"OKX:{inst}", "display": f"{s_['base']}/{s_['quote']}" + (" perp" if perp else ""),
+                "name": f"{s_['base']} / {s_['quote']}" + (" perpetual swap" if perp else " spot"),
+                "exchange": "OKX", "type": "perp" if perp else "crypto"}
 
     stocks = alpaca_search(q) if use_alpaca() else yahoo_search(q)
     stock_exact = [s for s in stocks if s["display"] == qn]
@@ -698,14 +815,11 @@ def api_klines():
 def api_quotes():
     ids = [parse_id(x)[0] for x in request.args.get("ids", "").split(",") if x][:100]
     out = {}
-    bsyms = [i.split(":", 1)[1] for i in ids if i.startswith("BINANCE:")]
+    bsyms = [i.split(":", 1)[1] for i in ids if i.startswith("OKX:")]
     ysyms = [i.split(":", 1)[1] for i in ids if i.startswith("STOCK:")]
     if bsyms:
         try:
-            known = binance_symbols()
-            bsyms = [s for s in bsyms if s in known]
-            if bsyms:
-                out.update(binance_quotes(bsyms))
+            out.update(okx_quotes(bsyms))
         except SourceError:
             pass
     if ysyms and use_alpaca():

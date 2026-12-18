@@ -1,3 +1,4 @@
 Flask>=3.1,<4
 gunicorn>=23,<27
 tzdata
+requests>=2.32,<3

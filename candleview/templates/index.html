@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=4">
 </head>
 <body>
 <div id="app">
@@ -104,7 +104,7 @@
     <div class="cfg-head"><b>Instellingen</b><button class="tb-btn icon" id="cfgClose" title="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <section>
       <h5>Aandelen-data <span id="cfgState" class="pill"></span></h5>
-      <p class="muted">Crypto komt altijd live van Binance. Voor aandelen (NVDA, MSTR, …) gebruikt CandleView <b>Alpaca</b>:
+      <p class="muted">Crypto komt altijd live van OKX. Voor aandelen (NVDA, MSTR, …) gebruikt CandleView <b>Alpaca</b>:
         gratis account op <a href="https://app.alpaca.markets/signup" target="_blank" rel="noopener">alpaca.markets</a>,
         daarna onder <i>Paper Trading → API Keys</i> een key aanmaken. Zonder key valt hij terug op Yahoo (onbetrouwbaar).</p>
       <label>API Key ID<input id="cfgKey" autocomplete="off" spellcheck="false" placeholder="PK…"></label>
@@ -126,6 +126,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=4"></script>
 </body>
 </html>
