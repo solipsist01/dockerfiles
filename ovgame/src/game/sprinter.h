@@ -50,3 +50,5 @@ const SprinterSpec& flirtArrivaSpec();
 RollingStock* makeFlirtArriva();
 const SprinterSpec& flirtKeolisSpec();
 RollingStock* makeFlirtKeolis();
+RollingStock* makeGtwVechtdal(bool sneltrein);  // GTW in Vechtdallijnen-kleuren (Zwolle - Emmen)
+RollingStock* makeGtwSnel();                    // Arriva-GTW als sneltrein (Groningen - Leeuwarden)

@@ -68,6 +68,7 @@ static const TsLayout TS_LAYOUTS[] = {
 };
 
 inline const TsLayout* tsLayout(const char* name) {
+    if (name && !strcmp(name, "gtw_vechtdal")) name = "gtw";  // zelfde bak, andere beschildering
     for (const TsLayout& l : TS_LAYOUTS)
         if (name && !strcmp(l.name, name)) return &l;
     return nullptr;

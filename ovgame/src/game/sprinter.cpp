@@ -1202,3 +1202,14 @@ RollingStock* makeSlt() { return makeSprinter(&sltSpec()); }
 RollingStock* makeGtw() { return makeSprinter(&gtwSpec()); }
 RollingStock* makeFlirtArriva() { return makeSprinter(&flirtArrivaSpec()); }
 RollingStock* makeFlirtKeolis() { return makeSprinter(&flirtKeolisSpec()); }
+// GTW van de Vechtdallijnen (Zwolle - Emmen; TS-model gtw_vechtdal: zelfde bak als de Limburgse GTW, andere beschildering)
+// en de Arriva-GTW als sneltrein (Groningen - Leeuwarden). In de reisinformatie Stoptrein of Sneltrein.
+RollingStock* makeGtwVechtdal(bool sneltrein) {
+    static SprinterSpec stop = [] { SprinterSpec p = gtwSpec(); p.tsModel = "gtw_vechtdal"; return p; }();
+    static SprinterSpec snel = [] { SprinterSpec p = gtwSpec(); p.tsModel = "gtw_vechtdal"; p.product = "Sneltrein"; return p; }();
+    return makeSprinter(sneltrein ? &snel : &stop);
+}
+RollingStock* makeGtwSnel() {
+    static SprinterSpec s = [] { SprinterSpec p = gtwSpec(); p.product = "Sneltrein"; return p; }();
+    return makeSprinter(&s);
+}

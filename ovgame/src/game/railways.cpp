@@ -697,14 +697,18 @@ bool Railways::routeSmart(const std::vector<Vec3>& pts, const std::vector<bool>&
         int a = all[all.size() - 2], bnode = all.back();
         Vec3 d0 = graph_[bnode].p - graph_[a].p;
         float l0 = std::hypot(d0.x, d0.z);
+        for (size_t back = 3; l0 < 0.5f && back <= all.size(); back++) {  // piepklein stukje: richting over een langer stuk
+            d0 = graph_[bnode].p - graph_[all[all.size() - back]].p;
+            l0 = std::hypot(d0.x, d0.z);
+        }
         int best = -1;
         float bestCos = cosMax;
         for (int n : graph_[bnode].nb) {
             if (n == a) continue;
             Vec3 d1 = graph_[n].p - graph_[bnode].p;
             float l1 = std::hypot(d1.x, d1.z);
-            if (l1 < 1e-3f || l0 < 1e-3f) continue;
-            float cs = (d0.x * d1.x + d0.z * d1.z) / (l0 * l1);
+            if (l0 < 1e-3f) continue;
+            float cs = l1 < 0.5f ? 0.999f : (d0.x * d1.x + d0.z * d1.z) / (l0 * l1);  // piepklein stukje: doorlaten
             if (cs > bestCos) { bestCos = cs; best = n; }
         }
         if (best < 0) break;
@@ -748,14 +752,18 @@ bool Railways::routeVia(const std::vector<Vec3>& pts, float dx, float dz, TrackP
             int a = nodes[nodes.size() - 2], bnode = nodes.back();
             Vec3 d0 = graph_[bnode].p - graph_[a].p;
             float l0 = std::hypot(d0.x, d0.z);
+            for (size_t back = 3; l0 < 0.5f && back <= nodes.size(); back++) {  // piepklein stukje: richting over een langer stuk
+                d0 = graph_[bnode].p - graph_[nodes[nodes.size() - back]].p;
+                l0 = std::hypot(d0.x, d0.z);
+            }
             int best = -1;
             float bestCos = cosMax;
             for (int n : graph_[bnode].nb) {
                 if (n == a) continue;
                 Vec3 d1 = graph_[n].p - graph_[bnode].p;
                 float l1 = std::hypot(d1.x, d1.z);
-                if (l1 < 1e-3f || l0 < 1e-3f) continue;
-                float cs = (d0.x * d1.x + d0.z * d1.z) / (l0 * l1);
+                if (l0 < 1e-3f) continue;
+                float cs = l1 < 0.5f ? 0.999f : (d0.x * d1.x + d0.z * d1.z) / (l0 * l1);  // piepklein stukje: doorlaten
                 if (cs > bestCos) { bestCos = cs; best = n; }
             }
             if (best < 0) break;
@@ -845,12 +853,22 @@ bool Railways::search(int start, float dx, float dz, int goal, std::vector<int>&
         if (s.to == goal) { found = {s.from, s.to}; break; }
         Vec3 d0 = graph_[s.to].p - graph_[s.from].p;
         float l0 = std::hypot(d0.x, d0.z);
+        // piepkleine stukjes (dubbele punten van de converter, bijv. 2 cm bij een wissel bij Gramsbergen) hebben een willekeurige
+        // richting: dan de richting over een langer stuk terug nemen (via de vorige stappen)
+        for (std::pair<int, int> pk = {s.from, s.to}; l0 < 0.5f;) {
+            auto pit = parent.find(pk);
+            if (pit == parent.end() || pit->second.first < 0) break;
+            pk = pit->second;
+            d0 = graph_[s.to].p - graph_[pk.first].p;
+            l0 = std::hypot(d0.x, d0.z);
+        }
         for (int n : graph_[s.to].nb) {
             if (n == s.from) continue;
             Vec3 d1 = graph_[n].p - graph_[s.to].p;
             float l1 = std::hypot(d1.x, d1.z);
-            if (l1 < 1e-3f || l0 < 1e-3f) continue;
-            if ((d0.x * d1.x + d0.z * d1.z) / (l0 * l1) < cosMax) continue;
+            if (l1 < 1e-3f && l0 >= 1e-3f) {}  // samenvallend punt: doorlaten (de volgende stap kijkt weer terug)
+            else if (l0 < 1e-3f) continue;
+            else if (l1 >= 0.5f && (d0.x * d1.x + d0.z * d1.z) / (l0 * l1) < cosMax) continue;
             float c = s.cost + l1;
             auto key = std::make_pair(s.to, n);
             auto it = dist.find(key);
