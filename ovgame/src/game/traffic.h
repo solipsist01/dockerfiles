@@ -96,10 +96,11 @@ public:
                DHC, DDR, TBU, RTC, ASZ, LDN, DDZS,
                VENLO, DEURNE, WEERT, NIJMEGEN, VENRAY, ROERMOND, SITTARD, HEERLEN, SMS, HVK, LKR, AAC,
                ROOSENDAAL, VLISSINGEN, ENSCHEDE, ARNHEM, WIJCHEN, ZUTPHEN, ALMELO, ARNW, WRD, RSN,
-               GRONINGEN, LEEUWARDEN, EMMEN };  // Noord: keren in Groningen, Leeuwarden en Emmen  // Oost/Zeeland: keren in Roosendaal .. Almelo; uitlopers Arnhem-west (Ede), Wierden-zuid (Deventer), Roosendaal-noord (Dordrecht)  // Limburg: keren in Venlo .. Heerlen; uitlopers richting Maastricht (Sittard-zuid), Valkenburg, Kerkrade en Aken  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
+               GRONINGEN, LEEUWARDEN, EMMEN,
+               GDH, GDR, ALPHEN };  // Gouda/Alphen: uitlopers voorbij Gouda richting Den Haag (Zoetermeer) en Rotterdam (Nieuwerkerk); keren in Alphen a/d Rijn  // Noord: keren in Groningen, Leeuwarden en Emmen  // Oost/Zeeland: keren in Roosendaal .. Almelo; uitlopers Arnhem-west (Ede), Wierden-zuid (Deventer), Roosendaal-noord (Dordrecht)  // Limburg: keren in Venlo .. Heerlen; uitlopers richting Maastricht (Sittard-zuid), Valkenburg, Kerkrade en Aken  // Randstad: Den Haag CS, Dordrecht, Tilburg Universiteit, Rotterdam CS (keren); uitlopers voorbij Amsterdam Zuid, Leiden-noord, Dordrecht-zuid
     static bool isTerm(End e) { return e == DENBOSCH || e == UTC || e == ZWOLLE || e == AKM || e == BKL || e == UITG || e == ASD || e == KPN || e == LLS ||
                                        e == DHC || e == DDR || e == TBU || e == RTC ||
-                                       (e >= VENLO && e <= HEERLEN) || (e >= ROOSENDAAL && e <= ALMELO) || (e >= GRONINGEN && e <= EMMEN); }  // keren op een perron (kopmaken)
+                                       (e >= VENLO && e <= HEERLEN) || (e >= ROOSENDAAL && e <= ALMELO) || (e >= GRONINGEN && e <= EMMEN) || e == ALPHEN; }  // keren op een perron (kopmaken)
     static bool akEnd(End e) { return e >= AKM; }
     static inline bool verbose = false;  // extra diagnose (rijstroken per 500 m) voor --dumprail/--trafficlog  // hoort bij de lijn naar Alkmaar
     static bool kpEnd(End e) { return e == KPN; }

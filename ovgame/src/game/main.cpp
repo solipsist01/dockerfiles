@@ -987,7 +987,7 @@ int main(int argc, char** argv) {
                                             Vec3 b = tr[q]->carToWorld(e, 0, 0, fb * tr[q]->carLen(e));
                                             if (std::hypot(a.x - b.x, a.z - b.z) < 2.5f && std::fabs(a.y - b.y) < 4) {
                                                 if (minDistViol < 20)
-                                                    fprintf(lf, "BOTSING? %s en %s om %s\n", tr[p]->label().c_str(), tr[q]->label().c_str(), hhmm(traffic.clock()).c_str());
+                                                    fprintf(lf, "BOTSING? %s en %s om %s bij RD %.0f,%.0f\n", tr[p]->label().c_str(), tr[q]->label().c_str(), hhmm(traffic.clock()).c_str(), a.x + 161420.0, 383770.0 - a.z);
                                                 minDistViol++;
                                             }
                                         }

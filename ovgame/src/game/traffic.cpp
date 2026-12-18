@@ -236,7 +236,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
                e == ROERMOND ? "Roermond" : e == SITTARD ? "Sittard" : e == HEERLEN ? "Heerlen" :
                e == ROOSENDAAL ? "Roosendaal" : e == VLISSINGEN ? "Vlissingen" : e == ENSCHEDE ? "Enschede" : e == ARNHEM ? "Arnhem Centraal" :
                e == WIJCHEN ? "Wijchen" : e == ZUTPHEN ? "Zutphen" : e == ALMELO ? "Almelo" :
-               e == GRONINGEN ? "Groningen" : e == LEEUWARDEN ? "Leeuwarden" : e == EMMEN ? "Emmen" : "";
+               e == GRONINGEN ? "Groningen" : e == LEEUWARDEN ? "Leeuwarden" : e == EMMEN ? "Emmen" : e == ALPHEN ? "Alphen aan den Rijn" : "";
     };
     const bool linked = isTerm(df.origin) && df.linkFrom >= 0;  // beginpunt = eindpunt van de aansluitende rit
     // uitlopers (de mist in): punten in de rijrichting "naar buiten"
@@ -267,6 +267,8 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
         if (e == ARNW) { bMid = rdArr(OZ_AW_PTS, 3); bFar = rdArr(OZ_AW_PTS, OV_NPTS(OZ_AW_PTS) - 1); return true; }
         if (e == WRD) { bMid = rdArr(OZ_WR_PTS, 3); bFar = rdArr(OZ_WR_PTS, OV_NPTS(OZ_WR_PTS) - 1); return true; }
         if (e == RSN) { bMid = rdArr(OZ_RN_PTS, 3); bFar = rdArr(OZ_RN_PTS, OV_NPTS(OZ_RN_PTS) - 1); return true; }
+        if (e == GDH) { bMid = rdArr(GA_GH_PTS, 8); bFar = rdArr(GA_GH_PTS, OV_NPTS(GA_GH_PTS) - 1); return true; }
+        if (e == GDR) { bMid = rdArr(GA_GR_PTS, 8); bFar = rdArr(GA_GR_PTS, OV_NPTS(GA_GR_PTS) - 1); return true; }
         return false;
     };
 
@@ -724,7 +726,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
             Anchor a{e == TILBURG ? "(Tilburg-lijn)" : e == TIEL ? "(Tiel-lijn)" : e == ZWN ? "(voorbij Zwolle)" : e == AMFE ? "(Apeldoorn-lijn)" : e == HELMOND ? "(voorbij Helmond)" : e == AKN ? "(voorbij Alkmaar)" : e == UTO ? "(Bunnik-lijn)" : e == BKW ? "(Woerden-lijn)" :
                      e == HLM ? "(Haarlem-lijn)" : e == HRN ? "(Purmerend-lijn)" : e == BVW ? "(Beverwijk-lijn)" : e == DVZ ? "(Amsterdam Zuid-lijn)" : e == LLW ? "(Almere-lijn)" : e == ASZ ? "(voorbij Amsterdam Zuid)" : e == LDN ? "(Haarlem-lijn bij Leiden)" :
                      e == DDZS ? "(Roosendaal-lijn)" : e == SMS ? "(Maastricht-lijn)" : e == HVK ? "(Heuvellandlijn)" : e == LKR ? "(Kerkrade-lijn)" : e == AAC ? "(Aken-lijn)" :
-                     e == ARNW ? "(Ede-lijn)" : e == WRD ? "(Deventer-lijn bij Wierden)" : e == RSN ? "(Dordrecht-lijn bij Roosendaal)" : "(voorbij Utrecht)", r, cnt, true};
+                     e == ARNW ? "(Ede-lijn)" : e == WRD ? "(Deventer-lijn bij Wierden)" : e == RSN ? "(Dordrecht-lijn bij Roosendaal)" : e == GDH ? "(Den Haag-lijn bij Gouda)" : e == GDR ? "(Rotterdam-lijn bij Gouda)" : "(voorbij Utrecht)", r, cnt, true};
             if (out) anchors.push_back(a);
             else anchors.insert(anchors.begin(), a);
         }
@@ -776,7 +778,13 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
                                                                               {"(Noord GN-24)", 236328, 558507, false},
                                                                               {"(Noord GN-25)", 237722, 563293, false},
                                                                               {"(Noord GN-26)", 238044, 568233, false},
-                                                                              {"(Noord GN-27)", 238339, 573175, false}};
+                                                                              {"(Noord GN-27)", 238339, 573175, false},
+                                                                              // Woerden - Gouda: dubbelspoor, de IC 1700 naar Enschede reed anders op het spoor van de tegenrichting
+                                                                              {"(Woerden - Gouda 1)", 119664, 453380, false},
+                                                                              {"(Woerden - Gouda 2)", 118532, 451482, false},
+                                                                              {"(Woerden - Gouda 3)", 116967, 449973, false},
+                                                                              {"(Woerden - Gouda 4)", 115134, 448756, false},
+                                                                              {"(Woerden - Gouda 5)", 113270, 447595, false}};
         for (auto& cp : CP) {
             Vec3 q = rdPoint(cp.x, cp.y);
             float dq = base0.closest(q.x, q.z);
@@ -1382,6 +1390,11 @@ void Traffic::prepare(SignAtlas& atlas) {
     };
     const std::vector<StopDef> ehvNorth{{ES, false, -1, -1}, {BE, false, -1, -1}, {BX, false, -1, -1, "2"}, {VU, false, -1, -1, "1"}};
     const std::vector<StopDef> ehvSouth{{VU, false, -1, -1, "2"}, {BX, false, -1, -1, "3"}, {BE, false, -1, -1}, {ES, false, -1, -1}};
+    // ---- Utrecht - Woerden - Gouda, Woerden - Bodegraven - Alphen a/d Rijn (GTFS december 2026) ----
+    // (ritten met tijden vóór het hele uur staan in later(..., 60): buiten later() betekent een negatieve tijd "berekenen";
+    //  het kopmaak-verschil (linkBase) van de aansluitende rit schuift dan een uur mee)
+    const char *ULR = "Utrecht Leidsche Rijn", *UTT = "Utrecht Terwijde", *VTN = "Vleuten", *WD = "Woerden", *GDG = "Gouda Goverwelle", *GD = "Gouda",
+               *BDG = "Bodegraven", *APN = "Alphen aan den Rijn";
     std::vector<Def> defs = {
         // ---- noordwaarts (vanaf Eindhoven Centraal) ----
         {"2700", "Alkmaar", 1, 4, SMS, AKM, later(akFill(cat(cat(cat({{STD, true, -44, -43, "~2"}, {SUS, false, -1, -1}, {ECH, false, -1, -1}, {RM, true, -29, -28, "2"}, {WT, true, -1, -14, "2"},
@@ -1425,18 +1438,23 @@ void Traffic::prepare(SignAtlas& atlas) {
                                             {ES, true, -1, 65}, {CS, true, 69, 77}, {GP, true, -1, 82, "2"}, {HZE, true, -1, 86, "2"}, {MZ, true, -1, 93, "2"},
                                             {WT, true, 100, -1, "3a"}}, 4, -90},
         // ---- Sprinters 's-Hertogenbosch - Utrecht (8800, kopmaken in Den Bosch) en Tiel - Utrecht (6900) ----
-        {"8800", "'s-Hertogenbosch", 3, 0, UTW, DENBOSCH,
-         {{UT, true, 6, 10, "21"}, {UV, true, -1, 12, "4"}, {UL, true, -1, 15, "2"}, {HT, true, 18, 19, "2"}, {HC, true, -1, 22, "2"},
-          {CL, true, -1, 28, "2"}, {GM, true, 36, 42, "6"}, {ZB, true, -1, 48, "2"}, {DB, true, 57, -1, "4a"}}},
-        {"8800", "Bodegraven", 3, 0, DENBOSCH, UTW,
+        // Woerden - Alphen: de Gouwespoorbrug bij Alphen wordt in de GTFS-periode vernieuwd (de Sprinters keren dan in
+        // Bodegraven); in het spel ligt de nieuwe brug er al en rijden ze zoals gewoonlijk tot Alphen a/d Rijn (keren in 17 minuten)
+        {"8800", "'s-Hertogenbosch", 3, 0, ALPHEN, DENBOSCH,
+         later({{APN, true, -1, -21, "1"}, {BDG, true, -1, -13, "2"}, {WD, true, -6, -5, "6"}, {ULR, true, -1, 2, "1"}, {UT, true, 6, 10, "21"}, {UV, true, -1, 12, "4"}, {UL, true, -1, 15, "2"}, {HT, true, 18, 19, "2"}, {HC, true, -1, 22, "2"},
+          {CL, true, -1, 28, "2"}, {GM, true, 36, 42, "6"}, {ZB, true, -1, 48, "2"}, {DB, true, 57, -1, "4a"}}, 60), 12, -60},
+        {"8800", "Alphen a/d Rijn", 3, 0, DENBOSCH, ALPHEN,
          {{DB, true, -1, 3, "4a"}, {ZB, true, -1, 11, "1"}, {GM, true, 18, 24, "3"}, {CL, true, -1, 29, "1"}, {HC, true, 35, 36, "1"},
-          {HT, true, -1, 39, "1"}, {UL, true, -1, 43, "1"}, {UV, true, -1, 46, "3"}, {UT, true, 49, 54, "20"}}, 11, -60},
-        {"6900", "Den Haag Centraal", 3, 0, TIEL, UTW,
+          {HT, true, -1, 39, "1"}, {UL, true, -1, 43, "1"}, {UV, true, -1, 46, "3"}, {UT, true, 49, 54, "20"},
+          {ULR, true, -1, 58, "4"}, {WD, true, 66, 67, "1"}, {BDG, true, -1, 75, "1"}, {APN, true, 82, -1, "1"}}, 11, -120},
+        {"6900", "Den Haag Centraal", 3, 0, TIEL, GDH,
          {{GM, true, 34, 44, "1"}, {CL, true, -1, 50, "1"}, {HC, true, -1, 56, "1"}, {HT, true, -1, 59, "1"}, {UL, true, -1, 63, "1"},
-          {UV, true, -1, 66, "3"}, {UT, true, 69, 74, "20"}}},
-        {"6900", "Tiel", 3, 0, UTW, TIEL,
-         {{UT, true, 14, 20, "21"}, {UV, true, -1, 22, "4"}, {UL, true, -1, 25, "2"}, {HT, true, 28, 29, "2"}, {HC, true, -1, 32, "2"},
-          {CL, true, -1, 38, "2"}, {GM, true, 46, 54, "4"}}},
+          {UV, true, -1, 66, "3"}, {UT, true, 69, 74, "20"}, {ULR, true, -1, 78, "4"}, {UTT, true, -1, 80, "4"}, {VTN, true, -1, 84, "4"},
+          {WD, true, 90, 91, "1"}, {GDG, true, -1, 101, "4"}, {GD, true, 105, 110, "10"}}},
+        {"6900", "Tiel", 3, 0, GDH, TIEL,
+         later({{GD, true, -20, -15, "5"}, {GDG, true, -1, -12, "2"}, {WD, true, -3, -2, "5"}, {VTN, true, -1, 4, "1"}, {UTT, true, -1, 7, "1"},
+          {ULR, true, -1, 10, "1"}, {UT, true, 14, 20, "21"}, {UV, true, -1, 22, "4"}, {UL, true, -1, 25, "2"}, {HT, true, 28, 29, "2"}, {HC, true, -1, 32, "2"},
+          {CL, true, -1, 38, "2"}, {GM, true, 46, 54, "4"}}, 60)},
         // ---- Utrecht - Amersfoort - Zwolle (GTFS november 2026) ----
         // IC 500 (Groningen / Den Haag) en IC 600 (Leeuwarden / Den Haag) om en om elk uur; samen elk halfuur. De lijnen naar
         // Woerden/Gouda en naar Amersfoort komen allebei aan de noordkant van Utrecht Centraal binnen: deze IC's keren daar
@@ -1447,24 +1465,24 @@ void Traffic::prepare(SignAtlas& atlas) {
         // de Woerden-lijn op.
         // Voorbij Zwolle (2026-12-15): de 500 naar Groningen (keert op spoor 4), de 600 naar Leeuwarden (keert op spoor 4).
         // Zuidwaarts een uur eerder gerekend (later(..., 60)): de vertrektijd in Groningen/Leeuwarden ligt in het halfuur ervoor.
-        {"500", "Groningen", 5, 0, UTC, GRONINGEN, cat(icZw(-1, 21, "5", 34, 36, 71, 76, "6"), {{"Meppel", false, -1, -1}, {"Hoogeveen", false, -1, -1},
+        {"500", "Groningen", 5, 0, UTC, GRONINGEN, cat(icZw(-1, 21, "12", 34, 36, 71, 76, "6"), {{"Meppel", false, -1, -1}, {"Hoogeveen", false, -1, -1},
             {"Beilen", false, -1, -1}, {"Assen", true, -1, 115, "3"}, {"Haren", false, -1, -1}, {"Groningen Europapark", false, -1, -1, "~"},
-            {"Groningen", true, 132, -1, "4"}}), -1, 0, 1},  // 15
-        {"600", "Leeuwarden", 5, 0, UTC, LEEUWARDEN, cat(icZw(-1, 21, "5", 34, 36, 71, 78, "7"), {{"Meppel", true, -1, 94, "3"}, {"Steenwijk", true, -1, 104, "2"},
+            {"Groningen", true, 132, -1, "4"}}), 110, -60, 1},  // 15
+        {"600", "Leeuwarden", 5, 0, UTC, LEEUWARDEN, cat(icZw(-1, 21, "12", 34, 36, 71, 78, "7"), {{"Meppel", true, -1, 94, "3"}, {"Steenwijk", true, -1, 104, "2"},
             {"Wolvega", false, -1, -1}, {"Heerenveen", true, -1, 117, "2"}, {"Akkrum", false, -1, -1}, {"Grou-Jirnsum", false, -1, -1},
-            {"Leeuwarden", true, 134, -1, "4"}}), -1, 0, 2},  // 16
+            {"Leeuwarden", true, 134, -1, "4"}}), 111, -60, 2},  // 16
         {"500", "Den Haag Centraal", 5, 0, GRONINGEN, UTC, cat({{"Groningen", true, -1, 18, "4"}, {"Groningen Europapark", false, -1, -1, "4"}, {"Haren", false, -1, -1},
             {"Assen", true, -1, 35, "1"}, {"Beilen", false, -1, -1}, {"Hoogeveen", false, -1, -1}, {"Meppel", false, -1, -1}},
             icZwSouth(74, 79, 114, 116, 129, -1, "9")), 15, -150, 2},  // 17
-        {"500", "Den Haag Centraal", 5, 0, UTC, UTW, {{UT, true, -1, 73, "9"}}, 17, -60, 2},                            // 18
+        {"500", "Den Haag Centraal", 5, 0, UTC, GDH, {{UT, true, -1, 73, "9"}, {WD, false, -1, -1, "1"}, {GDG, false, -1, -1, "4"}, {GD, true, 91, 93, "10"}}, 17, -60, 2},                            // 18
         {"600", "Den Haag Centraal", 5, 0, LEEUWARDEN, UTC, cat({{"Leeuwarden", true, -1, 16, "4"}, {"Grou-Jirnsum", false, -1, -1}, {"Akkrum", false, -1, -1},
             {"Heerenveen", true, -1, 32, "3"}, {"Wolvega", false, -1, -1}, {"Steenwijk", true, -1, 46, "1"}, {"Meppel", true, -1, 56, "2"}},
             icZwSouth(71, 79, 114, 116, 129, -1, "9")), 16, -150, 1},  // 19
-        {"600", "Den Haag Centraal", 5, 0, UTC, UTW, {{UT, true, -1, 73, "9"}}, 19, -60, 1},                            // 20
+        {"600", "Den Haag Centraal", 5, 0, UTC, GDH, {{UT, true, -1, 73, "9"}, {WD, false, -1, -1, "1"}, {GDG, false, -1, -1, "4"}, {GD, true, 91, 93, "10"}}, 19, -60, 1},                            // 20
         // IC 1700 Den Haag - Enschede: tot Amersfoort over deze lijn, dan richting Apeldoorn
-        {"1700", "Enschede", 5, 0, UTC, AMFE, {{UT, true, -1, 7, "5"}, {UO, false, -1, -1, "1"}, {BH, false, -1, -1, "2"}, {DD, false, -1, -1, "2"}, {AMF, true, 20, 22, "2"}}},  // 21
+        {"1700", "Enschede", 5, 0, UTC, AMFE, {{UT, true, -1, 7, "11"}, {UO, false, -1, -1, "1"}, {BH, false, -1, -1, "2"}, {DD, false, -1, -1, "2"}, {AMF, true, 20, 22, "2"}}, 112, -60},  // 21
         {"1700", "Den Haag Centraal", 5, 0, AMFE, UTC, {{AMF, true, 8, 10, "6"}, {DD, false, -1, -1, "1"}, {BH, false, -1, -1, "1"}, {UO, false, -1, -1, "3"}, {UT, true, 23, -1, "9"}}},  // 22
-        {"1700", "Den Haag Centraal", 5, 0, UTC, UTW, {{UT, true, -1, 28, "9"}}, 22, 0},                             // 23
+        {"1700", "Den Haag Centraal", 5, 0, UTC, GDH, {{UT, true, -1, 28, "9"}, {WD, false, -1, -1, "1"}, {GDG, false, -1, -1, "4"}, {GD, true, 46, 47, "8"}}, 22, 0},                             // 23
         // SPR 5600 Utrecht - Zwolle, alle stations; kopmaken in Utrecht (spoor 4) en Zwolle (spoor 1a/1b)
         {"5600", "Zwolle", 3, 0, UTC, ZWOLLE,
          {{UT, true, -1, 22, "4"}, {UO, true, -1, 25.5, "1"}, {BH, true, -1, 30, "2"}, {DD, true, -1, 33, "2"}, {AMF, true, 40, 42, "2"},
@@ -1484,14 +1502,15 @@ void Traffic::prepare(SignAtlas& atlas) {
                                                      {ASS, true, -1, 45.5, "5"}, {ASDC, true, 51, 54, "4b"}, {ASA, true, 61, 62, "4"}, {UT, true, 81, 84, "19"},
                                                      {UV, false, -1, -1}})},  // 27
         // SPR 4000 Uitgeest - Breukelen - (Woerden - Rotterdam): kopmaken in Uitgeest (spoor 1b)
-        {"4000", "Uitgeest", 4, 0, BKW, UITG, akFill({{BKN, true, -1, 11.5, "2"}, {AC, true, -1, 20.5, "2"}, {AHD, true, -1, 23.5, "2"}, {ABA, true, -1, 25.5, "3"},
+        {"4000", "Uitgeest", 4, 0, GDR, UITG, later(akFill({{GD, true, -11.5, -10.5, "3"}, {GDG, true, -1, -7.5, "1"}, {WD, true, 1.5, 3.5, "6"}, {BKN, true, -1, 11.5, "2"}, {AC, true, -1, 20.5, "2"}, {AHD, true, -1, 23.5, "2"}, {ABA, true, -1, 25.5, "3"},
                                                       {DVD, true, -1, 28.5, "5"}, {ASA, true, -1, 32.5, "1"}, {ASM, true, -1, 35.5, "8"}, {ASDC, true, 41, 43, "5a"},
                                                       {ASS, true, -1, 48.5, "3"}, {ZD, true, -1, 55.5, "2"}, {KZD, true, -1, 58.5, "1"}, {ZZS, true, -1, 60.5, "1"},
-                                                      {WM, true, 63, 64, "2"}, {KMA, true, -1, 67.5, "1"}, {UTG, true, 72, -1, "1b"}})},  // 28
-        {"4000", "Rotterdam Centraal", 4, 0, UITG, BKW, akFill({{UTG, true, -1, 18, "1b"}, {KMA, true, -1, 22.5, "2"}, {WM, true, -1, 26.5, "3"}, {ZZS, true, -1, 29.5, "2"},
+                                                      {WM, true, 63, 64, "2"}, {KMA, true, -1, 67.5, "1"}, {UTG, true, 72, -1, "1b"}}), 60)},  // 28
+        {"4000", "Rotterdam Centraal", 4, 0, UITG, GDR, akFill({{UTG, true, -1, 18, "1b"}, {KMA, true, -1, 22.5, "2"}, {WM, true, -1, 26.5, "3"}, {ZZS, true, -1, 29.5, "2"},
                                                                 {KZD, true, -1, 32.5, "2"}, {ZD, true, -1, 35.5, "5"}, {ASS, true, -1, 41.5, "6"}, {ASDC, true, 47, 49, "8b"},
                                                                 {ASM, true, -1, 54.5, "9"}, {ASA, true, -1, 58.5, "4"}, {DVD, true, -1, 61.5, "8"}, {ABA, true, -1, 64.5, "6"},
-                                                                {AHD, true, -1, 66.5, "5"}, {AC, true, -1, 70.5, "3"}, {BKN, true, -1, 78.5, "3"}}), 28, -60},  // 29
+                                                                {AHD, true, -1, 66.5, "5"}, {AC, true, -1, 70.5, "3"}, {BKN, true, -1, 78.5, "3"},
+                                                                {WD, true, 86.5, 88.5, "2"}, {GDG, true, -1, 97.5, "3"}, {GD, true, 100.5, 101.5, "8"}}), 28, -120},  // 29
         // (SPR 7400 Uitgeest - Utrecht - Driebergen rijdt volgens de GTFS overdag niet; met zijn middagtijden haalt de IC 3900
         //  hem tussen Bijlmer ArenA en Duivendrecht in, waar maar twee sporen liggen)
         // SPR 7300 Breukelen - Utrecht - Rhenen (van/naar Bunnik); in Breukelen naar het opstelspoor (aankomst 2, vertrek 3)
@@ -1736,6 +1755,17 @@ void Traffic::prepare(SignAtlas& atlas) {
         {"37400", "Groningen", 7, 0, LEEUWARDEN, GRONINGEN, {{"Leeuwarden", true, -1, 20, "8"}, {"Leeuwarden Camminghaburen", true, -1, 23, "1"},
             {"Hurdegaryp", true, -1, 29, "1"}, {"Feanw\xE2lden", true, 33, 34, "2"}, {"De Westereen", true, -1, 37, "2"}, {"Buitenpost", true, 43, 44, "1"},
             {"Grijpskerk", true, -1, 51, "2"}, {"Zuidhorn", true, -1, 57, "1"}, {"Groningen", true, 66, -1, "2"}}, 106, -30},  // 109
+        // ---- Utrecht - Gouda (GTFS december 2026) ----
+        // IC 500/600/1700 uit Den Haag (de mist in voorbij Gouda) komen via Woerden aan de noordkant van Utrecht binnen
+        // (500/600 op 12, 1700 op 11) en keren daar: de rit verder naar Groningen/Leeuwarden/Enschede is gekoppeld (15, 16, 21)
+        {"500", "Groningen", 5, 0, GDH, UTC, {{GD, true, 57, 59, "5"}, {GDG, false, -1, -1, "2"}, {WD, false, -1, -1, "5"}, {UT, true, 77, -1, "12"}}, -1, 0, 1},  // 110
+        {"600", "Leeuwarden", 5, 0, GDH, UTC, {{GD, true, 57, 59, "5"}, {GDG, false, -1, -1, "2"}, {WD, false, -1, -1, "5"}, {UT, true, 77, -1, "12"}}, -1, 0, 2},  // 111
+        {"1700", "Enschede", 5, 0, GDH, UTC, {{GD, true, 43, 44, "3"}, {GDG, false, -1, -1, "2"}, {WD, false, -1, -1, "5"}, {UT, true, 62, -1, "11"}}},  // 112
+        // IC 2000 en 2800 Utrecht - Gouda - Rotterdam (VIRM; voorbij Gouda de mist in). Keren in Utrecht in 6 minuten (2000 en 2800 op 9, de 2800 van :30 tot :35 na de IC 1700 naar Den Haag; spoor 8 is vanaf Woerden onbereikbaar; op 11/12 stak de kerende trein over de wissel waar de IC 1700 naar Amersfoort langs moet)
+        {"2000", "Rotterdam Centraal", 1, 0, UTC, GDR, {{UT, true, -1, 18, "9"}, {WD, false, -1, -1, "1"}, {GDG, false, -1, -1, "4"}, {GD, true, 36, 37, "8"}}, 114, -30},  // 113
+        {"2000", "Utrecht Centraal", 1, 0, GDR, UTC, {{GD, true, 23, 24, "3"}, {GDG, false, -1, -1, "2"}, {WD, false, -1, -1, "5"}, {UT, true, 42, -1, "9"}}},  // 114
+        {"2800", "Rotterdam Centraal", 1, 0, UTC, GDR, {{UT, true, -1, 35, "9"}, {WD, false, -1, -1, "1"}, {GDG, false, -1, -1, "4"}, {GD, true, 53, 54, "8"}}, 116, 0},  // 115
+        {"2800", "Utrecht Centraal", 1, 0, GDR, UTC, {{GD, true, 8, 9, "3"}, {GDG, false, -1, -1, "2"}, {WD, false, -1, -1, "5"}, {UT, true, 30, -1, "9"}}},  // 116
     };
     for (size_t k = 0; k < defs.size(); k++)  // controle op de vaste indexen hierboven (linkFrom)
         if (std::string(defs[k].number) == "8500" && (int)k != (defs[k].exit == KPN ? 34 : 35)) printf("LET OP: SPR 8500 staat op index %zu\n", k);
@@ -1756,6 +1786,7 @@ void Traffic::prepare(SignAtlas& atlas) {
                           "Leeuwarden Camminghaburen", "Dalfsen", "Ommen", "Mari\xEBnberg", "Hardenberg", "Gramsbergen", "Coevorden", "Dalen",
                           "Nieuw Amsterdam", "Emmen Zuid", "Emmen"}) nameIndex(n);
     for (const char* n : LINE_AK) nameIndex(n);
+    for (const char* n : {ULR, UTT, VTN, WD, GDG, GD, BDG, APN}) nameIndex(n);
     for (const char* n : {OW, TB, TBUS, TBR, GZ, BD, RTD, BLK, RTZ, LMB, BRD, ZWD, DDRS, SDM, DTC, DT, RSW, MW, GVH, GVC, LAA, MH, VST, DVK, LDC, SSH, NVP,
                           HFD, SHL, ASZD}) nameIndex(n);
     for (const Def& d : defs) nameIndex(d.dest);
@@ -1820,6 +1851,8 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
                          case ARNW: return 65; case ZUTPHEN: return 66; case WRD: return 67; case ALMELO: return 68; case ENSCHEDE: return 69;
                          // Noord: "noord" = van Zwolle/Lelystad/Utrecht af (Groningen - Leeuwarden: richting Leeuwarden)
                          case GRONINGEN: return 80; case LEEUWARDEN: return 81; case EMMEN: return 82;
+                         // Gouda/Alphen: "noord" = van Utrecht af
+                         case GDH: return 90; case GDR: return 91; case ALPHEN: return 92;
                          default: return -1; }  // Kamperlijn: "noord" = richting Kampen
         };
         if (akEnd(d.origin) || akEnd(d.exit)) p->north = akOrder(d.exit) > akOrder(d.origin);
@@ -1895,7 +1928,14 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
                 const Pattern& Bp = *patterns_[b];
                 // "noord" verschilt per lijn: bij Oost/Zeeland-series (die andere lijnen kruisen) alleen de echte rijrichting
                 if (A.north == Bp.north && !ozEnd(A.def.origin) && !ozEnd(A.def.exit) && !ozEnd(Bp.def.origin) && !ozEnd(Bp.def.exit)) continue;
-                if (A.def.linkFrom == (int)b || Bp.def.linkFrom == (int)a) continue;  // kopmaken: hetzelfde spoor is juist de bedoeling
+                // kopmaken: bij het keerpunt is hetzelfde spoor juist de bedoeling; verderop niet (8800: enkelspoor Woerden - Alphen,
+                // daar moeten de twee richtingen elkaar in Bodegraven kruisen, anders lopen ze vast)
+                const bool aFromB = A.def.linkFrom == (int)b, bFromA = Bp.def.linkFrom == (int)a;
+                const float TURN = 1200.0f;
+                auto nearTurn = [&](const Pattern& P, int k, bool atStart, bool atEnd) {
+                    float d = k * SAMPLE, len = P.samples.size() * SAMPLE;
+                    return (atStart && d < TURN) || (atEnd && len - d < TURN);
+                };
                 float shared = 0, from = -1;
                 std::vector<int> hitA, hitB;
                 for (size_t k = 0; k + 1 < A.samples.size(); k += 5) {
@@ -1911,7 +1951,12 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
                                 const Vec3& q = Bp.samples[e.second];
                                 if (std::hypot(q.x - s.x, q.z - s.z) > 1.5f) continue;
                                 Vec3 db = Bp.samples[e.second + 1] - q;
-                                if (da.x * db.x + da.z * db.z < 0) { hit = true; hitB.push_back(e.second); break; }
+                                if (da.x * db.x + da.z * db.z < 0) {
+                                    if ((aFromB || bFromA) && (nearTurn(A, (int)k, aFromB, bFromA) || nearTurn(Bp, e.second, bFromA, aFromB))) continue;
+                                    hit = true;
+                                    hitB.push_back(e.second);
+                                    break;
+                                }
                             }
                         }
                     if (hit) { shared += 5 * SAMPLE; if (from < 0) from = k * SAMPLE; hitA.push_back((int)k); }
@@ -2053,7 +2098,22 @@ bool Traffic::spawn(const Service& s, const Collision& col) {
     int i0 = std::max(0, (int)(t->rear() / SAMPLE) - 1);
     int i1 = std::min((int)pat->samples.size() - 1, (int)((t->front() + (s.startAtStop ? 4 : 120)) / SAMPLE));
     for (int k = i0; k <= i1; k++)
-        if (conflict(pat->samples[k], nullptr)) { delete t; return false; }
+        if (conflict(pat->samples[k], nullptr)) {
+            static const bool diagS = getenv("OV_SPAWNDIAG") != nullptr;  // test: wie houdt een nieuwe trein bij het begin tegen
+            if (diagS && std::fmod(clock_ - s.entry, 60.0) < 0.5 && clock_ - s.entry > 30)
+                for (const Run& o : runs_)
+                    for (int q = o.i0; q <= o.i1 && q < (int)o.pat->samples.size(); q++) {
+                        const Vec3& a = o.pat->samples[q];
+                        const Vec3& b = pat->samples[k];
+                        if ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z) < CLEAR * CLEAR && std::fabs(a.y - b.y) < 5.0f) {
+                            printf("SPAWNWACHT %s naar %s %.0f s door %s bij RD %.0f,%.0f\n", s.number.c_str(), s.dest.c_str(), clock_ - s.entry,
+                                   o.train->label().c_str(), b.x + 161420.0, 383770.0 - b.z);
+                            q = 1 << 30;
+                        }
+                    }
+            delete t;
+            return false;
+        }
     r.i1 = i1;
     reserve(r);
     runs_.push_back(r);
@@ -2128,6 +2188,27 @@ void Traffic::step(float dt, const Collision& col) {
             r.i1 = k - 1;
         }
         float authority = r.i1 >= last ? 1e9f : r.i1 * SAMPLE - 12.0f;
+        {
+            static const bool diagS = getenv("OV_SPAWNDIAG") != nullptr;  // test: waarop wacht een trein voor een sein
+            if (diagS && t->waitingForSignal() && std::fmod(clock_, 60.0) < dt && r.i1 + 1 <= last) {
+                const Vec3& b = s[r.i1 + 1];
+                std::string who = waiting ? "(wacht op tegenrichting-stuk)" : "?";
+                for (const Run& o : runs_) {
+                    if (&o == &r) continue;
+                    for (int q = o.i0; q <= o.i1 && q < (int)o.pat->samples.size(); q++) {
+                        const Vec3& a = o.pat->samples[q];
+                        if ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z) < CLEAR * CLEAR && std::fabs(a.y - b.y) < 5.0f) { who = o.train->label(); break; }
+                    }
+                }
+                printf("SEINWACHT %s om %.0f door %s bij RD %.0f,%.0f\n", t->label().c_str(), clock_, who.c_str(), b.x + 161420.0, 383770.0 - b.z);
+            }
+        }
+        {
+            static const char* tr = getenv("OV_TRACE");  // test: verloop van een rit volgen ("6900 naar Tiel")
+            if (tr && t->label().find(tr) != std::string::npos && std::fmod(clock_, 10.0) < dt)
+                printf("TRACE %s #%d om %.0f d=%.0f v=%.1f %s halte=%d laat=%.0f auth=%.0f wacht=%d\n", t->label().c_str(), t->service().id, clock_, t->front(), t->speed(),
+                       t->stopped() ? "STAAT" : "rijdt", t->lastStopIndex(), t->maxDelay(), authority - t->front(), (int)t->waitingForSignal());
+        }
         const Service* before = &t->service();
         t->update(dt, clock_, authority, col);
         if (&t->service() != before) {
@@ -2434,7 +2515,7 @@ std::string Traffic::trainsInfo() const {
 // de perrons, de sporen in de stations en de serietabel; TIMETABLE_VERSION ophogen als de routeberekening zelf verandert.
 namespace {
 const uint32_t TT_MAGIC = 0x3154544F;  // "OTT1"
-const uint32_t TIMETABLE_VERSION = 8;  // 8: Noord (Groningen, Leeuwarden, Emmen; Arriva/blauwnet GTW); 7: Oost/Zeeland (IC 3600, Keolis Zwolle - Enschede);  6: Limburg (Venlo, Nijmegen, Roermond, Heerlen, Herzogenrath); 5: Eindhoven - Den Haag, Rotterdam, Schiphol; 2: DDZ (materieel 6) op de IC 3000; 3: SPR 8500 Zwolle - Kampen; 4: Hanzelijn (SPR 9000, IC 700/800)
+const uint32_t TIMETABLE_VERSION = 10;  // 10: gekoppelde ritten (kopmaken) delen enkelspoor buiten het keerpunt alles-of-niets (8800 kruist in Bodegraven); 9: Utrecht - Gouda, Woerden - Alphen a/d Rijn (IC 2000/2800, 6900/8800/4000 verder); 8: Noord (Groningen, Leeuwarden, Emmen; Arriva/blauwnet GTW); 7: Oost/Zeeland (IC 3600, Keolis Zwolle - Enschede);  6: Limburg (Venlo, Nijmegen, Roermond, Heerlen, Herzogenrath); 5: Eindhoven - Den Haag, Rotterdam, Schiphol; 2: DDZ (materieel 6) op de IC 3000; 3: SPR 8500 Zwolle - Kampen; 4: Hanzelijn (SPR 9000, IC 700/800)
 struct Hasher {
     uint64_t h = 1469598103934665603ull;
     void bytes(const void* p, size_t n) {
