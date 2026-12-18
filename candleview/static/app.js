@@ -28,7 +28,7 @@ const S = {
   info: null, iv: '1h', bars: [], more: true, loadingOlder: false, token: 0,
   settings: {}, watch: [], quotes: {},
   drawings: [], sel: null, tool: 'cursor', draft: null, drag: null, hover: null,
-  magnet: false, hide: false, history: [], inds: { vol: true, ema21: true, ema50: true, ema200: false, sma20: false },
+  magnet: false, hide: false, autoIv: true, history: [], inds: { vol: true, ema21: true, ema50: true, ema200: false, sma20: false },
 };
 
 // ------------------------------------------------------------------ helpers
@@ -109,7 +109,7 @@ const chart = LWC.createChart(chartEl, {
   },
   rightPriceScale: { borderColor: '#1f2633', scaleMargins: { top: 0.1, bottom: 0.2 } },
   timeScale: { borderColor: '#1f2633', timeVisible: true, secondsVisible: false, rightOffset: 12, barSpacing: 8,
-    minBarSpacing: 0.4, tickMarkFormatter: tickFmt },
+    minBarSpacing: 0.15, tickMarkFormatter: tickFmt },
   localization: { locale: 'nl-NL', timeFormatter: fmtTime },
   kineticScroll: { mouse: false, touch: true },
 });
@@ -377,7 +377,9 @@ async function loadSymbol(id, iv, opts = {}) {
   S.loadingOlder = false;
   setAllData();
   chart.priceScale('right').applyOptions({ autoScale: true });
-  if (changedSym || !opts.keepView) chart.timeScale().scrollToRealTime();
+  if (opts.range && S.bars.length) await applyTimeRange(token, opts.range[0], opts.range[1]);
+  else if (changedSym || !opts.keepView) chart.timeScale().scrollToRealTime();
+  if (token !== S.token) return;
   showMsg(S.bars.length ? '' : 'Geen data voor dit interval');
   if (res && res.cached) toast('Bron onbereikbaar: candles uit de eigen cache', true);
   renderDrawBar();
@@ -415,8 +417,9 @@ async function prefetch(id, token) {
   void token;
 }
 
-async function loadOlder() {
-  if (S.loadingOlder || !S.more || !S.bars.length || !S.info) return;
+async function loadOlder(force) {
+  if (S.loadingOlder) { if (!force) return; while (S.loadingOlder) await new Promise(r => setTimeout(r, 50)); }
+  if (!S.more || !S.bars.length || !S.info) return;
   S.loadingOlder = true;
   const token = S.token, first = S.bars[0].time;
   try {
@@ -428,8 +431,43 @@ async function loadOlder() {
   } catch (e) { toast(`Oudere candles: ${e.message}`, true); S.more = false; }
   finally { if (token === S.token) S.loadingOlder = false; }
 }
+// Auto-interval: bij uitzoomen naar een groter interval, bij inzoomen terug. Het zichtbare tijdvak blijft gelijk.
+const AUTO_CHAIN = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '12h', '1d', '3d', '1w', '1M'];
+const AUTO_OUT = 2.5, AUTO_IN = 22; // px per candle (verschil > grootste stap 5x, dus geen heen-en-weer)
+let autoBusy = false, autoCool = 0;
+function timeAtLogical(l) {
+  const b = S.bars, n = b.length, sec = ivSec();
+  if (l <= 0) return b[0].time + l * sec;
+  if (l >= n - 1) return b[n - 1].time + (l - n + 1) * sec;
+  const i = Math.floor(l); return b[i].time + (l - i) * (b[i + 1].time - b[i].time);
+}
+function checkAutoIv(r) {
+  if (!S.autoIv || autoBusy || !S.info || S.bars.length < 2 || Date.now() < autoCool || !r) return;
+  const span = r.to - r.from; if (span <= 0) return;
+  const sp = chart.timeScale().width() / span;
+  const chain = AUTO_CHAIN.filter(iv => S.info.intervals.includes(iv));
+  const i = chain.indexOf(S.iv); if (i < 0) return;
+  const target = sp < AUTO_OUT && i < chain.length - 1 ? chain[i + 1] : sp > AUTO_IN && i > 0 ? chain[i - 1] : null;
+  if (!target) return;
+  autoBusy = true;
+  const range = [timeAtLogical(r.from), timeAtLogical(r.to)];
+  loadSymbol(S.info.id, target, { keepView: true, range }).finally(() => { autoBusy = false; autoCool = Date.now() + 300; });
+}
+async function applyTimeRange(token, tFrom, tTo) {
+  for (let i = 0; i < 6 && S.bars.length && S.bars[0].time > tFrom && S.more; i++) {
+    await loadOlder(true);
+    if (token !== S.token) return;
+  }
+  let from = timeToLogical(tFrom), to = timeToLogical(tTo);
+  if (from == null || to == null || to <= from) return;
+  const maxTo = S.bars.length - 1 + 12; // niet verder dan een stukje 'toekomst'
+  if (to > maxTo) { from -= to - maxTo; to = maxTo; }
+  chart.timeScale().setVisibleLogicalRange({ from, to });
+}
+
 chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
   needDraw = true;
+  checkAutoIv(r);
   if (r && r.from < 80) loadOlder();
 });
 
@@ -441,6 +479,10 @@ function renderHeader() {
   const info = S.info;
   $('#symDisplay').textContent = info ? info.display : '…';
   const wrap = $('#intervals'); wrap.innerHTML = '';
+  const auto = document.createElement('button');
+  auto.className = 'auto' + (S.autoIv ? ' on' : ''); auto.dataset.auto = '1'; auto.textContent = 'Auto';
+  auto.title = 'Auto-interval: bij uit-/inzoomen automatisch naar een groter/kleiner interval';
+  wrap.appendChild(auto);
   for (const iv of FAV_IV) {
     const b = document.createElement('button');
     b.textContent = ivLabel(iv); b.dataset.iv = iv;
@@ -467,6 +509,7 @@ function renderHeader() {
 }
 $('#intervals').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.auto) { S.autoIv = !S.autoIv; b.classList.toggle('on', S.autoIv); saveSettings({ autoIv: S.autoIv }); toast(S.autoIv ? 'Auto-interval aan: zoom uit voor grotere candles' : 'Auto-interval uit'); return; }
   if (b.dataset.iv) { closeMenus(); if (b.dataset.iv !== S.iv && S.info) loadSymbol(S.info.id, b.dataset.iv, { keepView: true }); return; }
   const dd = b.closest('.dropdown'); if (dd) { const open = !dd.classList.contains('open'); closeMenus(); dd.classList.toggle('open', open); e.stopPropagation(); }
 });
@@ -888,8 +931,67 @@ function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >
 
 function pts(g, d) { return d.p.map(pt => ({ x: xOfTime(g, pt.t), y: yOf(pt.p) })); }
 
+function posCalc(d) {
+  const e = d.p[0].p, long = d.type === 'long';
+  const riskAmt = (d.acct || 1000) * (d.risk || 1) / 100;
+  const stopDist = Math.abs(e - d.sl), tpDist = Math.abs(d.tp - e);
+  const qty = stopDist > 0 ? riskAmt / stopDist : 0;
+  const notional = qty * e;
+  return { e, long, riskAmt, qty, notional, lev: notional / (d.acct || 1000), rr: stopDist ? tpDist / stopDist : 0,
+    tpPct: (d.tp - e) / e * 100, slPct: (d.sl - e) / e * 100, reward: qty * tpDist };
+}
+function fmtQty(q) { return fmt(q, q >= 100 ? 2 : q >= 1 ? 4 : 6); }
+function baseUnit() { return S.info ? (S.info.source === 'okx' ? S.info.display.split('/')[0] : S.info.symbol) : ''; }
+function quoteUnit() { return S.info ? (S.info.currency || '') : ''; }
+
+function drawPosition(g, d, selected, hovered) {
+  const c = posCalc(d);
+  const x1 = xOfTime(g, d.p[0].t), x2 = xOfTime(g, d.p[1].t);
+  const yE = yOf(c.e), yT = yOf(d.tp), yS = yOf(d.sl);
+  if ([x1, x2, yE, yT, yS].some(v => v == null)) return;
+  const xl = Math.min(x1, x2), w = Math.abs(x2 - x1);
+  ctx.fillStyle = 'rgba(46,189,133,0.16)'; ctx.fillRect(xl, Math.min(yE, yT), w, Math.abs(yT - yE));
+  ctx.fillStyle = 'rgba(246,70,93,0.16)'; ctx.fillRect(xl, Math.min(yE, yS), w, Math.abs(yS - yE));
+  // open P&L: vanaf de entry tot de huidige prijs, zolang de positie 'loopt'
+  const n = S.bars.length, last = n ? S.bars[n - 1] : null;
+  let pnl = null, outcome = null;
+  if (last && last.time >= d.p[0].t) {
+    // welk niveau wordt na de entry het eerst geraakt? (zelfde candle: stop eerst, voorzichtig)
+    let cur = last.close, tHit = last.time;
+    const iStart = Math.max(0, findBar(d.p[0].t) + 1);
+    for (let i = iStart; i < n && S.bars[i].time <= d.p[1].t; i++) {
+      const b = S.bars[i];
+      const slHit = c.long ? b.low <= d.sl : b.high >= d.sl, tpHit = c.long ? b.high >= d.tp : b.low <= d.tp;
+      if (slHit) { outcome = 'stop'; cur = d.sl; tHit = b.time; break; }
+      if (tpHit) { outcome = 'doel'; cur = d.tp; tHit = b.time; break; }
+    }
+    const yC = yOf(cur);
+    const xNow = Math.min(Math.max(xOfTime(g, tHit), xl), xl + w);
+    const win = c.long ? cur >= c.e : cur <= c.e;
+    ctx.fillStyle = win ? 'rgba(46,189,133,0.28)' : 'rgba(246,70,93,0.28)';
+    ctx.fillRect(xl, Math.min(yE, yC), xNow - xl, Math.abs(yC - yE));
+    pnl = (c.long ? cur - c.e : c.e - cur) * c.qty;
+  }
+  lineStyle(selected || hovered ? '#c9d1de' : '#8a93a6', 1.2); seg(xl, yE, xl + w, yE);
+  lineStyle('rgba(46,189,133,0.9)', 1); seg(xl, yT, xl + w, yT);
+  lineStyle('rgba(246,70,93,0.9)', 1); seg(xl, yS, xl + w, yS);
+  const xm = xl + w / 2, show = selected || hovered;
+  const up = (y1, y2) => y1 < y2;
+  if (show) {
+    const tpY = up(yT, yE) ? yT - 13 : yT + 13, slY = up(yS, yE) ? yS - 13 : yS + 13;
+    label(`Doel ${fmtP(d.tp)} (${fmtPct(c.tpPct)}) · +${fmt(c.reward, 2)} ${quoteUnit()}`, xm, tpY, '#fff', 'center', 'rgba(32,140,98,0.95)');
+    label(`Stop ${fmtP(d.sl)} (${fmtPct(c.slPct)}) · -${fmt(c.riskAmt, 2)} ${quoteUnit()}`, xm, slY, '#fff', 'center', 'rgba(196,52,72,0.95)');
+  }
+  let mid = `${c.long ? 'Long' : 'Short'} · R:R ${fmt(c.rr, 2)}`;
+  if (show) mid += ` · ${fmtQty(c.qty)} ${baseUnit()} · ${fmt(c.notional, 0)} ${quoteUnit()} (${fmt(c.lev, 1)}x)`;
+  if (pnl != null) mid += ` · ${outcome === 'doel' ? 'Doel geraakt ' : outcome === 'stop' ? 'Stop geraakt ' : 'P&L '}${pnl >= 0 ? '+' : ''}${fmt(pnl, 2)} (${fmt(pnl / c.riskAmt, 2)}R)`;
+  label(mid, xm, yE, '#e6e9ef', 'center', 'rgba(42,50,66,0.95)');
+  if (selected) { handle(xl, yE); handle(xl, yT); handle(xl, yS); handle(xl + w, yE); }
+}
+
 function drawOne(g, d, selected, hovered) {
   const c = d.color || ACCENT;
+  if (d.type === 'long' || d.type === 'short') return drawPosition(g, d, selected, hovered);
   const P = pts(g, d);
   const lw = hovered || selected ? 2 : 1.5;
   if (d.type === 'trend') {
@@ -949,6 +1051,10 @@ function distSeg(px, py, x1, y1, x2, y2) {
 function handlesOf(g, d) {
   const P = pts(g, d);
   if (d.type === 'hline') return [];
+  if (d.type === 'long' || d.type === 'short') {
+    const x1 = Math.min(P[0].x, P[1].x), x2 = Math.max(P[0].x, P[1].x), yE = yOf(d.p[0].p);
+    return [{ x: x1, y: yE, k: 'entry' }, { x: x1, y: yOf(d.tp), k: 'tp' }, { x: x1, y: yOf(d.sl), k: 'sl' }, { x: x2, y: yE, k: 'end' }];
+  }
   if (d.type === 'rect') return [{ ...P[0], k: 0 }, { ...P[1], k: 1 }, { x: P[0].x, y: P[1].y, k: 'a' }, { x: P[1].x, y: P[0].y, k: 'b' }];
   return P.map((p, k) => ({ ...p, k }));
 }
@@ -965,6 +1071,10 @@ function hit(x, y) {
       let bx = P[1].x, by = P[1].y;
       if (d.extend && P[0].x !== P[1].x) { const k = (P[1].y - P[0].y) / (P[1].x - P[0].x); bx = P[1].x > P[0].x ? g.w : 0; by = P[0].y + k * (bx - P[0].x); }
       hitIt = distSeg(x, y, P[0].x, P[0].y, bx, by) < 6;
+    } else if (d.type === 'long' || d.type === 'short') {
+      const x1 = Math.min(P[0].x, P[1].x), x2 = Math.max(P[0].x, P[1].x);
+      const ys = [yOf(d.tp), yOf(d.sl)];
+      hitIt = x >= x1 - 4 && x <= x2 + 4 && y >= Math.min(...ys) - 4 && y <= Math.max(...ys) + 4;
     } else if (d.type === 'hline') hitIt = Math.abs(y - P[0].y) < 6;
     else if (d.type === 'ray') hitIt = Math.abs(y - P[0].y) < 6 && x >= P[0].x - 6;
     else if (d.type === 'rect') {
@@ -1017,6 +1127,17 @@ chartEl.addEventListener('pointerdown', e => {
     block(e); swallow = true;
     if (S.measure && tool === 'measure') { S.measure = null; }
     const pt = pointAt(p.x, p.y); if (!pt) return;
+    if (tool === 'long' || tool === 'short') {
+      snapshot();
+      const g = geom();
+      const span = Math.abs(priceAt(0) - priceAt(g.h)) || pt.p * 0.02;
+      const dist = span * 0.06, sgn = tool === 'long' ? 1 : -1;
+      const l0 = Math.round((p.x - g.x0) / g.sp);
+      const d = { id: uid(), type: tool, p: [pt, { t: logicalToTime(l0 + Math.max(12, Math.round(120 / g.sp))), p: pt.p }],
+        tp: pt.p + sgn * 2 * dist, sl: pt.p - sgn * dist,
+        acct: S.settings.posAcct || 1000, risk: S.settings.posRisk || 1 };
+      S.drawings.push(d); S.sel = d.id; setTool('cursor'); changed(); return;
+    }
     if (tool === 'hline' || tool === 'ray') {
       snapshot();
       const d = { id: uid(), type: tool, p: [pt], color: ACCENT };
@@ -1033,7 +1154,7 @@ chartEl.addEventListener('pointerdown', e => {
     S.sel = h.d.id; snapshot();
     const g = geom();
     S.drag = { kind: h.handle == null ? 'move' : 'handle', d: h.d, handle: h.handle, start: p,
-      orig: h.d.p.map(pt => ({ l: timeToLogical(pt.t), p: pt.p })), g0: g, moved: false };
+      orig: h.d.p.map(pt => ({ l: timeToLogical(pt.t), p: pt.p })), origTp: h.d.tp, origSl: h.d.sl, g0: g, moved: false };
     needDraw = true; renderDrawBar();
   } else if (S.sel) { S.sel = null; needDraw = true; renderDrawBar(); }
   if (S.measureShown) { S.drawings = S.drawings.filter(d => d.type !== 'measure'); S.measureShown = false; needDraw = true; }
@@ -1055,10 +1176,21 @@ window.addEventListener('pointermove', e => {
     if (S.drag.kind === 'move') {
       const dl = Math.round((p.x - S.drag.start.x) / g.sp), dp = pr - pr0;
       d.p = S.drag.orig.map(o => ({ t: logicalToTime(Math.round(o.l) + dl), p: o.p + dp }));
+      if (S.drag.origTp != null) { d.tp = S.drag.origTp + dp; d.sl = S.drag.origSl + dp; }
     } else {
       const pt = pointAt(p.x, p.y); if (!pt) return;
       const k = S.drag.handle;
-      if (d.type === 'hline') d.p[0] = { t: d.p[0].t, p: pt.p };
+      if (d.type === 'long' || d.type === 'short') {
+        if (k === 'entry') {
+          const lEnd = timeToLogical(d.p[1].t), lNew = Math.round(timeToLogical(pt.t));
+          d.p[0] = { t: pt.t, p: pt.p }; d.p[1] = { t: lNew >= lEnd ? logicalToTime(lNew + 1) : d.p[1].t, p: pt.p };
+        } else if (k === 'tp') d.tp = pt.p;
+        else if (k === 'sl') d.sl = pt.p;
+        else if (k === 'end') { if (timeToLogical(pt.t) > timeToLogical(d.p[0].t)) d.p[1] = { t: pt.t, p: d.p[0].p }; }
+        const e = d.p[0].p, eps = Math.abs(e) * 1e-5;
+        if (d.type === 'long') { d.tp = Math.max(d.tp, e + eps); d.sl = Math.min(d.sl, e - eps); }
+        else { d.tp = Math.min(d.tp, e - eps); d.sl = Math.max(d.sl, e + eps); }
+      } else if (d.type === 'hline') d.p[0] = { t: d.p[0].t, p: pt.p };
       else if (k === 'a') { d.p[0] = { t: pt.t, p: d.p[0].p }; d.p[1] = { t: d.p[1].t, p: pt.p }; }
       else if (k === 'b') { d.p[1] = { t: pt.t, p: d.p[1].p }; d.p[0] = { t: d.p[0].t, p: pt.p }; }
       else d.p[k] = pt;
@@ -1127,15 +1259,28 @@ function renderDrawBar() {
   const bar = $('#drawBar');
   const d = S.drawings.find(x => x.id === S.sel);
   if (!d || d.temp) { bar.classList.add('hidden'); return; }
-  const names = { trend: 'Trendlijn', hline: 'Horizontale lijn', ray: 'Straal', rect: 'Rechthoek', fib: 'Fibonacci' };
+  const names = { trend: 'Trendlijn', hline: 'Horizontale lijn', ray: 'Straal', rect: 'Rechthoek', fib: 'Fibonacci', long: 'Long-positie', short: 'Short-positie' };
   let html = `<span style="color:var(--muted);font-size:12px;padding:0 6px">${names[d.type] || ''}</span><span class="dsep"></span>`;
-  if (d.type !== 'fib') html += COLORS.map(c => `<span class="dot ${d.color === c ? 'active' : ''}" data-color="${c}" style="background:${c}"></span>`).join('') + '<span class="dsep"></span>';
+  if (d.type === 'long' || d.type === 'short') {
+    html += `<label class="dfield">Account<input type="number" min="1" step="any" data-f="acct" value="${d.acct || 1000}"><i>${escapeHtml(quoteUnit())}</i></label>` +
+      `<label class="dfield">Risico<input type="number" min="0.01" step="0.1" data-f="risk" value="${d.risk || 1}"><i>%</i></label>` +
+      `<span class="dsep"></span><button data-act="side" title="Long ⇄ short">⇅ ${d.type === 'long' ? 'Maak short' : 'Maak long'}</button>` +
+      `<button class="order" disabled title="Orders plaatsen via OKX komt later">Order plaatsen</button>`;
+  } else if (d.type !== 'fib') html += COLORS.map(c => `<span class="dot ${d.color === c ? 'active' : ''}" data-color="${c}" style="background:${c}"></span>`).join('') + '<span class="dsep"></span>';
   if (d.type === 'fib' || d.type === 'trend') html += `<button data-act="extend" class="${d.extend ? 'active' : ''}" title="Doortrekken naar rechts">Verleng →</button>`;
   if (d.type === 'fib') html += `<button data-act="flip" title="0 en 1 omwisselen">Omkeren ⇅</button>`;
   html += `<button data-act="del" class="del" title="Verwijderen (Del)"><svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg></button>`;
   bar.innerHTML = html; bar.classList.remove('hidden');
 }
 $('#drawBar').addEventListener('pointerdown', e => e.stopPropagation());
+$('#drawBar').addEventListener('change', e => {
+  const f = e.target.dataset.f; if (!f) return;
+  const d = S.drawings.find(x => x.id === S.sel); if (!d) return;
+  const v = parseFloat(e.target.value); if (!(v > 0)) return;
+  snapshot(); d[f] = v;
+  S.settings[f === 'acct' ? 'posAcct' : 'posRisk'] = v; saveSettings({ [f === 'acct' ? 'posAcct' : 'posRisk']: v });
+  changed();
+});
 $('#drawBar').addEventListener('click', e => {
   const d = S.drawings.find(x => x.id === S.sel); if (!d) return;
   const c = e.target.closest('[data-color]');
@@ -1144,6 +1289,10 @@ $('#drawBar').addEventListener('click', e => {
   if (a.dataset.act === 'del') deleteSelected();
   else if (a.dataset.act === 'extend') { snapshot(); d.extend = !d.extend; changed(); }
   else if (a.dataset.act === 'flip') { snapshot(); d.p = [d.p[1], d.p[0]]; changed(); }
+  else if (a.dataset.act === 'side') {
+    snapshot(); const e = d.p[0].p;
+    d.type = d.type === 'long' ? 'short' : 'long'; d.tp = 2 * e - d.tp; d.sl = 2 * e - d.sl; changed();
+  }
 });
 
 // ---------------------------------------------------------------- toetsenbord
@@ -1160,7 +1309,7 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { deleteSelected(); e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { undo(); e.preventDefault(); return; }
   if (e.altKey) {
-    const map = { f: 'fib', t: 'trend', h: 'hline', j: 'ray', r: 'rect', m: 'measure' };
+    const map = { f: 'fib', t: 'trend', h: 'hline', j: 'ray', r: 'rect', m: 'measure', l: 'long', s: 'short' };
     const t = map[e.key.toLowerCase()] || map[(e.code || '').replace('Key', '').toLowerCase()];
     if (t) { setTool(t); e.preventDefault(); }
     return;
@@ -1190,6 +1339,7 @@ function frame() {
 (async function init() {
   try { S.settings = await api('/api/settings'); } catch (_) { S.settings = {}; }
   if (S.settings.indicators) Object.assign(S.inds, S.settings.indicators);
+  if (S.settings.autoIv === false) S.autoIv = false;
   S.magnet = !!S.settings.magnet; $('[data-toggle="magnet"]').classList.toggle('active', S.magnet);
   if (S.settings.watchlistHidden) $('#app').classList.add('no-wl');
   renderIndMenu();

@@ -59,6 +59,8 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 }
 .intervals button:hover, .tb-btn:hover { background: var(--hover); color: var(--text); }
 .intervals button.active { color: var(--accent); background: var(--accent-soft); }
+.intervals button.auto { font-size: 11px; letter-spacing: .03em; border: 1px solid var(--line-2); height: 26px; margin-right: 4px; padding: 0 8px; }
+.intervals button.auto.on { color: var(--accent); border-color: rgba(240,180,41,.45); background: var(--accent-soft); }
 .intervals button:disabled { opacity: .3; cursor: default; background: none; }
 .tb-btn.icon { width: 34px; padding: 0; justify-content: center; }
 .sep { width: 1px; height: 22px; background: var(--line-2); margin: 0 6px; }
@@ -136,12 +138,19 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
   display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 10px;
   background: rgba(21,26,36,.95); border: 1px solid var(--line-2); box-shadow: 0 10px 30px rgba(0,0,0,.4);
 }
+.drawbar > * { white-space: nowrap; flex-shrink: 0; }
 .drawbar .dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
 .drawbar .dot.active { border-color: #fff; }
 .drawbar .dsep { width: 1px; height: 20px; background: var(--line-2); margin: 0 4px; }
 .drawbar button { height: 28px; padding: 0 9px; border-radius: 6px; color: var(--muted); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
 .drawbar button:hover { background: var(--hover); color: var(--text); }
 .drawbar button.active { color: var(--accent); background: var(--accent-soft); }
+.drawbar .dfield { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); padding: 0 4px; }
+.drawbar .dfield input { width: 74px; height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: 12px var(--mono); outline: none; }
+.drawbar .dfield input[data-f="risk"] { width: 52px; }
+.drawbar .dfield input:focus { border-color: var(--accent); }
+.drawbar .dfield i { font-style: normal; color: var(--dim); }
+.drawbar button.order { border: 1px dashed var(--line-2); opacity: .55; cursor: not-allowed; }
 .drawbar button.del:hover { color: var(--down); }
 .drawbar svg { width: 16px; height: 16px; }
 

@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=7">
 </head>
 <body>
 <div id="app">
@@ -49,6 +49,8 @@
     <button data-tool="ray" title="Horizontale straal (Alt+J)"><svg viewBox="0 0 24 24"><path d="M6 12h15.5"/><circle cx="6" cy="12" r="1.8"/></svg></button>
     <button data-tool="fib" title="Fibonacci retracement (Alt+F)"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 9.5h18M3 13.5h18M3 19h18" /><path d="M5 19 19 5" stroke-dasharray="2 2"/></svg></button>
     <button data-tool="rect" title="Rechthoek (Alt+R)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+    <button data-tool="long" title="Long-positie (Alt+L)"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="8" rx="1" stroke="#2ebd85"/><rect x="4" y="12" width="16" height="7" rx="1" stroke="#f6465d"/><path d="M8 9.5 11 6.5l2 2 3-3" stroke="#2ebd85"/></svg></button>
+    <button data-tool="short" title="Short-positie (Alt+S)"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="7" rx="1" stroke="#f6465d"/><rect x="4" y="12" width="16" height="8" rx="1" stroke="#2ebd85"/><path d="M8 14.5l3 3 2-2 3 3" stroke="#2ebd85"/></svg></button>
     <button data-tool="measure" title="Meten (Alt+M of Shift+klik)"><svg viewBox="0 0 24 24"><path d="M4 20 20 4"/><path d="m7 17 1.5 1.5M10 14l2 2M13 11l1.5 1.5M16 8l2 2"/></svg></button>
     <div class="tsep"></div>
     <button data-toggle="magnet" title="Magneet: plak aan open/hoog/laag/slot"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/><path d="M6 8h4M14 8h4"/></svg></button>
@@ -126,6 +128,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=4"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=7"></script>
 </body>
 </html>

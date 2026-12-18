@@ -12,4 +12,9 @@ Grafiek: [TradingView Lightweight Charts](https://github.com/tradingview/lightwe
 
 ## Sneltoetsen
 Typ een ticker om te zoeken · Alt+F fib · Alt+T trendlijn · Alt+H horizontale lijn · Alt+J straal · Alt+R rechthoek ·
-Alt+M of Shift+klik meten · Del verwijderen · Ctrl+Z ongedaan maken · +/- zoomen · End naar nu · Esc annuleren
+Alt+L long-positie · Alt+S short-positie · Alt+M of Shift+klik meten · Del verwijderen · Ctrl+Z ongedaan maken · +/- zoomen · End naar nu · Esc annuleren
+
+## Historie en zoomen
+- Crypto: OKX levert het recente deel; waar OKX ophoudt vult de server aan met Binance (vanaf 2017) en daarvoor Bitstamp (BTC/USD vanaf 2011). Volumes van verschillende beurzen zijn niet vergelijkbaar.
+- **Auto** (naast de intervallen): bij uitzoomen gaat de grafiek naar een groter interval (1m → 5m → 15m → 30m → 1h → 2h → 4h → 12h → 1D → 3D → 1W → 1M), bij inzoomen terug; het zichtbare tijdvak blijft gelijk.
+- Long/short-positie: tekentool met doel/stop, R:R, positiegrootte uit account × risico%, en of doel of stop het eerst geraakt is. Plaatst (nog) geen orders.

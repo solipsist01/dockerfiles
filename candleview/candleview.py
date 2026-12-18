@@ -397,6 +397,94 @@ def okx_quotes(insts):
     return out
 
 
+# ---------------------------------------------------------------- oudere crypto-historie
+# OKX heeft vaak maar een paar jaar. Daarvoor vullen we aan met Binance (vanaf 2017) en dan Bitstamp (BTC/USD vanaf 2011).
+
+BINANCE_API = os.environ.get("BINANCE_API", "https://api.binance.com").rstrip("/")
+BITSTAMP_API = os.environ.get("BITSTAMP_API", "https://www.bitstamp.net").rstrip("/")
+BITSTAMP_STEP = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400,
+                 "6h": 21600, "12h": 43200, "1d": 86400, "3d": 259200}
+USD_LIKE = ("USDT", "USDC", "USD", "FDUSD", "DAI")
+
+
+def _inst_parts(inst):
+    s_ = okx_instruments().get(inst) or {}
+    parts = inst.split("-")
+    return s_.get("base") or parts[0], s_.get("quote") or parts[1]
+
+
+def binance_history(inst, iv, before, limit):
+    base, quote = _inst_parts(inst)
+    candidates = [base + quote] + ([base + "USDT"] if quote in USD_LIKE and quote != "USDT" else [])
+    for sym in candidates:
+        try:
+            raw = http_json(f"{BINANCE_API}/api/v3/klines?" + urllib.parse.urlencode(
+                {"symbol": sym, "interval": iv, "endTime": int(before) * 1000 - 1, "limit": min(limit, 1000)}), 10, "Binance")
+        except SourceError:
+            continue
+        bars = [{"time": k[0] // 1000, "open": float(k[1]), "high": float(k[2]), "low": float(k[3]),
+                 "close": float(k[4]), "volume": float(k[5])} for k in raw]
+        if bars:
+            return bars, len(raw) >= min(limit, 1000)
+    return [], False
+
+
+def _bitstamp_fetch(pair, step, end, limit):
+    data = http_json(f"{BITSTAMP_API}/api/v2/ohlc/{pair}/?" + urllib.parse.urlencode(
+        {"step": step, "limit": min(limit, 1000), "end": int(end) - 1}), 10, "Bitstamp")
+    rows = ((data.get("data") or {}).get("ohlc")) or []
+    return [{"time": int(r["timestamp"]), "open": float(r["open"]), "high": float(r["high"]), "low": float(r["low"]),
+             "close": float(r["close"]), "volume": float(r["volume"])} for r in rows if int(r["timestamp"]) < end]
+
+
+def bitstamp_history(inst, iv, before, limit):
+    base, quote = _inst_parts(inst)
+    pair = (base + ("usd" if quote in USD_LIKE else quote)).lower()
+    try:
+        if iv in BITSTAMP_STEP:
+            bars = _bitstamp_fetch(pair, BITSTAMP_STEP[iv], before, limit)
+            return bars, len(bars) >= min(limit, 1000) - 1
+        if iv not in ("1w", "1M"):
+            return [], False
+        # week/maand: opbouwen uit dagcandles
+        days, end = [], before
+        need = limit * (7 if iv == "1w" else 31)
+        while len(days) < need:
+            chunk = _bitstamp_fetch(pair, 86400, end, 1000)
+            if not chunk:
+                break
+            days = chunk + days
+            end = chunk[0]["time"]
+            if len(chunk) < 999:
+                break
+    except SourceError:
+        return [], False
+    out = {}
+    for b in days:
+        d = datetime.fromtimestamp(b["time"], ZoneInfo("UTC"))
+        if iv == "1w":
+            key = int((d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0).timestamp())
+        else:
+            key = int(d.replace(day=1, hour=0, minute=0, second=0).timestamp())
+        o = out.get(key)
+        if o is None:
+            out[key] = dict(b, time=key)
+        else:
+            o["high"] = max(o["high"], b["high"]); o["low"] = min(o["low"], b["low"])
+            o["close"] = b["close"]; o["volume"] += b["volume"]
+    bars = [out[k] for k in sorted(out) if k < before]
+    return bars[-limit:], len(bars) > limit
+
+
+def crypto_history(inst, iv, before, limit):
+    """Candles van vóór 'before' uit Binance, en als die op is uit Bitstamp."""
+    bars, more = binance_history(inst, iv, before, limit)
+    if not more and len(bars) < limit:
+        older, more = bitstamp_history(inst, iv, bars[0]["time"] if bars else before, limit - len(bars))
+        bars = older + bars
+    return bars, more
+
+
 # Vooraf laden (met --preload erven de gunicorn-workers dit van de master).
 try:
     okx_instruments()
@@ -727,6 +815,15 @@ def klines_for(sid, iv, end, since, limit):
         bars, more, err = [], False, e
     if since:
         return {"bars": bars, "more": True}
+    if src == "OKX" and not err and not more and len(bars) < limit and iv != "1s":
+        before = bars[0]["time"] if bars else (end or int(time.time()) + 1)
+        try:
+            older, more = crypto_history(sym, iv, before, limit - len(bars))
+            if older:
+                cache_store(sid, iv, older)
+            bars = older + bars
+        except SourceError:
+            pass
     # Bron is aan het eind van haar geschiedenis (of plat): vul aan uit de eigen cache.
     if not more and len(bars) < limit:
         before = bars[0]["time"] if bars else (end or int(time.time()) + 1)
