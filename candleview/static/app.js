@@ -24,6 +24,7 @@ const INDICATORS = [
   { key: 'sma20', name: 'SMA 20', type: 'sma', len: 20, color: '#22b8e6' },
 ];
 
+const mouse = { x: -1, y: -1, in: false };
 const S = {
   info: null, iv: '1h', bars: [], more: true, loadingOlder: false, token: 0,
   settings: {}, watch: [], quotes: {},
@@ -112,6 +113,9 @@ const chart = LWC.createChart(chartEl, {
     minBarSpacing: 0.15, tickMarkFormatter: tickFmt },
   localization: { locale: 'nl-NL', timeFormatter: fmtTime },
   kineticScroll: { mouse: false, touch: true },
+  // muiswiel doen we zelf: altijd zoomen rond de candle onder de muis
+  handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
+  handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
 });
 const candles = chart.addSeries(LWC.CandlestickSeries, {
   upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
@@ -130,6 +134,8 @@ for (const ind of INDICATORS.filter(i => i.type)) {
 }
 let indValues = {};
 
+let dirtyFrom = -1;
+const ohlc = b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
 const volBar = b => ({ time: b.time, value: b.volume, color: b.close >= b.open ? 'rgba(46,189,133,0.32)' : 'rgba(246,70,93,0.32)' });
 
 function computeInd(ind) {
@@ -163,8 +169,15 @@ function indPoint(ind, i) {
 }
 
 function setAllData(keepRange) {
-  const range = keepRange ? chart.timeScale().getVisibleLogicalRange() : null;
-  candles.setData(S.bars);
+  const range = keepRange ? curRange() : null;
+  dirtyFrom = -1; // alles wordt hieronder opnieuw gezet; oude indexen kloppen niet meer na vooraan toevoegen
+  // LWC eist oplopende, unieke tijden; anders raakt de grafiek blijvend in de war.
+  for (let i = 1; i < S.bars.length; i++) if (S.bars[i].time <= S.bars[i - 1].time) {
+    console.warn('candles niet op volgorde, gesorteerd');
+    const m = new Map(); for (const b of S.bars) m.set(b.time, b);
+    S.bars = [...m.values()].sort((a, b) => a.time - b.time); break;
+  }
+  candles.setData(S.bars.map(ohlc)); // kopieën: de grafiek mag onze objecten niet aanpassen
   volume.setData(S.inds.vol ? S.bars.map(volBar) : []);
   for (const ind of INDICATORS.filter(i => i.type)) {
     const on = !!S.inds[ind.key];
@@ -174,14 +187,13 @@ function setAllData(keepRange) {
       lines[ind.key].setData(S.bars.map((b, i) => indValues[ind.key][i] == null ? { time: b.time } : { time: b.time, value: indValues[ind.key][i] }));
     } else { lines[ind.key].setData([]); delete indValues[ind.key]; }
   }
-  if (range && keepRange.shift) chart.timeScale().setVisibleLogicalRange({ from: range.from + keepRange.shift, to: range.to + keepRange.shift });
+  if (range && keepRange.shift != null) setRangeStable(range.from + keepRange.shift, range.to + keepRange.shift);
   renderLegend();
   needDraw = true;
 }
 
 // ---------------------------------------------------------------- live updates
 
-let dirtyFrom = -1;
 function applyBar(bar) {
   const n = S.bars.length;
   if (!n) return;
@@ -200,7 +212,7 @@ function flushLive() {
   try {
     for (let i = from; i < S.bars.length; i++) {
       const b = S.bars[i];
-      candles.update(b);
+      candles.update(ohlc(b));
       if (S.inds.vol) volume.update(volBar(b));
       for (const ind of INDICATORS.filter(x => x.type && S.inds[x.key])) lines[ind.key].update(indPoint(ind, i));
     }
@@ -223,7 +235,7 @@ function onTrade(price, qty, tSec) {
   }
 }
 
-const live = { socks: [], timer: null, retry: 0, key: '' };
+const live = { socks: [], timer: null, retry: 0, key: '', inst: null, channel: null };
 function setLiveState(cls, text) { const el = $('#liveState'); el.className = 'live ' + cls; $('span', el).textContent = text; }
 
 // OKX-websocket met abonnementen en ping (OKX sluit na 30 s stilte).
@@ -246,46 +258,76 @@ function okxSocket(path, args, onData, onOpen, onClose) {
 }
 function closeSock(ws) { if (!ws) return; ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (_) { /* al dicht */ } }
 
-function stopLive() {
+// Websockets blijven open zolang we op hetzelfde instrument zitten; bij een ander interval wisselen we alleen
+// het candle-abonnement (OKX staat maar een paar nieuwe verbindingen per seconde toe).
+function closeLiveSockets() { live.socks.forEach(closeSock); live.socks = []; live.inst = null; live.channel = null; }
+function stopLive(keepSockets) {
   live.key = '';
-  live.socks.forEach(closeSock); live.socks = [];
   clearTimeout(live.timer); live.timer = null;
+  if (!keepSockets) closeLiveSockets();
 }
 function startLive() {
-  stopLive();
+  stopLive(true);
   const info = S.info; if (!info) return;
   const key = `${info.id}|${S.iv}|${S.token}`;
   live.key = key;
   if (info.live === 'ws') connectWs(key, false);
-  else if (info.live === 'poll') pollLoop(key);
-  else setLiveState('', 'geen live');
+  else { closeLiveSockets(); if (info.live === 'poll') pollLoop(key); else setLiveState('', 'geen live'); }
 }
 function connectWs(key, catchUp) {
   const inst = S.info.instId, perp = inst.endsWith('-SWAP');
   const channel = 'candle' + S.info.barMap[S.iv];
+  const [cws, tws] = live.socks;
+  if (live.inst === inst && cws && tws && cws.readyState <= 1 && tws.readyState <= 1) {
+    if (live.channel !== channel) {
+      if (cws.readyState === 1) {
+        if (live.channel) cws.send(JSON.stringify({ op: 'unsubscribe', args: [{ channel: live.channel, instId: inst }] }));
+        cws.send(JSON.stringify({ op: 'subscribe', args: [{ channel, instId: inst }] }));
+      }
+      live.channel = channel; // bij een socket die nog verbindt abonneert onopen op live.channel
+    }
+    if (cws.readyState === 1 && tws.readyState === 1) setLiveState('on', 'live');
+    return;
+  }
+  closeLiveSockets();
+  live.inst = inst; live.channel = channel;
   setLiveState('wait', 'verbinden…');
-  let opened = 0, closed = false;
-  const opened2 = async () => {
-    if (live.key !== key || ++opened < 2) return;
+  let opened = 0, failed = false;
+  const onOpen = async () => {
+    if (++opened < 2 || live.inst !== inst) return;
     live.retry = 0; setLiveState('on', 'live');
-    if (catchUp) await catchUpBars(key);
+    if (catchUp && live.key) await catchUpBars(live.key);
   };
-  const reconnect = () => {
-    if (live.key !== key || closed) return;
-    closed = true;
-    live.socks.forEach(closeSock); live.socks = [];
+  const onClose = () => {
+    if (failed || live.inst !== inst) return;
+    failed = true;
+    closeLiveSockets();
     setLiveState('off', 'opnieuw verbinden…');
     live.retry = Math.min(live.retry + 1, 6);
-    live.timer = setTimeout(() => { if (live.key === key) connectWs(key, true); }, 1000 * live.retry);
+    const k = live.key;
+    live.timer = setTimeout(() => { if (live.key && live.key === k) connectWs(k, true); }, 1000 * live.retry);
   };
-  const candleWs = okxSocket('business', [{ channel, instId: inst }], (arg, data) => {
-    if (live.key !== key) return;
+  const mk = (path, firstArgs, onMsg) => {
+    const ws = new WebSocket(`${CV.wsBase}/ws/v5/${path}`);
+    let ping = null;
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ op: 'subscribe', args: firstArgs() }));
+      ping = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 20000);
+      onOpen();
+    };
+    ws.onmessage = ev => { if (ev.data === 'pong') return; const m = JSON.parse(ev.data); if (m.data && m.arg) onMsg(m.arg, m.data); };
+    ws.onclose = () => { clearInterval(ping); onClose(); };
+    ws.onerror = () => {};
+    return ws;
+  };
+  const candleWs = mk('business', () => [{ channel: live.channel, instId: inst }], (arg, data) => {
+    if (!live.key || arg.channel !== live.channel || arg.instId !== inst) return; // oud abonnement
     for (const r of data) applyBar({ time: Math.floor(+r[0] / 1000), open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +(perp ? r[6] : r[5]) });
-  }, opened2, reconnect);
-  const tradeWs = okxSocket('public', [{ channel: 'trades', instId: inst }], (arg, data) => {
-    if (live.key !== key) return;
+  });
+  const tradeWs = mk('public', () => [{ channel: 'trades', instId: inst }], (arg, data) => {
+    if (!live.key || arg.instId !== inst) return;
     for (const t of data) onTrade(+t.px, perp ? 0 : +t.sz, Math.floor(+t.ts / 1000));
-  }, opened2, reconnect);
+  });
   live.socks = [candleWs, tradeWs];
 }
 async function catchUpBars(key) {
@@ -341,7 +383,7 @@ async function getInfo(id) {
 async function loadSymbol(id, iv, opts = {}) {
   const token = ++S.token;
   rememberCurrent();
-  stopLive();
+  stopLive(true);
   let info;
   if (!infoCache.has(id)) showMsg('<span class="spinner"></span>Laden…');
   try { info = await getInfo(id); }
@@ -361,25 +403,41 @@ async function loadSymbol(id, iv, opts = {}) {
   const cached = barCache.get(id + '|' + iv);
   // vers genoeg om alleen bij te werken? (catch-up levert max ~300 candles)
   const fresh = cached && (Date.now() - cached.at) / 1000 < IV_SEC[iv] * 250;
-  let res = null;
+  let res = null, bars, more;
   if (cached) {
-    S.bars = cached.bars; S.more = cached.more;
+    bars = cached.bars; more = cached.more;
   } else {
-    showMsg('<span class="spinner"></span>Laden…');
+    if (!opts.anchor) showMsg('<span class="spinner"></span>Laden…');
     try { res = await api(`/api/klines?id=${encodeURIComponent(id)}&interval=${iv}&limit=1000`); }
     catch (e) {
       if (token !== S.token) return;
       S.bars = []; setAllData(); showMsg(`Kon data niet laden: ${escapeHtml(e.message)}`); return;
     }
     if (token !== S.token) return;
-    S.bars = res.bars; S.more = res.more;
+    bars = res.bars; more = res.more;
   }
-  S.loadingOlder = false;
+  // Bij auto-zoom: eerst de historie ophalen die links in beeld komt, dan pas in één keer tonen.
+  if (opts.anchor && bars.length) {
+    const leftT = opts.anchor.t - (opts.anchor.x / opts.anchor.sp) * IV_SEC[iv];
+    for (let i = 0; i < 6 && bars[0].time > leftT && more; i++) {
+      try {
+        const r = await api(`/api/klines?id=${encodeURIComponent(id)}&interval=${iv}&end=${bars[0].time}&limit=1000`);
+        if (token !== S.token) return;
+        const older = r.bars.filter(b => b.time < bars[0].time);
+        more = r.more && older.length > 0;
+        bars = older.concat(bars);
+      } catch (_) { break; }
+    }
+  }
+  S.bars = bars; S.more = more;
+  S.loadingOlder = true; // geen automatisch bijladen zolang we de view nog neerzetten
   setAllData();
   chart.priceScale('right').applyOptions({ autoScale: true });
-  if (opts.range && S.bars.length) await applyTimeRange(token, opts.range[0], opts.range[1]);
+  if (opts.anchor && S.bars.length) await applyAnchor(token, opts.anchor);
   else if (changedSym || !opts.keepView) chart.timeScale().scrollToRealTime();
   if (token !== S.token) return;
+  S.loadingOlder = false;
+  { const r = curRange(); if (r && r.from < 80) loadOlder(); }
   showMsg(S.bars.length ? '' : 'Geen data voor dit interval');
   if (res && res.cached) toast('Bron onbereikbaar: candles uit de eigen cache', true);
   renderDrawBar();
@@ -395,8 +453,13 @@ async function loadSymbol(id, iv, opts = {}) {
 async function refreshFull(token) {
   try {
     const r = await api(`/api/klines?id=${encodeURIComponent(S.info.id)}&interval=${S.iv}&limit=1000`);
-    if (token !== S.token) return;
-    S.bars = r.bars; S.more = r.more; setAllData();
+    if (token !== S.token || !r.bars.length) return;
+    // Samenvoegen, niet vervangen: oudere historie (en het beeld) blijft staan.
+    const t0 = r.bars[0].time;
+    const keep = S.bars.filter(b => b.time < t0);
+    if (!keep.length) S.more = r.more;
+    S.bars = keep.concat(r.bars);
+    setAllData({ shift: 0 });
   } catch (_) { /* we houden de cache */ }
 }
 // Favoriete intervallen van dit symbool alvast ophalen, één voor één.
@@ -424,7 +487,9 @@ async function loadOlder(force) {
   const token = S.token, first = S.bars[0].time;
   try {
     const r = await api(`/api/klines?id=${encodeURIComponent(S.info.id)}&interval=${S.iv}&end=${first}&limit=500`);
-    if (token !== S.token) return;
+    // Niet vooraan toevoegen terwijl de grafiek een nieuw bereik nog moet toepassen (LWC raakt dan in de war).
+    for (let i = 0; i < 20 && pendingRange && token === S.token; i++) await nextFrames();
+    if (token !== S.token || !S.bars.length || S.bars[0].time !== first) return; // lijst intussen vervangen
     const older = r.bars.filter(b => b.time < first);
     S.more = r.more && older.length > 0;
     if (older.length) { S.bars = older.concat(S.bars); setAllData({ shift: older.length }); }
@@ -449,20 +514,30 @@ function checkAutoIv(r) {
   const i = chain.indexOf(S.iv); if (i < 0) return;
   const target = sp < AUTO_OUT && i < chain.length - 1 ? chain[i + 1] : sp > AUTO_IN && i > 0 ? chain[i - 1] : null;
   if (!target) return;
+  // De muis dicteert: de tijd onder de cursor blijft onder de cursor staan.
+  const g = geom(); if (!g) return;
+  const x = mouse.in && mouse.x >= 0 && mouse.x <= g.w ? mouse.x : g.w * 0.85;
+  // niet voorbij 'nu' ankeren (een lopende week/maand-candle reikt in de toekomst)
+  const tNow = Math.min(Date.now() / 1000, S.bars[S.bars.length - 1].time + ivSec());
+  const anchor = { t: Math.min(timeAtLogical((x - g.x0) / g.sp), tNow), x, sp: g.sp * IV_SEC[target] / IV_SEC[S.iv] };
   autoBusy = true;
-  const range = [timeAtLogical(r.from), timeAtLogical(r.to)];
-  loadSymbol(S.info.id, target, { keepView: true, range }).finally(() => { autoBusy = false; autoCool = Date.now() + 300; });
+  loadSymbol(S.info.id, target, { keepView: true, anchor }).finally(() => { autoBusy = false; autoCool = Date.now() + 250; });
 }
-async function applyTimeRange(token, tFrom, tTo) {
-  for (let i = 0; i < 6 && S.bars.length && S.bars[0].time > tFrom && S.more; i++) {
-    await loadOlder(true);
+async function applyAnchor(token, a) {
+  const ts = chart.timeScale(), w = ts.width();
+  const lc = timeToLogical(a.t); if (lc == null) return;
+  let from = lc - a.x / a.sp;
+  setRange(from, from + w / a.sp);
+  // De grafiek past dit pas bij de volgende frame toe; meet daarna en corrigeer tot de ankertijd onder de cursor ligt.
+  for (let i = 0; i < 3; i++) {
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (token !== S.token) return;
+    const g = geom(); if (!g) return;
+    const dx = g.x0 + timeToLogical(a.t) * g.sp - a.x;
+    if (Math.abs(dx) < 0.5) return;
+    const r = curRange(); if (!r) return;
+    setRange(r.from + dx / g.sp, r.to + dx / g.sp);
   }
-  let from = timeToLogical(tFrom), to = timeToLogical(tTo);
-  if (from == null || to == null || to <= from) return;
-  const maxTo = S.bars.length - 1 + 12; // niet verder dan een stukje 'toekomst'
-  if (to > maxTo) { from -= to - maxTo; to = maxTo; }
-  chart.timeScale().setVisibleLogicalRange({ from, to });
 }
 
 chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
@@ -586,6 +661,32 @@ $('#zoomBar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   zoom(b.dataset.zoom);
 });
+// Muiswiel: zoomen met de candle onder de cursor als vast punt; horizontaal wiel / Shift = schuiven.
+chartEl.addEventListener('wheel', e => {
+  const g = curGeom(); if (!g || !S.bars.length) return;
+  const p = rel(e); if (p.x > g.w) return; // boven de prijsschaal: niets
+  e.preventDefault(); e.stopPropagation();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  const ts = chart.timeScale();
+  const r = curRange(); if (!r) return;
+  let dx = e.deltaX * unit, dy = e.deltaY * unit;
+  if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+  if (Math.abs(dx) > Math.abs(dy) && !e.ctrlKey) { // schuiven
+    const dl = dx / g.sp;
+    setRange(r.from + dl, r.to + dl);
+    return;
+  }
+  const factor = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015));
+  const sp = Math.min(60, Math.max(0.15, g.sp * factor));
+  if (sp === g.sp) return;
+  // x(l) = x0 + l*sp. Het punt onder de muis (lc) houdt zijn x; de rand-offset van het bereik blijft zoals de grafiek hem hanteert.
+  const lc = (p.x - g.x0) / g.sp;
+  const x0n = p.x - lc * sp;
+  const off = g.x0 + r.from * g.sp; // x van 'from' (meestal ~0)
+  const from = (off - x0n) / sp;
+  setRange(from, from + (r.to - r.from) * g.sp / sp);
+}, { passive: false, capture: true });
+
 function zoom(what) {
   const ts = chart.timeScale();
   if (what === 'in' || what === 'out') {
@@ -873,6 +974,35 @@ function geom() {
   if (x0 == null || x1 == null) return null;
   return { x0, sp: x1 - x0, w: ts.width(), h: chartEl.clientHeight - ts.height() };
 }
+// De grafiek past een nieuw bereik pas bij de volgende frame toe. Wat wij net instelden houden we zelf bij,
+// zodat snelle wielstappen en het bijladen van oude candles niet op een verouderd bereik verder rekenen.
+let pendingRange = null, pendingSeq = 0;
+const nextFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+function setRange(from, to) {
+  pendingRange = { from, to }; const seq = ++pendingSeq;
+  chart.timeScale().setVisibleLogicalRange(pendingRange);
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === pendingSeq) pendingRange = null; }));
+}
+// Na setData past de grafiek het bereik soms een frame later nog aan; zet het dan nog eens, tenzij er intussen
+// (bijv. door het muiswiel) al een nieuwer bereik is ingesteld.
+function setRangeStable(from, to) {
+  setRange(from, to); const seq = pendingSeq;
+  const check = n => requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (seq !== pendingSeq) return;
+    const r = chart.timeScale().getVisibleLogicalRange();
+    if (r && (Math.abs(r.from - from) > 0.5 || Math.abs(r.to - to) > 0.5)) { setRange(from, to); if (n > 0) check(n - 1); }
+  }));
+  check(2);
+}
+function curRange() { return pendingRange || chart.timeScale().getVisibleLogicalRange(); }
+function curGeom() {
+  const g = geom(); if (!g || !pendingRange) return g;
+  const r = chart.timeScale().getVisibleLogicalRange(); if (!r) return g;
+  const off = g.x0 + r.from * g.sp, pxw = (r.to - r.from) * g.sp;
+  const sp = pxw / (pendingRange.to - pendingRange.from);
+  return { ...g, sp, x0: off - pendingRange.from * sp };
+}
+
 function xOfTime(g, t) { const l = timeToLogical(t); return l == null ? null : g.x0 + l * g.sp; }
 function yOf(p) { return candles.priceToCoordinate(p); }
 function priceAt(y) { return candles.coordinateToPrice(y); }
@@ -1161,8 +1291,10 @@ chartEl.addEventListener('pointerdown', e => {
 }, true);
 for (const ev of ['mousedown', 'touchstart']) chartEl.addEventListener(ev, e => { if (swallow) block(e); }, { capture: true, passive: false });
 
+chartEl.addEventListener('pointerleave', () => { mouse.in = false; });
 window.addEventListener('pointermove', e => {
   const p = rel(e);
+  mouse.x = p.x; mouse.y = p.y; mouse.in = !!(e.target.closest && e.target.closest('#chart'));
   if (S.drag) {
     const g = geom(); if (!g) return;
     if (S.drag.kind === 'draft' && S.draft) {
@@ -1323,7 +1455,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- render loop
 
-window.__cv = { S, geom, hit, chart, candles };
+window.__cv = { S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
 
 function frame() {
   flushLive();

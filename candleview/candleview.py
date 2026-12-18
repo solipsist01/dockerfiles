@@ -25,7 +25,7 @@ from flask import Flask, abort, g, jsonify, render_template, request
 
 DB_PATH = os.environ.get("CANDLEVIEW_DB", "/data/candleview.db")
 OKX_API = os.environ.get("OKX_API", "https://www.okx.com").rstrip("/")
-OKX_WS = os.environ.get("OKX_WS", "wss://ws.okx.com:8443").rstrip("/")
+OKX_WS = os.environ.get("OKX_WS", "wss://ws.okx.com")  # poort 8443 wordt uitgefaseerd.rstrip("/")
 YAHOO_API = os.environ.get("YAHOO_API", "https://query1.finance.yahoo.com").rstrip("/")
 ENV_ALPACA_KEY = os.environ.get("ALPACA_KEY_ID", "").strip()
 ENV_ALPACA_SECRET = os.environ.get("ALPACA_SECRET_KEY", "").strip()
@@ -335,35 +335,37 @@ def _okx_rows(rows, perp):
 
 
 def okx_klines(inst, iv, end=None, since=None, limit=1000):
+    """Alleen het recente deel van OKX (/candles bewaart de laatste ~1440 candles). Geeft (bars, more):
+    more=True betekent 'er is ouder, maar niet bij OKX recent' (de historie komt dan uit andere bronnen)."""
     bar, sec = OKX_BAR[iv], INTERVAL_SEC[iv]
     perp = inst.endswith("-SWAP")
     now = time.time()
     if since:
         rows = okx("/api/v5/market/candles", {"instId": inst, "bar": bar, "before": int(since) * 1000 - 1, "limit": 300})
         return sorted(_okx_rows(rows, perp), key=lambda b: b["time"]), True
-
-    # Venster-indeling: de laatste 1440 candles via /candles (300 per keer), ouder via /history-candles (100 per keer).
-    # Blokken op tijd berekend en parallel opgehaald; overlap (bij gaten in de data) wordt ontdubbeld.
-    top = end * 1000 if end else None
     if iv == "1M":
-        chunks = [(top, 300 if not end else 100)]
-    else:
-        ref = int(end) if end else (int(now) // sec + 1) * sec
-        chunks, got, cursor = [], 0, ref
-        while got < limit:
-            recent = cursor - 300 * sec > now - 1430 * sec  # /candles bewaart alleen de laatste 1440
-            n = min(300 if recent else 100, limit - got)
-            chunks.append((cursor * 1000 if (end or got) else None, n, recent))
-            cursor -= n * sec
-            got += n
+        if end:
+            return [], True
+        rows = okx("/api/v5/market/candles", {"instId": inst, "bar": bar, "limit": 300})
+        return sorted(_okx_rows(rows, perp), key=lambda b: b["time"]), True
+
+    # Blokken van 300 op tijd berekend en parallel opgehaald; overlap (gaten in de data) wordt ontdubbeld.
+    ref = int(end) if end else (int(now) // sec + 1) * sec
+    oldest = now - 1430 * sec
+    chunks, got, cursor = [], 0, ref
+    while got < limit and cursor - sec > oldest:
+        n = min(300, limit - got, max(1, int((cursor - oldest) // sec)))
+        chunks.append((cursor * 1000 if (end or got) else None, n))
+        cursor -= n * sec
+        got += n
+    if not chunks:
+        return [], True
 
     def fetch(c):
-        after, n = c[0], c[1]
-        recent = c[2] if len(c) > 2 else after is None
-        params = {"instId": inst, "bar": bar, "limit": n}
-        if after:
-            params["after"] = int(after)
-        return okx("/api/v5/market/candles" if recent else "/api/v5/market/history-candles", params)
+        params = {"instId": inst, "bar": bar, "limit": c[1]}
+        if c[0]:
+            params["after"] = int(c[0])
+        return okx("/api/v5/market/candles", params)
 
     results = list(OKX_POOL.map(fetch, chunks)) if len(chunks) > 1 else [fetch(chunks[0])]
     seen = {}
@@ -373,8 +375,25 @@ def okx_klines(inst, iv, end=None, since=None, limit=1000):
     bars = sorted(seen.values(), key=lambda b: b["time"])
     if end:
         bars = [b for b in bars if b["time"] < end]
-    more = bool(results[-1]) and len(results[-1]) >= chunks[-1][1]
-    return bars[-limit:], more
+    # OKX-paar jonger dan het venster? Dan is er (bij OKX) niets ouder.
+    complete = bool(results[-1]) and len(results[-1]) >= chunks[-1][1]
+    return bars[-limit:], complete or got < limit
+
+
+def okx_history(inst, iv, before, limit):
+    """Oudere OKX-candles (/history-candles, 100 per keer, streng gelimiteerd): alleen als andere bronnen het paar niet hebben."""
+    bar, perp = OKX_BAR[iv], inst.endswith("-SWAP")
+    bars, after = [], int(before) * 1000
+    for _ in range(min(10, (limit + 99) // 100)):
+        rows = okx("/api/v5/market/history-candles", {"instId": inst, "bar": bar, "limit": 100, "after": after})
+        chunk = sorted(_okx_rows(rows, perp), key=lambda b: b["time"])
+        if not chunk:
+            return bars, False
+        bars = chunk + bars
+        after = chunk[0]["time"] * 1000
+        if len(rows) < 100:
+            return bars, False
+    return bars[-limit:], True
 
 
 def okx_quotes(insts):
@@ -815,15 +834,19 @@ def klines_for(sid, iv, end, since, limit):
         bars, more, err = [], False, e
     if since:
         return {"bars": bars, "more": True}
-    if src == "OKX" and not err and not more and len(bars) < limit and iv != "1s":
+    if src == "OKX" and not err and len(bars) < limit:
+        # Ouder dan OKX' recente venster: Binance, dan Bitstamp; OKX-historie alleen als die het paar niet hebben.
         before = bars[0]["time"] if bars else (end or int(time.time()) + 1)
+        want = limit - len(bars)
         try:
-            older, more = crypto_history(sym, iv, before, limit - len(bars))
-            if older:
-                cache_store(sid, iv, older)
-            bars = older + bars
+            older, more = crypto_history(sym, iv, before, want)
+            if not older:
+                older, more = okx_history(sym, iv, before, want)
         except SourceError:
-            pass
+            older, more = [], False
+        if older:
+            cache_store(sid, iv, older)
+        bars = older + bars
     # Bron is aan het eind van haar geschiedenis (of plat): vul aan uit de eigen cache.
     if not more and len(bars) < limit:
         before = bars[0]["time"] if bars else (end or int(time.time()) + 1)
