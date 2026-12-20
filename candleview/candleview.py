@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
@@ -487,7 +487,7 @@ def bitstamp_history(inst, iv, before, limit):
         return [], False
     out = {}
     for b in days:
-        d = datetime.fromtimestamp(b["time"], ZoneInfo("UTC"))
+        d = datetime.fromtimestamp(b["time"], timezone.utc)
         if iv == "1w":
             key = int((d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0).timestamp())
         else:
@@ -721,7 +721,7 @@ def feed():
 
 
 def iso(t):
-    return datetime.fromtimestamp(t, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def from_iso(s):
@@ -985,7 +985,7 @@ def t212_positions(c):
 
 def okx_priv(path, c, params=None, base=None):
     q = path + (f"?{urllib.parse.urlencode(params)}" if params else "")
-    now = datetime.now(ZoneInfo("UTC"))
+    now = datetime.now(timezone.utc)
     ts = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
     sign = base64.b64encode(hmac.new(c["okx_secret"].encode(), f"{ts}GET{q}".encode(), hashlib.sha256).digest()).decode()
     headers = {"OK-ACCESS-KEY": c["okx_key"], "OK-ACCESS-SIGN": sign, "OK-ACCESS-TIMESTAMP": ts,
