@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=22">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=23">
 </head>
 <body>
 <div id="app">
@@ -79,6 +79,13 @@
   </main>
 
   <aside id="watchlist">
+    <div id="pf" class="pf hidden">
+      <div class="wl-head pf-head">
+        <button class="pf-toggle" id="pfToggle" title="In-/uitklappen"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg><span>Portfolio</span><small id="pfSum"></small></button>
+        <button class="tb-btn icon" id="pfRefresh" title="Nu bijwerken"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+      </div>
+      <ul id="pfList"></ul>
+    </div>
     <div class="wl-head">
       <span>Watchlist</span>
       <button class="tb-btn icon" id="wlAdd" title="Toevoegen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -103,24 +110,44 @@
 
 <div id="config" class="modal hidden" role="dialog" aria-label="Instellingen">
   <div class="modal-card cfg-card">
-    <div class="cfg-head"><b>Instellingen</b><button class="tb-btn icon" id="cfgClose" title="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-    <section>
-      <h5>Aandelen-data <span id="cfgState" class="pill"></span></h5>
-      <p class="muted">Crypto komt altijd live van OKX. Voor aandelen (NVDA, MSTR, …) gebruikt CandleView <b>Alpaca</b>:
-        gratis account op <a href="https://app.alpaca.markets/signup" target="_blank" rel="noopener">alpaca.markets</a>,
-        daarna onder <i>Paper Trading → API Keys</i> een key aanmaken. Zonder key valt hij terug op Yahoo (onbetrouwbaar).</p>
-      <label>API Key ID<input id="cfgKey" autocomplete="off" spellcheck="false" placeholder="PK…"></label>
-      <label>Secret Key<input id="cfgSecret" type="password" autocomplete="new-password" spellcheck="false" placeholder=""></label>
-      <label>Feed
-        <select id="cfgFeed"><option value="iex">IEX: realtime, gratis (alleen IEX-volume)</option><option value="sip">SIP: alle beurzen (betaald abonnement)</option></select>
-      </label>
-      <div class="cfg-actions">
-        <button id="cfgDel" class="btn ghost">Key verwijderen</button>
-        <span class="spacer"></span>
-        <span id="cfgMsg" class="muted"></span>
-        <button id="cfgSave" class="btn primary">Opslaan &amp; testen</button>
-      </div>
+    <div class="cfg-head"><b>Instellingen · koppelingen</b><button class="tb-btn icon" id="cfgClose" title="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="cfg-body">
+
+    <section class="svc" data-svc="t212">
+      <div class="svc-head"><span class="svc-logo">T212</span><div><b>Trading 212</b><small>Aandelen-portfolio (alleen lezen)</small></div><span class="pill svc-state"></span></div>
+      <p class="muted">In de Trading 212-app: <i>Instellingen → API (Beta) → Genereer API-key</i>. Rechten: alleen <b>Portfolio</b> aanvinken is genoeg.
+        <br><b>Let op:</b> de API van Trading 212 werkt alleen voor <b>Invest</b>/<b>ISA</b>, niet voor het CFD-account.</p>
+      <label>API key<input data-f="key" autocomplete="off" spellcheck="false"></label>
+      <label>API secret<input data-f="secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <label>Omgeving<select data-f="env"><option value="live">Live (echt geld)</option><option value="demo">Demo (oefenaccount)</option></select></label>
+      <div class="cfg-actions"><button class="btn ghost svc-del">Verwijderen</button><span class="spacer"></span><span class="muted svc-msg"></span><button class="btn primary svc-save">Opslaan &amp; testen</button></div>
     </section>
+
+    <section class="svc" data-svc="okx">
+      <div class="svc-head"><span class="svc-logo">OKX</span><div><b>OKX</b><small>Crypto-saldo en posities (alleen lezen)</small></div><span class="pill svc-state"></span></div>
+      <p class="muted">Op okx.com: <i>Profiel → API → Create API key</i>. Kies als recht alleen <b>Read</b>, zet een IP-beperking aan als het kan en kies <b>nooit</b> Withdraw.
+        Crypto-koersen komen altijd van OKX, ook zonder key.</p>
+      <label>API key<input data-f="key" autocomplete="off" spellcheck="false"></label>
+      <label>Secret key<input data-f="secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <label>Passphrase<input data-f="passphrase" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <div class="cfg-row">
+        <label>Omgeving<select data-f="region"><option value="auto">Automatisch</option><option value="eea">EEA (Nederland / EU)</option><option value="global">Global</option><option value="us">US</option></select></label>
+        <label class="chk"><input data-f="demo" type="checkbox"> Demo trading</label>
+      </div>
+      <div class="cfg-actions"><button class="btn ghost svc-del">Verwijderen</button><span class="spacer"></span><span class="muted svc-msg"></span><button class="btn primary svc-save">Opslaan &amp; testen</button></div>
+    </section>
+
+    <section class="svc" data-svc="alpaca">
+      <div class="svc-head"><span class="svc-logo">ALP</span><div><b>Alpaca</b><small>Koersen van Amerikaanse aandelen</small></div><span class="pill svc-state"></span></div>
+      <p class="muted">Alleen voor de grafieken van aandelen (NVDA, MSTR, …). Gratis account op <a href="https://app.alpaca.markets/signup" target="_blank" rel="noopener">alpaca.markets</a>,
+        daarna <i>Paper Trading → API Keys</i>. Zonder key valt hij terug op Yahoo (minder betrouwbaar). Niet-Amerikaanse aandelen komen altijd van Yahoo.</p>
+      <label>API Key ID<input data-f="key" autocomplete="off" spellcheck="false"></label>
+      <label>Secret Key<input data-f="secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+      <label>Feed<select data-f="feed"><option value="iex">IEX: realtime, gratis (alleen IEX-volume)</option><option value="sip">SIP: alle beurzen (betaald abonnement)</option></select></label>
+      <div class="cfg-actions"><button class="btn ghost svc-del">Verwijderen</button><span class="spacer"></span><span class="muted svc-msg"></span><button class="btn primary svc-save">Opslaan &amp; testen</button></div>
+    </section>
+
+    </div>
   </div>
 </div>
 
@@ -128,6 +155,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=22"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=23"></script>
 </body>
 </html>

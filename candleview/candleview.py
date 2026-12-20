@@ -7,7 +7,10 @@ Bronnen:
 Afgesloten candles gaan in een SQLite-cache; die vult aan waar de bron geen geschiedenis
 meer geeft (Yahoo: 1m alleen ~30 dagen, 5m-30m ~60 dagen, 1h ~2 jaar) of als de bron plat ligt.
 """
+import base64
 import concurrent.futures
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -32,7 +35,10 @@ ENV_ALPACA_SECRET = os.environ.get("ALPACA_SECRET_KEY", "").strip()
 ALPACA_DATA = os.environ.get("ALPACA_DATA_API", "https://data.alpaca.markets").rstrip("/")
 ALPACA_TRADING = os.environ.get("ALPACA_TRADING_API", "https://paper-api.alpaca.markets").rstrip("/")
 ENV_ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
-SECRET_KEYS = ("alpaca_key_id", "alpaca_secret", "alpaca_feed")  # in settings, nooit via /api/settings
+ALPACA_KEYS = ("alpaca_key_id", "alpaca_secret", "alpaca_feed")
+T212_KEYS = ("t212_key", "t212_secret", "t212_env")
+OKXK_KEYS = ("okx_key", "okx_secret", "okx_pass", "okx_region", "okx_demo")
+SECRET_KEYS = ALPACA_KEYS + T212_KEYS + OKXK_KEYS  # in settings, nooit via /api/settings
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 INTERVAL_SEC = {
@@ -59,7 +65,8 @@ def _source_error(e):
 
 
 def fail(msg, status=400):
-    abort(jsonify(error=msg), status)
+    # abort(jsonify(...), status) negeert de status (dan 200); via de errorhandler wel goed
+    raise SourceError(msg, status)
 
 
 # ---------------------------------------------------------------- database
@@ -158,7 +165,7 @@ def alpaca_creds(refresh=False):
     if refresh or _creds["val"] is None or time.time() - _creds["at"] > 10:
         conn = connect()
         rows = {r["key"]: json.loads(r["value"]) for r in conn.execute(
-            "SELECT key, value FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)}
+            "SELECT key, value FROM settings WHERE key IN (?,?,?)", ALPACA_KEYS)}
         conn.close()
         key = rows.get("alpaca_key_id") or ENV_ALPACA_KEY
         secret = rows.get("alpaca_secret") or ENV_ALPACA_SECRET
@@ -807,23 +814,28 @@ def alpaca_search(q):
 
 # ---------------------------------------------------------------- generic
 
-def stock_intervals():
-    return ALPACA_INTERVALS if use_alpaca() else YAHOO_INTERVALS
+def alpaca_for(sym):
+    """Alpaca kent alleen Amerikaanse aandelen; RR.L, ASML.AS enz. gaan altijd via Yahoo."""
+    return use_alpaca() and "." not in sym and not sym.startswith("^")
+
+
+def stock_intervals(sym=""):
+    return ALPACA_INTERVALS if alpaca_for(sym) else YAHOO_INTERVALS
 
 
 def info_for(sid):
     _sid, src, sym = parse_id(sid)
     if src == "OKX":
         return okx_info(sym)
-    return alpaca_info(sym) if use_alpaca() else yahoo_info(sym)
+    return alpaca_info(sym) if alpaca_for(sym) else yahoo_info(sym)
 
 
 def klines_for(sid, iv, end, since, limit):
     _sid, src, sym = parse_id(sid)
-    allowed = OKX_INTERVALS if src == "OKX" else stock_intervals()
+    allowed = OKX_INTERVALS if src == "OKX" else stock_intervals(sym)
     if iv not in allowed:
         fail("Interval niet beschikbaar voor deze bron")
-    fn = okx_klines if src == "OKX" else (alpaca_klines if use_alpaca() else yahoo_klines)
+    fn = okx_klines if src == "OKX" else (alpaca_klines if alpaca_for(sym) else yahoo_klines)
     err = None
     try:
         bars, more = fn(sym, iv, end=end, since=since, limit=limit)
@@ -860,6 +872,265 @@ def klines_for(sid, iv, end, since, limit):
 
 
 # ---------------------------------------------------------------- pages
+
+# ---------------------------------------------------------------- accounts: Trading 212 + OKX (alleen lezen)
+
+T212_BASE = {"live": "https://live.trading212.com", "demo": "https://demo.trading212.com"}
+OKX_REGIONS = {"global": "https://www.okx.com", "eea": "https://eea.okx.com", "us": "https://us.okx.com"}
+_svc = {}
+
+
+def svc_creds(svc, refresh=False):
+    """Opgeslagen keys van een dienst als dict (10 s gecachet per worker)."""
+    keys = T212_KEYS if svc == "t212" else OKXK_KEYS
+    hit = _svc.get(svc)
+    if refresh or not hit or time.time() - hit[0] > 10:
+        conn = connect()
+        rows = {r["key"]: json.loads(r["value"]) for r in conn.execute(
+            f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(keys))})", keys)}
+        conn.close()
+        hit = _svc[svc] = (time.time(), rows)
+    return hit[1]
+
+
+def save_settings(pairs):
+    conn = db()
+    for k, v in pairs:
+        conn.execute("INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     (k, json.dumps(v)))
+    conn.commit()
+
+
+def hint(key):
+    return (key[:4] + "…" + key[-3:]) if key and len(key) > 10 else ("•••" if key else "")
+
+
+def http_req(url, headers, what, timeout=12):
+    """Zoals http_json, maar met de status erbij (Trading 212/OKX geven bruikbare foutteksten)."""
+    try:
+        resp = session().get(url, timeout=timeout, headers={"User-Agent": UA, "Accept": "application/json", **headers})
+    except requests.RequestException as e:
+        raise SourceError(f"{what} onbereikbaar: {e}")
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if resp.status_code >= 400:
+        msg = ""
+        if isinstance(body, dict):
+            msg = body.get("msg") or body.get("message") or body.get("code") or ""
+        msg = msg or {401: "key ongeldig", 403: "key mist rechten", 429: "te veel verzoeken"}.get(resp.status_code, "")
+        raise SourceError(f"{what}: HTTP {resp.status_code}{' ' + str(msg) if msg else ''}", resp.status_code if resp.status_code in (401, 403, 429) else 502)
+    return body
+
+
+# --- Trading 212
+
+def t212_get(path, c):
+    key, secret = c.get("t212_key", ""), c.get("t212_secret", "")
+    auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode() if secret else key  # zonder secret: oude key-stijl
+    return http_req(T212_BASE.get(c.get("t212_env"), T212_BASE["live"]) + path, {"Authorization": auth}, "Trading 212")
+
+
+T212_EXCH = {"l": ".L", "d": ".DE", "a": ".AS", "p": ".PA"}  # kleine letter achter het symbool = beurs
+
+
+def t212_chart_id(ticker):
+    """AAPL_US_EQ -> STOCK:AAPL, VUSAl_EQ -> STOCK:VUSA.L; onbekende beurs -> None (wel tonen, geen grafiek)."""
+    t = (ticker or "").strip()
+    if not t.endswith("_EQ"):
+        return None
+    base = t[:-3]
+    if base.endswith("_US"):
+        sym = base[:-3].replace("_", "-").upper()
+    elif base and base[-1].islower() and base[-1] in T212_EXCH:
+        sym = base[:-1].upper() + T212_EXCH[base[-1]]
+    else:
+        return None
+    return f"STOCK:{sym}" if ID_RE.match(f"STOCK:{sym}") else None
+
+
+def t212_positions(c):
+    try:
+        rows = t212_get("/api/v0/equity/positions", c)
+        legacy = False
+    except SourceError as e:
+        if e.status not in (404, 502):
+            raise
+        rows = t212_get("/api/v0/equity/portfolio", c)  # oudere API-versie
+        legacy = True
+    out = []
+    for r in rows or []:
+        inst = r.get("instrument") or {}
+        ticker = inst.get("ticker") or r.get("ticker") or ""
+        qty = float(r.get("quantity") or 0)
+        if not qty:
+            continue
+        wi = r.get("walletImpact") or {}
+        pnl = wi.get("unrealizedProfitLoss") if not legacy else r.get("ppl")
+        name = inst.get("name") or ticker
+        sid = t212_chart_id(ticker)
+        out.append({
+            "broker": "t212", "ticker": ticker, "id": sid,
+            "display": (sid.split(":", 1)[1] if sid else ticker.split("_")[0]), "name": name,
+            "side": "short" if qty < 0 else "long", "kind": "aandeel", "qty": abs(qty),
+            "avg": r.get("averagePricePaid", r.get("averagePrice")), "price": r.get("currentPrice"),
+            "ccy": inst.get("currency") or "", "pnl": pnl, "pnlCcy": wi.get("currency") or "",
+            "value": wi.get("currentValue"),
+        })
+    return out
+
+
+# --- OKX (eigen account; ondertekende verzoeken)
+
+def okx_priv(path, c, params=None, base=None):
+    q = path + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    now = datetime.now(ZoneInfo("UTC"))
+    ts = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
+    sign = base64.b64encode(hmac.new(c["okx_secret"].encode(), f"{ts}GET{q}".encode(), hashlib.sha256).digest()).decode()
+    headers = {"OK-ACCESS-KEY": c["okx_key"], "OK-ACCESS-SIGN": sign, "OK-ACCESS-TIMESTAMP": ts,
+               "OK-ACCESS-PASSPHRASE": c["okx_pass"]}
+    if c.get("okx_demo"):
+        headers["x-simulated-trading"] = "1"
+    data = http_req((base or OKX_REGIONS.get(c.get("okx_region"), OKX_API)) + q, headers, "OKX")
+    if str(data.get("code")) != "0":
+        code = str(data.get("code"))
+        raise SourceError(f"OKX: {data.get('msg') or code} (code {code})", 401 if code.startswith("501") else 502)
+    return data.get("data") or []
+
+
+STABLE = {"USDT", "USDC", "USD", "EUR", "DAI", "FDUSD", "TUSD", "USDG", "PYUSD"}
+
+
+def _num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def okx_portfolio(c):
+    insts = okx_instruments()
+    bal = okx_priv("/api/v5/account/balance", c)
+    pos = okx_priv("/api/v5/account/positions", c)
+    out = []
+    for d in (bal[0].get("details") if bal else []) or []:
+        ccy, eq, usd = d.get("ccy"), _num(d.get("eq")), _num(d.get("eqUsd"))
+        if not ccy or ccy in STABLE or not eq or (usd is not None and usd < 1):
+            continue
+        sid = next((f"OKX:{ccy}-{q}" for q in ("USDT", "USDC") if f"{ccy}-{q}" in insts), None)
+        out.append({"broker": "okx", "ticker": ccy, "id": sid, "display": ccy, "name": f"{ccy} spot",
+                    "side": "long" if eq > 0 else "short", "kind": "spot", "qty": abs(eq),
+                    "avg": _num(d.get("accAvgPx") or d.get("openAvgPx")), "price": None, "ccy": "USD",
+                    "pnl": _num(d.get("spotUpl")), "pnlCcy": "USD", "value": usd})
+    for p in pos or []:
+        size = _num(p.get("pos"))
+        if not size:
+            continue
+        inst = p.get("instId", "")
+        side = p.get("posSide")
+        if side not in ("long", "short"):
+            side = "long" if size > 0 else "short"
+        kind = {"SWAP": "perp", "FUTURES": "future", "MARGIN": "margin", "OPTION": "optie"}.get(p.get("instType"), p.get("instType", "").lower())
+        lev = _num(p.get("lever"))
+        out.append({"broker": "okx", "ticker": inst, "id": f"OKX:{inst}" if inst in insts else None,
+                    "display": inst.replace("-SWAP", "").replace("-", "/"), "name": f"{kind}" + (f" {lev:g}x" if lev else ""),
+                    "side": side, "kind": kind, "qty": abs(size), "lever": lev,
+                    "avg": _num(p.get("avgPx")), "price": _num(p.get("markPx") or p.get("last")), "ccy": p.get("ccy") or "",
+                    "pnl": _num(p.get("upl")), "pnlCcy": p.get("ccy") or "", "value": _num(p.get("notionalUsd")),
+                    "liq": _num(p.get("liqPx"))})
+    return out
+
+
+def portfolio_cached(svc, fn, c):
+    return cache.get(f"pf-{svc}-{hint(c.get(svc + '_key', ''))}", 15, lambda: fn(c), fail_ttl=20)
+
+
+@app.get("/api/portfolio")
+def api_portfolio():
+    t = svc_creds("t212")
+    o = svc_creds("okx")
+    jobs = {}
+    if t.get("t212_key"):
+        jobs["t212"] = (t212_positions, t)
+    if o.get("okx_key"):
+        jobs["okx"] = (okx_portfolio, o)
+    items, errors = [], {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        futs = {svc: ex.submit(portfolio_cached, svc, fn, c) for svc, (fn, c) in jobs.items()}
+        for svc, f in futs.items():
+            try:
+                items += f.result()
+            except SourceError as e:
+                errors[svc] = str(e)
+    return jsonify(items=items, errors=errors, configured=sorted(jobs))
+
+
+@app.put("/api/config/<svc>")
+def config_put_svc(svc):
+    data = request.get_json(silent=True) or {}
+    if svc == "alpaca":
+        return config_put()
+    if svc == "t212":
+        old = svc_creds("t212", refresh=True)
+        c = {"t212_key": (data.get("key") or "").strip() or old.get("t212_key", ""),
+             "t212_secret": (data.get("secret") or "").strip() or old.get("t212_secret", ""),
+             "t212_env": data.get("env") if data.get("env") in T212_BASE else old.get("t212_env", "live")}
+        if not c["t212_key"]:
+            fail("Vul de API key in")
+        try:
+            n = len(t212_positions(c))
+        except SourceError as e:
+            fail(f"Trading 212 weigert deze key ({str(e).split(': ', 1)[-1]})", 400)
+        save_settings(c.items())
+        svc_creds("t212", refresh=True)
+        return jsonify(ok=True, msg=f"Trading 212 werkt: {n} positie(s) gevonden")
+    if svc == "okx":
+        old = svc_creds("okx", refresh=True)
+        c = {"okx_key": (data.get("key") or "").strip() or old.get("okx_key", ""),
+             "okx_secret": (data.get("secret") or "").strip() or old.get("okx_secret", ""),
+             "okx_pass": (data.get("passphrase") or "") or old.get("okx_pass", ""),
+             "okx_demo": bool(data.get("demo")) if "demo" in data else bool(old.get("okx_demo"))}
+        if not (c["okx_key"] and c["okx_secret"] and c["okx_pass"]):
+            fail("Vul API key, secret en passphrase in")
+        # Welke OKX-omgeving? Een EEA-account (NL) werkt alleen via eea.okx.com: proberen tot er één werkt.
+        want = data.get("region") if data.get("region") in OKX_REGIONS else "auto"
+        tries = [want] if want != "auto" else ["eea", "global", "us"]
+        errs = []
+        for region in tries:
+            try:
+                okx_priv("/api/v5/account/balance", c, base=OKX_REGIONS[region])
+                c["okx_region"] = region
+                break
+            except SourceError as e:
+                errs.append(f"{region.upper()}: {str(e).split(': ', 1)[-1]}")
+        else:
+            fail("OKX weigert deze key. " + " · ".join(errs), 400)
+        try:
+            n = len(okx_portfolio(c))
+        except SourceError as e:
+            fail(f"OKX-key werkt, maar posities lezen lukt niet: {e}", 400)
+        save_settings(c.items())
+        svc_creds("okx", refresh=True)
+        return jsonify(ok=True, msg=f"OKX ({c['okx_region'].upper()}) werkt: {n} positie(s)/saldo('s) gevonden")
+    abort(404)
+
+
+@app.delete("/api/config/<svc>")
+def config_delete_svc(svc):
+    keys = {"alpaca": ALPACA_KEYS, "t212": T212_KEYS, "okx": OKXK_KEYS}.get(svc)
+    if not keys:
+        abort(404)
+    conn = db()
+    conn.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' * len(keys))})", keys)
+    conn.commit()
+    if svc == "alpaca":
+        alpaca_creds(refresh=True)
+    else:
+        svc_creds(svc, refresh=True)
+    cache.data.clear()
+    return config_get()
+
 
 @app.get("/")
 def index():
@@ -936,18 +1207,20 @@ def api_quotes():
     ids = [parse_id(x)[0] for x in request.args.get("ids", "").split(",") if x][:100]
     out = {}
     bsyms = [i.split(":", 1)[1] for i in ids if i.startswith("OKX:")]
-    ysyms = [i.split(":", 1)[1] for i in ids if i.startswith("STOCK:")]
+    ssyms = [i.split(":", 1)[1] for i in ids if i.startswith("STOCK:")]
+    asyms = [x for x in ssyms if alpaca_for(x)]
+    ysyms = [x for x in ssyms if x not in asyms]
     if bsyms:
         try:
             out.update(okx_quotes(bsyms))
         except SourceError:
             pass
-    if ysyms and use_alpaca():
+    if asyms:
         try:
-            out.update(alpaca_quotes(ysyms))
+            out.update(alpaca_quotes(asyms))
         except SourceError:
             pass
-    elif ysyms:
+    if ysyms:
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
             for sym, res in zip(ysyms, ex.map(lambda s: _safe(yahoo_quote, s), ysyms)):
                 if res:
@@ -1065,11 +1338,16 @@ def settings_put():
 @app.get("/api/config")
 def config_get():
     key, secret, fd = alpaca_creds(refresh=True)
-    stored = {r["key"] for r in db().execute("SELECT key FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)}
+    t, o = svc_creds("t212", refresh=True), svc_creds("okx", refresh=True)
+    stored = {r["key"] for r in db().execute("SELECT key FROM settings WHERE key IN (?,?,?)", ALPACA_KEYS)}
     return jsonify(
         stocks="alpaca" if key and secret else "yahoo",
         alpaca={"configured": bool(key and secret), "key_hint": (key[:4] + "…" + key[-3:]) if key else "",
                 "feed": fd, "source": "web" if "alpaca_key_id" in stored else ("env" if key else "")},
+        t212={"configured": bool(t.get("t212_key")), "key_hint": hint(t.get("t212_key", "")),
+              "has_secret": bool(t.get("t212_secret")), "env": t.get("t212_env", "live")},
+        okx={"configured": bool(o.get("okx_key")), "key_hint": hint(o.get("okx_key", "")),
+             "region": o.get("okx_region", ""), "demo": bool(o.get("okx_demo"))},
     )
 
 
@@ -1098,16 +1376,6 @@ def config_put():
     alpaca_creds(refresh=True)
     cache.data.clear()
     return jsonify(ok=True, market_open=bool(clock.get("is_open")))
-
-
-@app.delete("/api/config/alpaca")
-def config_delete():
-    conn = db()
-    conn.execute("DELETE FROM settings WHERE key IN (?,?,?)", SECRET_KEYS)
-    conn.commit()
-    alpaca_creds(refresh=True)
-    cache.data.clear()
-    return config_get()
 
 
 if __name__ == "__main__":

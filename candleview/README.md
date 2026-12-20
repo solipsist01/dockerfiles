@@ -14,6 +14,14 @@ Grafiek: [TradingView Lightweight Charts](https://github.com/tradingview/lightwe
 Typ een ticker om te zoeken · Alt+F fib · Alt+T trendlijn · Alt+H horizontale lijn · Alt+J straal · Alt+R rechthoek ·
 Alt+L long-positie · Alt+S short-positie · Alt+M of Shift+klik meten · Del verwijderen · Ctrl+Z ongedaan maken · +/- zoomen · End naar nu · Esc annuleren
 
+## Koppelingen (⚙ Instellingen)
+Elke dienst heeft een eigen vlak; keys worden eerst getest en pas dan opgeslagen (SQLite), secrets gaan nooit terug naar de browser.
+- **Trading 212**: API key + secret (Basic auth), live of demo. Leest `/api/v0/equity/positions`. De API werkt alleen voor Invest/ISA, niet voor CFD.
+- **OKX**: key, secret, passphrase (alleen *Read*). Regio automatisch (EEA → Global → US). Leest saldo (spot, zonder stablecoins/stof) en posities (perps/margin, long/short).
+- **Alpaca**: alleen koersdata van Amerikaanse aandelen. Niet-Amerikaanse tickers (VUSA.L, ASML.AS) gaan via Yahoo.
+
+**Portfolio** staat boven de watchlist zodra er een broker gekoppeld is: alle open posities met long/short en ongerealiseerde winst/verlies, elke 30 s bijgewerkt. Klik = grafiek.
+
 ## Historie en zoomen
 - Crypto: OKX levert het recente deel; waar OKX ophoudt vult de server aan met Binance (vanaf 2017) en daarvoor Bitstamp (BTC/USD vanaf 2011). Volumes van verschillende beurzen zijn niet vergelijkbaar.
 - **Auto** (naast de intervallen): bij uitzoomen gaat de grafiek naar een groter interval (1m → 5m → 15m → 30m → 1h → 2h → 4h → 12h → 1D → 3D → 1W → 1M), bij inzoomen terug; de muis dicteert: het moment onder de cursor blijft onder de cursor staan. Scrollwiel zoomt rond de cursor, Shift+scroll (of horizontaal scrollen) schuift in de tijd. Slepen met links ingedrukt schuift ook omhoog/omlaag (zet de automatische prijsschaal uit; A-knop of dubbelklik op de prijsas zet hem terug).

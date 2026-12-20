@@ -449,6 +449,7 @@ async function loadSymbol(id, iv, opts = {}) {
   if (res && res.cached) toast('Bron onbereikbaar: candles uit de eigen cache', true);
   renderDrawBar();
   renderWatchlist();
+  if (PF.configured.length) renderPortfolio();
   saveSettings({ symbol: id, interval: iv });
   startLive();
   connectTickerWs();
@@ -892,46 +893,135 @@ function connectTickerWs() {
 
 // ---------------------------------------------------------------- instellingen
 
+// Elke dienst een eigen vlak: eigen status, eigen opslaan/testen en verwijderen. Secrets komen nooit terug naar de browser.
+const SVC_LABEL = { t212: 'Trading 212', okx: 'OKX', alpaca: 'Alpaca' };
+function svcEl(svc) { return $(`#config .svc[data-svc="${svc}"]`); }
+function svcField(svc, f) { return $(`[data-f="${f}"]`, svcEl(svc)); }
+function svcState(svc, ok, text) {
+  const el = $('.svc-state', svcEl(svc)); el.textContent = text; el.className = 'pill svc-state ' + (ok ? 'ok' : 'warn');
+  svcEl(svc).classList.toggle('on', !!ok);
+}
 async function openConfig() {
   $('#config').classList.remove('hidden');
-  $('#cfgMsg').textContent = ''; $('#cfgSecret').value = '';
+  $$('#config .svc-msg').forEach(m => { m.textContent = ''; m.classList.remove('err'); });
+  $$('#config input').forEach(inp => { if (inp.type !== 'checkbox') inp.value = ''; });
   try {
     const c = await api('/api/config');
-    const st = $('#cfgState');
-    st.textContent = c.alpaca.configured ? 'Alpaca actief' : 'geen key: Yahoo-terugval';
-    st.className = 'pill ' + (c.alpaca.configured ? 'ok' : 'warn');
-    $('#cfgKey').value = '';
-    $('#cfgKey').placeholder = c.alpaca.key_hint ? `opgeslagen: ${c.alpaca.key_hint}${c.alpaca.source === 'env' ? ' (uit compose)' : ''}` : 'PK…';
-    $('#cfgSecret').placeholder = c.alpaca.configured ? '•••••••• (opgeslagen, leeg laten = houden)' : '';
-    $('#cfgFeed').value = c.alpaca.feed || 'iex';
-    $('#cfgDel').classList.toggle('hidden', c.alpaca.source !== 'web');
-  } catch (e) { $('#cfgMsg').textContent = e.message; }
-  setTimeout(() => $('#cfgKey').focus(), 30);
+    const keep = '•••••••• opgeslagen (leeg laten = houden)';
+    // Trading 212
+    svcState('t212', c.t212.configured, c.t212.configured ? `gekoppeld · ${c.t212.env === 'demo' ? 'demo' : 'live'}` : 'niet gekoppeld');
+    svcField('t212', 'key').placeholder = c.t212.configured ? `opgeslagen: ${c.t212.key_hint}` : 'plak hier je API key';
+    svcField('t212', 'secret').placeholder = c.t212.has_secret ? keep : 'plak hier je API secret';
+    svcField('t212', 'env').value = c.t212.env || 'live';
+    $('.svc-del', svcEl('t212')).classList.toggle('hidden', !c.t212.configured);
+    // OKX
+    svcState('okx', c.okx.configured, c.okx.configured ? `gekoppeld · ${(c.okx.region || '').toUpperCase()}${c.okx.demo ? ' · demo' : ''}` : 'niet gekoppeld');
+    svcField('okx', 'key').placeholder = c.okx.configured ? `opgeslagen: ${c.okx.key_hint}` : 'plak hier je API key';
+    svcField('okx', 'secret').placeholder = c.okx.configured ? keep : 'secret key';
+    svcField('okx', 'passphrase').placeholder = c.okx.configured ? keep : 'de passphrase die je bij OKX koos';
+    svcField('okx', 'region').value = c.okx.region || 'auto';
+    svcField('okx', 'demo').checked = !!c.okx.demo;
+    $('.svc-del', svcEl('okx')).classList.toggle('hidden', !c.okx.configured);
+    // Alpaca
+    svcState('alpaca', c.alpaca.configured, c.alpaca.configured ? 'actief' : 'geen key: Yahoo-terugval');
+    svcField('alpaca', 'key').placeholder = c.alpaca.key_hint ? `opgeslagen: ${c.alpaca.key_hint}${c.alpaca.source === 'env' ? ' (uit compose)' : ''}` : 'PK…';
+    svcField('alpaca', 'secret').placeholder = c.alpaca.configured ? keep : '';
+    svcField('alpaca', 'feed').value = c.alpaca.feed || 'iex';
+    $('.svc-del', svcEl('alpaca')).classList.toggle('hidden', c.alpaca.source !== 'web');
+  } catch (e) { toast(e.message, true); }
 }
 function closeConfig() { $('#config').classList.add('hidden'); }
 async function afterSourceChange() {
   await loadWatchlist();
   if (S.info && S.info.source === 'stock') loadSymbol(S.info.id, S.iv, { keepView: true });
 }
+async function saveSvc(svc) {
+  const sec = svcEl(svc), btn = $('.svc-save', sec), msg = $('.svc-msg', sec);
+  btn.disabled = true; msg.classList.remove('err'); msg.textContent = 'testen…';
+  const v = f => { const el = svcField(svc, f); return el.type === 'checkbox' ? el.checked : el.value.trim(); };
+  const body = svc === 'alpaca'
+    ? { alpaca_key_id: v('key'), alpaca_secret: v('secret'), alpaca_feed: v('feed') }
+    : svc === 't212' ? { key: v('key'), secret: v('secret'), env: v('env') }
+    : { key: v('key'), secret: v('secret'), passphrase: svcField('okx', 'passphrase').value, region: v('region'), demo: v('demo') };
+  try {
+    const r = await api(`/api/config/${svc}`, { method: 'PUT', body });
+    toast(r.msg || `${SVC_LABEL[svc]} werkt${r.market_open ? ' (beurs open)' : ''}`);
+    await openConfig();
+    $('.svc-msg', sec).textContent = '✓ opgeslagen';
+    if (svc === 'alpaca') afterSourceChange(); else loadPortfolio(true);
+  } catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
+  finally { btn.disabled = false; }
+}
 $('#cfgBtn').addEventListener('click', openConfig);
 $('#cfgClose').addEventListener('click', closeConfig);
 $('#config').addEventListener('mousedown', e => { if (e.target.id === 'config') closeConfig(); });
-$('#config').addEventListener('keydown', e => { if (e.key === 'Escape') closeConfig(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') $('#cfgSave').click(); });
-$('#cfgSave').addEventListener('click', async () => {
-  const btn = $('#cfgSave'); btn.disabled = true; $('#cfgMsg').textContent = 'testen…';
+$('#config').addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeConfig();
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') saveSvc(e.target.closest('.svc').dataset.svc);
+});
+$('#config').addEventListener('click', async e => {
+  const sec = e.target.closest('.svc'); if (!sec) return;
+  const svc = sec.dataset.svc;
+  if (e.target.closest('.svc-save')) saveSvc(svc);
+  else if (e.target.closest('.svc-del')) {
+    if (!confirm(`${SVC_LABEL[svc]}-keys verwijderen?`)) return;
+    try {
+      await api(`/api/config/${svc}`, { method: 'DELETE' }); toast(`${SVC_LABEL[svc]} ontkoppeld`); await openConfig();
+      if (svc === 'alpaca') afterSourceChange(); else loadPortfolio(true);
+    } catch (err) { toast(err.message, true); }
+  }
+});
+
+// ---------------------------------------------------------------- portfolio (Trading 212 + OKX)
+
+const PF = { items: [], errors: {}, configured: [], timer: null, open: true };
+function fmtNum(x, d) { return x == null || isNaN(x) ? '—' : Number(x).toLocaleString('nl-NL', { maximumFractionDigits: d }); }
+function fmtQty(x) { return x == null ? '' : fmtNum(x, x >= 100 ? 0 : x >= 1 ? 4 : 8); }
+const CCY_SIGN = { USD: '$', EUR: '€', GBP: '£' };
+function fmtMoney(x, ccy) {
+  if (x == null || isNaN(x)) return '—';
+  const sign = x > 0 ? '+' : x < 0 ? '−' : '';
+  const n = Number(Math.abs(x)).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return CCY_SIGN[ccy] ? `${sign}${CCY_SIGN[ccy]}${n}` : `${sign}${n}${ccy ? ' ' + ccy : ''}`;
+}
+async function loadPortfolio(force) {
+  clearTimeout(PF.timer);
   try {
-    const r = await api('/api/config', { method: 'PUT', body: {
-      alpaca_key_id: $('#cfgKey').value.trim(), alpaca_secret: $('#cfgSecret').value.trim(), alpaca_feed: $('#cfgFeed').value } });
-    toast(`Alpaca werkt${r.market_open ? ' (beurs open)' : ''}. Aandelen komen nu van Alpaca.`);
-    closeConfig(); afterSourceChange();
-  } catch (e) { $('#cfgMsg').textContent = e.message; }
-  finally { btn.disabled = false; }
+    const r = await api('/api/portfolio' + (force ? '?t=' + Date.now() : ''));
+    PF.items = r.items; PF.errors = r.errors || {}; PF.configured = r.configured || [];
+  } catch (e) { PF.errors = { app: e.message }; }
+  renderPortfolio();
+  PF.timer = setTimeout(loadPortfolio, document.hidden ? 120000 : 30000);
+}
+function renderPortfolio() {
+  const box = $('#pf');
+  box.classList.toggle('hidden', !PF.configured.length);
+  box.classList.toggle('closed', !PF.open);
+  if (!PF.configured.length) return;
+  // per broker, dan grootste waarde eerst
+  const items = [...PF.items].sort((a, b) => (a.broker > b.broker ? 1 : a.broker < b.broker ? -1 : 0) || (Math.abs(b.value || 0) - Math.abs(a.value || 0)));
+  let html = '';
+  for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
+  html += items.map(it => {
+    const cls = it.pnl > 0 ? 'up' : it.pnl < 0 ? 'down' : '';
+    const sub = [it.kind, it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
+    const active = S.info && it.id && S.info.id === it.id ? ' active' : '';
+    return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
+      `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
+      `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${it.side === 'short' ? 'SHORT' : 'LONG'}</span></b><small>${escapeHtml(sub)}</small></div>` +
+      `<div class="pf-pnl ${cls}">${fmtMoney(it.pnl, it.pnlCcy)}</div></li>`;
+  }).join('');
+  if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';
+  $('#pfList').innerHTML = html;
+  $('#pfSum').textContent = items.length ? String(items.length) : '';
+}
+$('#pfList').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]'); if (!li || !li.dataset.id) return;
+  loadSymbol(li.dataset.id, S.iv);
 });
-$('#cfgDel').addEventListener('click', async () => {
-  if (!confirm('Alpaca-key verwijderen?')) return;
-  try { await api('/api/config/alpaca', { method: 'DELETE' }); toast('Key verwijderd'); closeConfig(); afterSourceChange(); }
-  catch (e) { $('#cfgMsg').textContent = e.message; }
-});
+$('#pfToggle').addEventListener('click', () => { PF.open = !PF.open; saveSettings({ pfOpen: PF.open }); renderPortfolio(); });
+$('#pfRefresh').addEventListener('click', () => loadPortfolio(true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPortfolio(); });
 
 // ---------------------------------------------------------------- search
 
@@ -1549,6 +1639,7 @@ function frame() {
   renderHeader();
   requestAnimationFrame(frame);
   const wl = loadWatchlist();
+  PF.open = S.settings.pfOpen !== false; loadPortfolio();
   const sym = S.settings.symbol || 'OKX:BTC-USDC';
   await loadSymbol(sym, S.settings.interval || '1h');
   await wl;
