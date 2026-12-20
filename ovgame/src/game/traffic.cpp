@@ -735,7 +735,7 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
     if (akLine) {
         // left: hier het linker spoor (Muiderpoort - Centraal: vanaf spoor 8 sluit in de spoordata alleen het linker spoor
         // aan, dus rijden de treinen daar links langs elkaar)
-        static const struct { const char* name; double x, y; bool left; } CP[] = {{"(Muiderpoort - Centraal)", 123462, 487575, true},
+        static const struct { const char* name; double x, y; bool left; bool scan = false; } CP[] = {{"(Muiderpoort - Centraal)", 123462, 487575, true},
                                                                               {"(Zaandam - Kogerveld)", 115905, 496489, true},
                                                                               {"(HSL Hollandsch Diep)", RS_VIA[0].x, RS_VIA[0].y, false},
                                                                               // Randstad: rechts rijden afdwingen op lange stukken waar de router
@@ -794,7 +794,16 @@ bool Traffic::buildPattern(Pattern& p, const World& world, const Railways& rail,
             int cnt = 0;
             Vec3 dd = dirAt(base0, dq);
             if (cp.left) dd = dd * -1.0f;
-            if (!rail.rankedTrack(Vec3(q.x, on.y, q.z), dd, 14.0f, 0, r, &cnt) || cnt < 2) continue;
+            bool found = rail.rankedTrack(Vec3(q.x, on.y, q.z), dd, 14.0f, 0, r, &cnt) && cnt >= 2;
+            for (float o = 10; cp.scan && !found && o <= 400; o += 10)
+                for (float sg : {1.0f, -1.0f}) {
+                    float dz = std::clamp(dq + sg * o, 0.0f, base0.length);
+                    Vec3 qq = base0.pos(dz);
+                    Vec3 d2 = dirAt(base0, dz);
+                    if (cp.left) d2 = d2 * -1.0f;
+                    if (!found && rail.rankedTrack(qq, d2, 14.0f, 0, r, &cnt) && cnt >= 2) { found = true; dq = dz; }
+                }
+            if (!found) continue;
             Anchor a{cp.name, r, cnt, true};
             auto it = anchors.begin();
             while (it != anchors.end() && base0.closest(it->p.x, it->p.z) < dq) ++it;
@@ -2123,19 +2132,30 @@ bool Traffic::spawn(const Service& s, const Collision& col) {
 
 void Traffic::step(float dt, const Collision& col) {
     clock_ += dt;
-    // nieuwe treinen
-    while (nextSpawn_ < services_.size() && services_[nextSpawn_].entry <= clock_) {
-        Service& s = services_[nextSpawn_];
+    // nieuwe treinen. Een rit die nog niet kan starten (begin bezet) wacht apart: eerder hield die alle latere ritten in
+    // het hele spel tegen (IC 3600 in Roosendaal: tot 10 minuten vertraging overal)
+    auto trySpawn = [&](size_t k) {  // true = afgehandeld (gestart, gedekt of vervallen)
+        Service& s = services_[k];
         if (s.hasPred) {
             // wordt gereden door de aankomende trein; alleen als die er niet is (bijv. na opnieuw starten) los beginnen
-            bool covered = false;
             for (const Train* a : active_)
-                if (a->service().next == &s || &a->service() == &s) covered = true;
-            if (covered) { nextSpawn_++; continue; }
+                if (a->service().next == &s || &a->service() == &s) return true;
         }
-        if (spawn(s, col)) nextSpawn_++;
-        else if (clock_ - s.entry > 600) nextSpawn_++;  // te laat: vervalt
-        else break;
+        if (spawn(s, col)) return true;
+        return clock_ - s.entry > 600;  // te laat: vervalt
+    };
+    for (size_t q = 0; q < waitSpawn_.size();) {
+        // ritten van dezelfde serie en hetzelfde pad blijven op volgorde: een latere wacht als een eerdere nog wacht
+        bool behind = false;
+        for (size_t e = 0; e < q && !behind; e++) behind = patternOf(&services_[waitSpawn_[e]]) == patternOf(&services_[waitSpawn_[q]]);
+        if (!behind && trySpawn(waitSpawn_[q])) waitSpawn_.erase(waitSpawn_.begin() + q);
+        else q++;
+    }
+    while (nextSpawn_ < services_.size() && services_[nextSpawn_].entry <= clock_) {
+        bool behind = false;
+        for (size_t w : waitSpawn_) behind |= patternOf(&services_[w]) == patternOf(&services_[nextSpawn_]);
+        if (behind || !trySpawn(nextSpawn_)) waitSpawn_.push_back(nextSpawn_);
+        nextSpawn_++;
     }
     for (size_t i = 0; i < runs_.size(); i++) {
         Run& r = runs_[i];
@@ -2149,10 +2169,12 @@ void Traffic::step(float dt, const Collision& col) {
         int fIdx = std::min(last, (int)(t->front() / SAMPLE) + 1);
         // gedeeld stuk met een tegenrichting vóór ons: pas inrijden als het hele stuk vrij is, en dan alles reserveren
         bool waiting = false;
+        const Run* yieldTo = nullptr;  // diag: voorrang gegeven aan
+        int blockQ = -1;               // diag: eerste bezette punt van het stuk
         for (const auto& c : r.pat->contested) {
             if (c.first <= r.i1 || c.first > target) continue;
             bool free = true;
-            for (int q = r.i1 + 1; q <= c.second && free; q++) free = !conflict(s[q], &r);
+            for (int q = r.i1 + 1; q <= c.second && free; q++) { free = !conflict(s[q], &r); if (!free) blockQ = q; }
             // eerlijk: wacht er al langer een andere trein voor een stuk dat (deels) hetzelfde spoor is, dan die eerst
             if (free)
                 for (const Run& o : runs_) {
@@ -2168,7 +2190,7 @@ void Traffic::step(float dt, const Collision& col) {
                         for (int q = r.i0; q <= r.i1 && !inside; q += 3)
                             for (int w = o.waitA; w <= o.waitB && w < (int)os.size(); w += 5)
                                 if (std::fabs(os[w].x - s[q].x) < CLEAR && std::fabs(os[w].z - s[q].z) < CLEAR) { inside = true; break; }
-                        if (!inside) { free = false; break; }
+                        if (!inside) { free = false; yieldTo = &o; break; }
                     }
                 }
             if (free) target = std::max(target, c.second);
@@ -2191,13 +2213,13 @@ void Traffic::step(float dt, const Collision& col) {
         {
             static const bool diagS = getenv("OV_SPAWNDIAG") != nullptr;  // test: waarop wacht een trein voor een sein
             if (diagS && t->waitingForSignal() && std::fmod(clock_, 60.0) < dt && r.i1 + 1 <= last) {
-                const Vec3& b = s[r.i1 + 1];
-                std::string who = waiting ? "(wacht op tegenrichting-stuk)" : "?";
+                const Vec3& b = s[waiting && blockQ >= 0 ? blockQ : r.i1 + 1];
+                std::string who = yieldTo ? "(voorrang aan " + yieldTo->train->label() + ")" : waiting ? "(wacht op tegenrichting-stuk)" : "?";
                 for (const Run& o : runs_) {
                     if (&o == &r) continue;
                     for (int q = o.i0; q <= o.i1 && q < (int)o.pat->samples.size(); q++) {
                         const Vec3& a = o.pat->samples[q];
-                        if ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z) < CLEAR * CLEAR && std::fabs(a.y - b.y) < 5.0f) { who = o.train->label(); break; }
+                        if (!yieldTo && (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z) < CLEAR * CLEAR && std::fabs(a.y - b.y) < 5.0f) { who = (waiting ? "stuk bezet door " : "") + o.train->label(); break; }
                     }
                 }
                 printf("SEINWACHT %s om %.0f door %s bij RD %.0f,%.0f\n", t->label().c_str(), clock_, who.c_str(), b.x + 161420.0, 383770.0 - b.z);
@@ -2251,6 +2273,7 @@ void Traffic::reset(double clock, const Collision& col) {
     // ruim een uur terug beginnen, zodat alle treinen die nu onderweg zijn er al zijn
     double start = clock - 4500;
     nextSpawn_ = 0;
+    waitSpawn_.clear();
     while (nextSpawn_ < services_.size() && services_[nextSpawn_].entry < start) nextSpawn_++;
     clock_ = start;
     auto keep = onLeave;

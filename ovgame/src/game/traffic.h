@@ -157,6 +157,7 @@ private:
     std::vector<Train*> active_;
     std::vector<Run> runs_;
     size_t nextSpawn_ = 0;
+    std::vector<size_t> waitSpawn_;  // ritten waarvan het begin nog bezet is (wachten zonder de rest op te houden)
     double clock_ = 0;
     std::vector<std::string> names_;
     std::string warnings_;  // overgeslagen series (debugInfo)

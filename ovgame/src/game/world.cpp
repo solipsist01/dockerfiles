@@ -1348,7 +1348,13 @@ void World::alignStationTracks() {
                 }
                 for (size_t l = 0; l < rails.size(); l++) {
                     bool any = false;
-                    for (auto& q : rails[l].pts) any |= std::hypot(q.x - X, q.z - Z) < R;
+                    for (size_t k = 0; k < rails[l].pts.size() && !any; k++) {  // ook lange rechte stukken zonder knoop in de buurt
+                        const auto& a = rails[l].pts[k];
+                        const auto& b = rails[l].pts[k + 1 < rails[l].pts.size() ? k + 1 : k];
+                        float ux = b.x - a.x, uz = b.z - a.z, uu = ux * ux + uz * uz;
+                        float t = uu > 0 ? std::clamp(((X - a.x) * ux + (Z - a.z) * uz) / uu, 0.0f, 1.0f) : 0.0f;
+                        any = std::hypot(a.x + t * ux - X, a.z + t * uz - Z) < R;
+                    }
                     if (!any) continue;
                     fprintf(o, "R %zu", l);
                     for (size_t k = 0; k < rails[l].pts.size(); k++) fprintf(o, " %.2f %.2f %.2f %.2f %.2f", rails[l].pts[k].x, rails[l].pts[k].z, rails[l].pts[k].y, orig[base[l] + k].first, orig[base[l] + k].second);
