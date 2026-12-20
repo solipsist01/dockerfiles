@@ -594,8 +594,29 @@ async function applyAnchor(token, a) {
   }
 }
 
+// Na in-/uitzoomen met een eigen (handmatig) prijsbereik: als de candles daarin een dun streepje zijn geworden of
+// helemaal buiten beeld staan, de prijsschaal weer automatisch passend maken. Bewust uitrekken blijft staan.
+let lastSpan = 0, refitTimer = 0;
+function refitIfLost() {
+  refitTimer = 0;
+  const ps = chart.priceScale('right');
+  if (ps.options().autoScale || !S.bars.length) return;
+  if (pan || vpinch || touchPts.size) { refitTimer = setTimeout(refitIfLost, 200); return; }
+  const pr = ps.getVisibleRange(), r = chart.timeScale().getVisibleLogicalRange(); if (!pr || !r) return;
+  const i0 = Math.max(0, Math.ceil(r.from)), i1 = Math.min(S.bars.length - 1, Math.floor(r.to));
+  if (i1 < i0) return;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = i0; i <= i1; i++) { const b = S.bars[i]; if (b.low < lo) lo = b.low; if (b.high > hi) hi = b.high; }
+  const span = pr.to - pr.from; if (!(span > 0)) return;
+  if ((hi - lo) / span < 0.3 || hi < pr.from || lo > pr.to) { ps.applyOptions({ autoScale: true }); renderAutoScale(); }
+}
 chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
   needDraw = true;
+  if (r) {
+    const span = r.to - r.from;
+    if (lastSpan && Math.abs(span - lastSpan) > lastSpan * 0.01) { clearTimeout(refitTimer); refitTimer = setTimeout(refitIfLost, 180); }
+    lastSpan = span;
+  }
   checkAutoIv(r);
   if (r && r.from < 80) loadOlder();
 });
