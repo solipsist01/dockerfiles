@@ -194,10 +194,15 @@ function setAllData(keepRange) {
 
 // ---------------------------------------------------------------- live updates
 
+// Ontbreken er candles tussen de laatste en de nieuwe (standby, verbinding weg)? Dan niet aanplakken maar opnieuw ophalen,
+// anders tekent de nieuwe candle direct naast de oude, alsof er niets gebeurd is.
+// Max één keer per minuut: bij een stil paar (1m zonder trades) is een gat gewoon echt en tekenen we door.
+function hasGap(t, last) { return S.info && S.info.live === 'ws' && S.iv !== '1M' && t >= last.time + 2 * ivSec() && Date.now() - resyncAt > 60000; }
 function applyBar(bar) {
   const n = S.bars.length;
-  if (!n) return;
+  if (!n || S.resyncing) return;
   const last = S.bars[n - 1];
+  if (hasGap(bar.time, last)) { resync('gat in live candles'); return; }
   if (bar.time === last.time) { S.bars[n - 1] = bar; markDirty(n - 1); }
   else if (bar.time > last.time) { S.bars.push(bar); markDirty(n); }
   else {
@@ -222,10 +227,11 @@ function flushLive() {
 }
 function onTrade(price, qty, tSec) {
   const n = S.bars.length;
-  if (!n) return;
+  if (!n || S.resyncing) return;
   const last = S.bars[n - 1];
   const sec = ivSec();
   if (tSec < last.time) return;
+  if (hasGap(tSec, last)) { resync('gat in trades'); return; }
   if (S.iv === '1M' || tSec < last.time + sec) {
     last.close = price; if (price > last.high) last.high = price; if (price < last.low) last.low = price;
     last.volume += qty; markDirty(n - 1);
@@ -457,12 +463,37 @@ async function refreshFull(token) {
     if (token !== S.token || !r.bars.length) return;
     // Samenvoegen, niet vervangen: oudere historie (en het beeld) blijft staan.
     const t0 = r.bars[0].time;
-    const keep = S.bars.filter(b => b.time < t0);
+    let keep = S.bars.filter(b => b.time < t0);
+    // Sluit de oude historie niet aan (te lang weg geweest)? Dan alleen de verse candles.
+    if (keep.length && t0 - keep[keep.length - 1].time > 2 * ivSec()) keep = [];
     if (!keep.length) S.more = r.more;
+    const r0 = curRange(), atEnd = !r0 || r0.to >= S.bars.length - 3;
     S.bars = keep.concat(r.bars);
-    setAllData({ shift: 0 });
+    if (atEnd) { setAllData(); chart.timeScale().scrollToRealTime(); } else setAllData({ shift: 0 });
   } catch (_) { /* we houden de cache */ }
 }
+// Na standby / weggeweest / gat in de live data: nieuwste candles opnieuw ophalen en live opnieuw verbinden.
+let resyncAt = 0;
+async function resync(why) {
+  if (S.resyncing || !S.info || !S.bars.length || Date.now() - resyncAt < 3000) return;
+  S.resyncing = true; resyncAt = Date.now();
+  const token = S.token;
+  console.info('candleview: opnieuw synchroniseren:', why);
+  try {
+    if (S.info.live === 'ws') { closeLiveSockets(); setLiveState('wait', 'bijwerken…'); }
+    await refreshFull(token);
+  } finally { S.resyncing = false; }
+  if (token === S.token) { startLive(); refreshQuotes(); }
+}
+let hiddenAt = 0, lastTick = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 20000) resync('terug op de pagina');
+});
+window.addEventListener('online', () => resync('weer online'));
+window.addEventListener('pageshow', e => { if (e.persisted) resync('pagina uit cache hersteld'); });
+// Standby zonder visibilitychange (laptop dicht met tab zichtbaar): timers lopen dan niet, dus een gat in de tijd.
+setInterval(() => { const now = Date.now(); if (now - lastTick > 30000 && !document.hidden) resync('tijdsprong (standby)'); lastTick = now; }, 5000);
 // Favoriete intervallen van dit symbool alvast ophalen, één voor één.
 async function prefetch(id, token) {
   await new Promise(r => setTimeout(r, 400));
@@ -507,7 +538,23 @@ function timeAtLogical(l) {
   if (l >= n - 1) return b[n - 1].time + (l - n + 1) * sec;
   const i = Math.floor(l); return b[i].time + (l - i) * (b[i + 1].time - b[i].time);
 }
+// Telefoon: vingers bijhouden. LWC rekent een pinch vanaf het begin van het gebaar; wisselen we midden in het gebaar van
+// interval, dan schiet het door. Dus pas wisselen bij loslaten, met het midden tussen de vingers als anker.
+const touchPts = new Map(); let autoPending = false;
+let touchMidX = null;
+function touchMid() { let x = 0; for (const v of touchPts.values()) x += v; x /= touchPts.size; mouse.x = touchMidX = x; mouse.in = true; }
+chartEl.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { touchPts.set(e.pointerId, e.clientX - chartEl.getBoundingClientRect().left); } }, true);
+chartEl.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) { touchPts.set(e.pointerId, e.clientX - chartEl.getBoundingClientRect().left); if (touchPts.size > 1) touchMid(); } }, true);
+const touchEnd = e => {
+  if (e.pointerType !== 'touch' || !touchPts.has(e.pointerId)) return;
+  if (touchPts.size > 1) touchMid();
+  touchPts.delete(e.pointerId);
+  if (!touchPts.size && autoPending) { autoPending = false; if (touchMidX != null) { mouse.x = touchMidX; mouse.in = true; } checkAutoIv(curRange()); }
+};
+window.addEventListener('pointerup', touchEnd, true); window.addEventListener('pointercancel', touchEnd, true);
+document.addEventListener('gesturestart', e => e.preventDefault()); // iOS Safari: niet de hele pagina zoomen
 function checkAutoIv(r) {
+  if (touchPts.size > 1) { autoPending = true; return; }
   if (!S.autoIv || autoBusy || !S.info || S.bars.length < 2 || Date.now() < autoCool || !r) return;
   const span = r.to - r.from; if (span <= 0) return;
   const sp = chart.timeScale().width() / span;
@@ -522,7 +569,10 @@ function checkAutoIv(r) {
   const tNow = Math.min(Date.now() / 1000, S.bars[S.bars.length - 1].time + ivSec());
   const anchor = { t: Math.min(timeAtLogical((x - g.x0) / g.sp), tNow), x, sp: g.sp * IV_SEC[target] / IV_SEC[S.iv] };
   autoBusy = true;
-  loadSymbol(S.info.id, target, { keepView: true, anchor }).finally(() => { autoBusy = false; autoCool = Date.now() + 250; });
+  loadSymbol(S.info.id, target, { keepView: true, anchor }).finally(() => {
+    autoBusy = false; autoCool = Date.now() + 250;
+    setTimeout(() => checkAutoIv(curRange()), 270); // ver uitgezoomd (pinch)? dan nog een stap
+  });
 }
 async function applyAnchor(token, a) {
   const ts = chart.timeScale(), w = ts.width();
@@ -1312,10 +1362,10 @@ window.addEventListener('pointerup', e => {
 chartEl.addEventListener('dblclick', () => setTimeout(renderAutoScale, 0)); // LWC: dubbelklik op de prijsas = autoscale terug
 function renderAutoScale() { $('#zoomBar [data-zoom="auto"]').classList.toggle('active', !!chart.priceScale('right').options().autoScale); }
 
-chartEl.addEventListener('pointerleave', () => { mouse.in = false; });
+chartEl.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') mouse.in = false; }); // vinger optillen = ook 'leave'
 window.addEventListener('pointermove', e => {
   const p = rel(e);
-  mouse.x = p.x; mouse.y = p.y; mouse.in = !!(e.target.closest && e.target.closest('#chart'));
+  if (touchPts.size < 2) { mouse.x = p.x; mouse.y = p.y; mouse.in = !!(e.target.closest && e.target.closest('#chart')); }
   if (S.drag) {
     const g = geom(); if (!g) return;
     if (S.drag.kind === 'draft' && S.draft) {
@@ -1476,7 +1526,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- render loop
 
-window.__cv = { S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
+window.__cv = { resync, S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
 
 function frame() {
   flushLive();

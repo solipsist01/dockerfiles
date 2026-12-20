@@ -106,7 +106,7 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 
 /* ------------------------------------------------------------ chart */
 #chartWrap { grid-area: chart; position: relative; min-width: 0; min-height: 0; background: var(--bg); }
-#chart { position: absolute; inset: 0; }
+#chart { position: absolute; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
 #overlay { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; }
 #chart[data-cursor="move"] canvas, #chart[data-cursor="move"] * { cursor: move !important; }
 #chart[data-cursor="point"] canvas, #chart[data-cursor="point"] * { cursor: pointer !important; }
