@@ -762,12 +762,32 @@ def alpaca_klines(sym, iv, end=None, since=None, limit=1000):
         params.update(start="2015-01-01T00:00:00Z", sort="desc", limit=limit)
         if end:
             params["end"] = iso(end - 1)
-    data = alpaca(f"/v2/stocks/{urllib.parse.quote(sym, safe='')}/bars", params)
+    path = f"/v2/stocks/{urllib.parse.quote(sym, safe='')}/bars"
+    sip_ok = time.time() - 20 * 60  # gratis plan: SIP mag zolang de data >15 min oud is
+    if not since and end and end < sip_ok:
+        params["feed"] = "sip"  # oudere pagina's: SIP gaat terug tot 2016, IEX pas tot medio 2020
+    data = alpaca(path, params)
     raw = data.get("bars") or []
+    more = bool(data.get("next_page_token")) or len(raw) >= limit
+    if not since and not more and params["feed"] == "iex":
+        # IEX is op: vul aan met SIP-historie van vóór de eerste IEX-candle.
+        first = from_iso(raw[-1]["t"]) if raw else min(end or sip_ok, sip_ok)
+        try:
+            older = alpaca(path, {**params, "feed": "sip", "end": iso(min(first, sip_ok) - 1),
+                                  "limit": limit - len(raw)})
+            older = [b for b in (older.get("bars") or []) if from_iso(b["t"]) < first]
+            raw += older
+            more = len(older) >= limit - len(raw) + len(older)
+        except SourceError:
+            pass
     bars = [{"time": from_iso(b["t"]), "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"], "volume": b["v"]}
             for b in raw]
     bars.sort(key=lambda b: b["time"])
-    return bars, bool(data.get("next_page_token")) or len(raw) >= limit
+    dedup = []
+    for b in bars:
+        if not dedup or b["time"] > dedup[-1]["time"]:
+            dedup.append(b)
+    return dedup, more
 
 
 def alpaca_snapshots(syms):
