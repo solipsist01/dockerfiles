@@ -115,7 +115,7 @@ const chart = LWC.createChart(chartEl, {
   kineticScroll: { mouse: false, touch: true },
   // muiswiel doen we zelf: altijd zoomen rond de candle onder de muis
   handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
-  handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+  handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true }, // vertTouchDrag ook nodig voor slepen op de prijsas
 });
 const candles = chart.addSeries(LWC.CandlestickSeries, {
   upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
@@ -543,13 +543,15 @@ function timeAtLogical(l) {
 // interval, dan schiet het door. Dus pas wisselen bij loslaten, met het midden tussen de vingers als anker.
 const touchPts = new Map(); let autoPending = false;
 let touchMidX = null;
-function touchMid() { let x = 0; for (const v of touchPts.values()) x += v; x /= touchPts.size; mouse.x = touchMidX = x; mouse.in = true; }
-chartEl.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { touchPts.set(e.pointerId, e.clientX - chartEl.getBoundingClientRect().left); } }, true);
-chartEl.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) { touchPts.set(e.pointerId, e.clientX - chartEl.getBoundingClientRect().left); if (touchPts.size > 1) touchMid(); } }, true);
+function touchMid() { let x = 0; for (const v of touchPts.values()) x += v.x; x /= touchPts.size; mouse.x = touchMidX = x; mouse.in = true; }
+function touchAt(e) { const r = chartEl.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+chartEl.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touchPts.set(e.pointerId, touchAt(e)); }, true);
+chartEl.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) { touchPts.set(e.pointerId, touchAt(e)); if (touchPts.size > 1) touchMid(); } }, true);
 const touchEnd = e => {
   if (e.pointerType !== 'touch' || !touchPts.has(e.pointerId)) return;
   if (touchPts.size > 1) touchMid();
   touchPts.delete(e.pointerId);
+  if (touchPts.size < 2) endVPinch();
   if (!touchPts.size && autoPending) { autoPending = false; if (touchMidX != null) { mouse.x = touchMidX; mouse.in = true; } checkAutoIv(curRange()); }
 };
 window.addEventListener('pointerup', touchEnd, true); window.addEventListener('pointercancel', touchEnd, true);
@@ -1436,13 +1438,45 @@ for (const ev of ['mousedown', 'touchstart']) chartEl.addEventListener(ev, e => 
 // bij de eerste beweging; dus bij indrukken uitzetten en bij loslaten terugzetten als er nauwelijks verticaal gesleept is.
 let pan = null;
 chartEl.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && touchPts.size > 1) { // tweede vinger: geen slepen maar knijpen
+    if (pan && pan.wasAuto) chart.priceScale('right').applyOptions({ autoScale: true });
+    pan = null; startVPinch(); return;
+  }
   pan = null;
-  if (swallow || e.button !== 0 || e.pointerType === 'touch') return;
+  if (swallow || e.button !== 0) return;
   const p = rel(e); if (!inPane(p) || !S.bars.length) return;
   const ps = chart.priceScale('right');
   pan = { y: e.clientY, wasAuto: ps.options().autoScale };
   if (pan.wasAuto) ps.applyOptions({ autoScale: false });
 }, true);
+// Twee vingers boven elkaar: alleen de prijs (verticaal) schalen; LWC's eigen knijpen doet alleen de tijd.
+let vpinch = null;
+function startVPinch() {
+  const [a, b] = [...touchPts.values()]; if (!a || !b) return;
+  const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+  if (dy < dx * 1.3 || dy < 30) return;
+  const ps = chart.priceScale('right'), r = ps.getVisibleRange(); if (!r) return;
+  const midY = (a.y + b.y) / 2, pMid = candles.coordinateToPrice(midY); if (pMid == null) return;
+  vpinch = { d0: dy, span0: r.to - r.from, pMid };
+  chart.applyOptions({ handleScale: { pinch: false }, handleScroll: { horzTouchDrag: false, vertTouchDrag: false } });
+}
+function endVPinch() {
+  if (!vpinch) return;
+  vpinch = null;
+  chart.applyOptions({ handleScale: { pinch: true }, handleScroll: { horzTouchDrag: true, vertTouchDrag: true } });
+  renderAutoScale();
+}
+chartEl.addEventListener('pointermove', e => {
+  if (!vpinch || e.pointerType !== 'touch' || touchPts.size < 2) return;
+  const [a, b] = [...touchPts.values()];
+  const span = vpinch.span0 * vpinch.d0 / Math.max(Math.abs(a.y - b.y), 10);
+  const g = geom(); if (!g) return;
+  const m = chart.priceScale('right').options().scaleMargins || { top: 0, bottom: 0 };
+  const inner = g.h * (1 - m.top - m.bottom), midY = (a.y + b.y) / 2;
+  const to = vpinch.pMid + (midY - g.h * m.top) / inner * span; // prijs onder het midden van de vingers blijft staan
+  chart.priceScale('right').setVisibleRange({ from: to - span, to });
+}, true);
+window.addEventListener('pointerup', () => setTimeout(renderAutoScale, 0)); // na slepen op de prijsas
 window.addEventListener('pointerup', e => {
   if (!pan) return;
   const moved = Math.abs(e.clientY - pan.y);
