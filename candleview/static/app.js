@@ -1006,11 +1006,11 @@ function renderPortfolio() {
   for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
   html += items.map(it => {
     const cls = it.pnl > 0 ? 'up' : it.pnl < 0 ? 'down' : '';
-    const sub = [it.kind, it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
+    const sub = [it.kind !== it.side ? it.kind : '', it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
     const active = S.info && it.id && S.info.id === it.id ? ' active' : '';
     return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
       `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
-      `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${it.side === 'short' ? 'SHORT' : 'LONG'}</span></b><small>${escapeHtml(sub)}</small></div>` +
+      `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${escapeHtml(String(it.side || 'long').toUpperCase())}</span></b><small>${escapeHtml(sub)}</small></div>` +
       `<div class="pf-pnl ${cls}">${fmtMoney(it.pnl, it.pnlCcy)}</div></li>`;
   }).join('');
   if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';

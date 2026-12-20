@@ -973,7 +973,7 @@ def t212_positions(c):
         out.append({
             "broker": "t212", "ticker": ticker, "id": sid,
             "display": (sid.split(":", 1)[1] if sid else ticker.split("_")[0]), "name": name,
-            "side": "short" if qty < 0 else "long", "kind": "aandeel", "qty": abs(qty),
+            "side": "short" if qty < 0 else "spot", "kind": "aandeel", "qty": abs(qty),
             "avg": r.get("averagePricePaid", r.get("averagePrice")), "price": r.get("currentPrice"),
             "ccy": inst.get("currency") or "", "pnl": pnl, "pnlCcy": wi.get("currency") or "",
             "value": wi.get("currentValue"),
@@ -1020,7 +1020,7 @@ def okx_portfolio(c):
             continue
         sid = next((f"OKX:{ccy}-{q}" for q in ("USDT", "USDC") if f"{ccy}-{q}" in insts), None)
         out.append({"broker": "okx", "ticker": ccy, "id": sid, "display": ccy, "name": f"{ccy} spot",
-                    "side": "long" if eq > 0 else "short", "kind": "spot", "qty": abs(eq),
+                    "side": "spot" if eq > 0 else "short", "kind": "spot", "qty": abs(eq),
                     "avg": _num(d.get("accAvgPx") or d.get("openAvgPx")), "price": None, "ccy": "USD",
                     "pnl": _num(d.get("spotUpl")), "pnlCcy": "USD", "value": usd})
     for p in pos or []:

@@ -292,6 +292,7 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .pf-side { font-size: 9.5px; font-weight: 750; padding: 1px 5px; border-radius: 4px; margin-left: 4px; vertical-align: 1px; }
 .pf-side.long { color: var(--up); background: rgba(46,189,133,.13); }
 .pf-side.short { color: var(--down); background: rgba(246,70,93,.13); }
+.pf-side.spot { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .pf-pnl { font-family: var(--mono); font-size: 12px; text-align: right; white-space: nowrap; }
 .pf-pnl.up { color: var(--up); }
 .pf-pnl.down { color: var(--down); }
