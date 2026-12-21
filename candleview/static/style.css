@@ -168,8 +168,8 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .wl-cols span:not(:first-child) { text-align: right; }
 #wlList { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; }
 #wlList li {
-  position: relative; display: grid; grid-template-columns: 28px 1fr 92px 64px; align-items: center; gap: 0;
-  padding: 7px 14px 7px 10px; cursor: pointer; border-left: 2px solid transparent; transition: background .1s;
+  position: relative; display: grid; grid-template-columns: 12px 28px 1fr 92px 64px; align-items: center; gap: 0;
+  padding: 7px 14px 7px 6px; cursor: pointer; border-left: 2px solid transparent; transition: background .1s;
 }
 #wlList li:hover { background: var(--hover); }
 #wlList li.active { background: var(--panel-2); border-left-color: var(--accent); }
@@ -281,7 +281,7 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .pf.closed #pfList { display: none; }
 .pf-toggle small { color: var(--dim); font-weight: 500; }
 #pfList { list-style: none; margin: 0; padding: 2px 0 6px; overflow-y: auto; }
-#pfList li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 6px; padding: 6px 12px 6px 10px; cursor: pointer; border-left: 2px solid transparent; }
+#pfList li { display: grid; grid-template-columns: 6px 34px 1fr auto; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; cursor: pointer; border-left: 2px solid transparent; }
 #pfList li:hover { background: var(--hover); }
 #pfList li.active { background: var(--panel-2); border-left-color: var(--accent); }
 #pfList li.nochart { cursor: default; opacity: .8; }
@@ -296,3 +296,10 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .pf-pnl { font-family: var(--mono); font-size: 12px; text-align: right; white-space: nowrap; }
 .pf-pnl.up { color: var(--up); }
 .pf-pnl.down { color: var(--down); }
+
+/* markt open/dicht */
+.mkt-dot { width: 6px; height: 6px; border-radius: 50%; display: block; }
+.mkt-dot.on { background: var(--up); box-shadow: 0 0 0 2px rgba(46,189,133,.16); }
+.mkt-dot.off { background: #5b6372; }
+.mkt-dot.unk { border: 1px solid #5b6372; width: 4px; height: 4px; }
+.mkt-dot.none { visibility: hidden; }

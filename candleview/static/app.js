@@ -794,6 +794,15 @@ function wlIcon(w) {
   const h = hueOf(label);
   return `<span class="wl-ic" style="background:hsl(${h} 70% 62%)">${escapeHtml(label.slice(0, 3))}</span>`;
 }
+// Groen = markt open, grijs = dicht; crypto is altijd open. Onbekend: leeg rondje.
+function mktDot(id) {
+  if (!id) return '<span class="mkt-dot none"></span>';
+  const q = S.quotes[id];
+  const open = id.startsWith('OKX:') ? true : q ? q.open : undefined;
+  const cls = open === true ? 'on' : open === false ? 'off' : 'unk';
+  const tip = open === true ? (id.startsWith('OKX:') ? 'Crypto: altijd open' : 'Beurs open') : open === false ? 'Beurs gesloten' : 'Status onbekend';
+  return `<span class="mkt-dot ${cls}" title="${tip}"></span>`;
+}
 function renderWatchlist() {
   const ul = $('#wlList');
   ul.innerHTML = S.watch.map(w => {
@@ -801,7 +810,7 @@ function renderWatchlist() {
     const p = q && q.ref ? pct(q.last, q.ref) : null;
     const precision = w.precision != null ? w.precision : 2;
     return `<li data-id="${escapeHtml(w.id)}" draggable="true" class="${S.info && S.info.id === w.id ? 'active' : ''}">` +
-      wlIcon(w) +
+      mktDot(w.id) + wlIcon(w) +
       `<div class="wl-name"><b>${escapeHtml(w.display)}</b><small>${escapeHtml(w.source === 'okx' ? (w.type === 'perp' ? 'OKX · perpetual' : 'OKX · spot') : w.name)}</small></div>` +
       `<div class="wl-last">${q && q.last != null ? fmt(q.last, precision) : '—'}</div>` +
       `<div class="wl-chg">${p == null ? '' : `<span class="${p >= 0 ? 'up' : 'down'}">${fmtPct(p)}</span>`}</div>` +
@@ -812,6 +821,8 @@ function renderWatchlist() {
 function updateWlRow(id) {
   const li = $(`#wlList li[data-id="${CSS.escape(id)}"]`); if (!li) return;
   const w = S.watch.find(x => x.id === id); const q = S.quotes[id]; if (!w || !q) return;
+  const dot = $('.mkt-dot', li); if (dot) dot.outerHTML = mktDot(id);
+  if (q.last == null) return;
   const lastEl = $('.wl-last', li);
   const old = parseFloat(lastEl.dataset.v);
   lastEl.textContent = fmt(q.last, w.precision != null ? w.precision : 2);
@@ -879,6 +890,7 @@ async function refreshQuotes() {
     const q = await api(`/api/quotes?ids=${encodeURIComponent(ids.join(','))}`);
     for (const [id, v] of Object.entries(q)) S.quotes[id] = { ...(S.quotes[id] || {}), ...v };
     S.watch.forEach(w => updateWlRow(w.id));
+    if (PF.configured.length) renderPortfolio();
     renderMarketBadge(); renderQuoteHead(); renderWlFoot();
   } catch (_) { /* stil */ }
 }
@@ -1014,7 +1026,22 @@ async function loadPortfolio(force) {
     PF.items = r.items; PF.errors = r.errors || {}; PF.configured = r.configured || [];
   } catch (e) { PF.errors = { app: e.message }; }
   renderPortfolio();
+  refreshPfQuotes();
   PF.timer = setTimeout(loadPortfolio, document.hidden ? 120000 : 30000);
+}
+// Open/dicht voor posities die niet in de watchlist staan: los verzoek, zodat trage bronnen de watchlist niet ophouden.
+let pfQuotesBusy = false, pfQuotesAt = 0;
+async function refreshPfQuotes() {
+  const known = new Set(S.watch.map(w => w.id)); if (S.info) known.add(S.info.id);
+  const ids = [...new Set(PF.items.map(it => it.id).filter(id => id && id.startsWith('STOCK:') && !known.has(id)))];
+  if (!ids.length || pfQuotesBusy || Date.now() - pfQuotesAt < 60000 && ids.every(id => S.quotes[id])) return;
+  pfQuotesBusy = true;
+  try {
+    const q = await api(`/api/quotes?ids=${encodeURIComponent(ids.join(','))}`);
+    for (const [id, v] of Object.entries(q)) S.quotes[id] = { ...(S.quotes[id] || {}), ...v };
+    pfQuotesAt = Date.now();
+    renderPortfolio();
+  } catch (_) { /* stil */ } finally { pfQuotesBusy = false; }
 }
 function renderPortfolio() {
   const box = $('#pf');
@@ -1030,7 +1057,7 @@ function renderPortfolio() {
     const sub = [it.kind !== it.side ? it.kind : '', it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
     const active = S.info && it.id && S.info.id === it.id ? ' active' : '';
     return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
-      `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
+      mktDot(it.id) + `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
       `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${escapeHtml(String(it.side || 'long').toUpperCase())}</span></b><small>${escapeHtml(sub)}</small></div>` +
       `<div class="pf-pnl ${cls}">${fmtMoney(it.pnl, it.pnlCcy)}</div></li>`;
   }).join('');

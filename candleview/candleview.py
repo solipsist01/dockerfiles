@@ -1245,7 +1245,33 @@ def api_quotes():
             for sym, res in zip(ysyms, ex.map(lambda s: _safe(yahoo_quote, s), ysyms)):
                 if res:
                     out[f"STOCK:{sym}"] = res
+    for sym in ssyms:  # geen (of geen bruikbare) koers, bv. Yahoo 429: open/dicht uit de beursuren
+        q = out.setdefault(f"STOCK:{sym}", {})
+        if q.get("open") is None:
+            q["open"] = hours_open(sym)
     return jsonify(out)
+
+
+# Gewone handelsuren per beurs (achtervoegsel zoals Yahoo); feestdagen niet meegerekend.
+EXCH_HOURS = {
+    "": ("America/New_York", (9, 30), (16, 0)), ".L": ("Europe/London", (8, 0), (16, 30)),
+    ".DE": ("Europe/Berlin", (9, 0), (17, 30)), ".F": ("Europe/Berlin", (8, 0), (22, 0)),
+    ".PA": ("Europe/Paris", (9, 0), (17, 30)), ".AS": ("Europe/Amsterdam", (9, 0), (17, 30)),
+    ".BR": ("Europe/Brussels", (9, 0), (17, 30)), ".MI": ("Europe/Rome", (9, 0), (17, 30)),
+    ".MC": ("Europe/Madrid", (9, 0), (17, 30)), ".SW": ("Europe/Zurich", (9, 0), (17, 30)),
+    ".TO": ("America/Toronto", (9, 30), (16, 0)),
+}
+
+
+def hours_open(sym):
+    suf = "" if sym.startswith("^") or "." not in sym else sym[sym.rindex("."):]
+    h = EXCH_HOURS.get(suf)
+    if not h:
+        return None
+    now = datetime.now(ZoneInfo(h[0]))
+    if now.weekday() >= 5:
+        return False
+    return h[1] <= (now.hour, now.minute) < h[2]
 
 
 def _safe(fn, *a):
