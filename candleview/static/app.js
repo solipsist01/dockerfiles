@@ -1011,7 +1011,7 @@ $('#config').addEventListener('click', async e => {
 
 // ---------------------------------------------------------------- portfolio (Trading 212 + OKX)
 
-const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set(), pct: false };
+const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set(), day: false };
 let pfRenderTimer = 0; // live koersen (websocket) werken de portfolio hooguit eens per 2 s bij
 function pfRenderSoon() { if (!pfRenderTimer) pfRenderTimer = setTimeout(() => { pfRenderTimer = 0; renderPortfolio(); }, 2000); }
 // Percentages: t.o.v. de inleg (totaal) en t.o.v. de waarde bij de dagopening (vandaag).
@@ -1021,10 +1021,11 @@ function totalPct(it) { const c = costOf(it); return c > 0 ? it.pnl / c * 100 : 
 function dayPct(it) { const q = it.id && S.quotes[it.id]; return q && q.dayOpen && q.last ? dirOf(it) * pct(q.last, q.dayOpen) : null; }
 // Dollars en stablecoins tellen samen in de totaalregel.
 const ccyGroup = c => (['USD', 'USDT', 'USDC'].includes(c) ? 'USD' : c || '?');
-function pfCell(kind, amount, pctVal, ccy, tip) {
-  const v = PF.pct ? pctVal : amount, cls = v > 0 ? 'up' : v < 0 ? 'down' : '';
-  const txt = v == null ? '—' : PF.pct ? `<span class="pf-chip ${cls}">${fmtPct(v)}</span>` : fmtMoney(v, ccy);
-  return `<div class="pf-pnl ${kind} ${PF.pct ? '' : cls}" data-sw title="${escapeHtml(tip)} · klik: ${PF.pct ? 'bedrag' : 'procent'}">${txt}</div>`;
+// Twee kolommen: bedrag en procent. De knop bovenin kiest of dat 'totaal' of 'vandaag' is.
+function pfCells(amount, pctVal, ccy, tip) {
+  const c = v => v > 0 ? 'up' : v < 0 ? 'down' : '', t = escapeHtml(tip);
+  return `<div class="pf-pnl ${c(amount)}" title="${t}">${amount == null ? '—' : fmtMoney(amount, ccy)}</div>` +
+    `<div class="pf-pnl" title="${t}">${pctVal == null ? '—' : `<span class="pf-chip ${c(pctVal)}">${fmtPct(pctVal)}</span>`}</div>`;
 }
 // Winst/verlies vandaag: verandering sinds de dagopening (crypto 00:00 UTC, aandelen de opening van de (laatste) sessie).
 function dayPnl(it) {
@@ -1075,10 +1076,9 @@ function renderPortfolio() {
   const items = [...PF.items].sort((a, b) => (a.broker > b.broker ? 1 : a.broker < b.broker ? -1 : 0) || (Math.abs(b.value || 0) - Math.abs(a.value || 0)));
   let html = '';
   for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
-  const unit = PF.pct ? '%' : '€/$';
   if (items.length) html += `<li class="pf-cols"><span></span><span></span><span></span>` +
-    `<button data-sw title="Sinds aankoop · klik: wisselen tussen bedrag en procent">Totaal <i>${unit}</i></button>` +
-    `<button data-sw title="Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is) · klik: wisselen tussen bedrag en procent">Vandaag <i>${unit}</i></button></li>`;
+    `<button data-sw title="${PF.day ? 'Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is)' : 'Sinds aankoop, procent t.o.v. je inleg'} · klik: ${PF.day ? 'totaal' : 'vandaag'}">` +
+    `${PF.day ? 'Vandaag' : 'Totaal'} <i>⇄</i></button></li>`;
   const sums = new Map(); // per munt: totaal, vandaag, inleg, waarde bij opening
   html += items.map(it => {
     const dp = dayPnl(it), q = it.id && S.quotes[it.id];
@@ -1094,20 +1094,20 @@ function renderPortfolio() {
     return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
       mktDot(it.id) + `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
       `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${escapeHtml(String(it.side || 'long').toUpperCase())}</span></b><small>${escapeHtml(sub)}</small></div>` +
-      pfCell('', it.pnl, tp, it.pnlCcy, ttip) + pfCell('pf-day', dp, dayPct(it), it.pnlCcy, dtip) + '</li>';
+      (PF.day ? pfCells(dp, dayPct(it), it.pnlCcy, dtip) : pfCells(it.pnl, tp, it.pnlCcy, ttip)) + '</li>';
   }).join('');
   // totaalregel per munt (€, $ …)
   if (items.length) for (const sm of sums.values()) {
     const tp = sm.cost > 0 ? sm.pnl / sm.cost * 100 : null, dpp = sm.open > 0 && sm.dayN ? sm.day / sm.open * 100 : null;
     html += `<li class="pf-total"><span></span><span></span><div class="wl-name"><b>Totaal ${escapeHtml(CCY_SIGN[sm.ccy] || sm.ccy)}</b><small>inleg ${fmtMoney(sm.cost, sm.ccy).replace(/^[+−]/, '')}</small></div>` +
-      pfCell('', sm.pnl, tp, sm.ccy, 'Alle posities in deze munt samen') + pfCell('pf-day', sm.dayN ? sm.day : null, dpp, sm.ccy, 'Alle posities in deze munt samen, sinds de dagopening') + '</li>';
+      (PF.day ? pfCells(sm.dayN ? sm.day : null, dpp, sm.ccy, 'Alle posities in deze munt samen, sinds de dagopening') : pfCells(sm.pnl, tp, sm.ccy, 'Alle posities in deze munt samen, sinds aankoop')) + '</li>';
   }
   if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';
   $('#pfList').innerHTML = html;
   $('#pfSum').textContent = items.length ? String(items.length) : '';
 }
 $('#pfList').addEventListener('click', e => {
-  if (e.target.closest('[data-sw]')) { PF.pct = !PF.pct; saveSettings({ pfPct: PF.pct }); renderPortfolio(); return; } // bedrag ⇄ procent
+  if (e.target.closest('[data-sw]')) { PF.day = !PF.day; saveSettings({ pfDay: PF.day }); renderPortfolio(); return; } // totaal ⇄ vandaag
   const li = e.target.closest('li[data-id]'); if (!li || !li.dataset.id) return;
   loadSymbol(li.dataset.id, S.iv);
 });
@@ -1763,7 +1763,7 @@ function frame() {
   renderHeader();
   requestAnimationFrame(frame);
   const wl = loadWatchlist();
-  PF.open = S.settings.pfOpen !== false; PF.pct = S.settings.pfPct === true; loadPortfolio();
+  PF.open = S.settings.pfOpen !== false; PF.day = S.settings.pfDay === true; loadPortfolio();
   const sym = S.settings.symbol || 'OKX:BTC-USDC';
   await loadSymbol(sym, S.settings.interval || '1h');
   await wl;

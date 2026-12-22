@@ -281,7 +281,7 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .pf.closed #pfList { display: none; }
 .pf-toggle small { color: var(--dim); font-weight: 500; }
 #pfList { list-style: none; margin: 0; padding: 2px 0 6px; overflow-y: auto; }
-#pfList li { display: grid; grid-template-columns: 6px 34px 1fr auto 62px; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; cursor: pointer; border-left: 2px solid transparent; }
+#pfList li { display: grid; grid-template-columns: 6px 34px 1fr auto 58px; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; cursor: pointer; border-left: 2px solid transparent; }
 #pfList li:hover { background: var(--hover); }
 #pfList li.active { background: var(--panel-2); border-left-color: var(--accent); }
 #pfList li.nochart { cursor: default; opacity: .8; }
@@ -305,12 +305,11 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 .mkt-dot.none { visibility: hidden; }
 #pfList li.pf-cols { cursor: default; padding-top: 2px; padding-bottom: 0; font-size: 10.5px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
 #pfList li.pf-cols span, #pfList li.pf-cols button { text-align: right; }
+#pfList li.pf-cols button { grid-column: 4 / 6; justify-self: end; border: 1px solid var(--line) !important; border-radius: 5px; padding: 1px 6px !important; }
 #pfList li.pf-cols:hover { background: none; }
-.pf-day { opacity: .92; }
 #pfList li.pf-cols button { font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; padding: 0; cursor: pointer; }
 #pfList li.pf-cols button:hover { color: var(--text); }
 #pfList li.pf-cols button i { font-style: normal; color: var(--accent); }
-.pf-pnl[data-sw] { cursor: pointer; }
 .pf-chip { display: inline-block; min-width: 48px; padding: 2px 4px; border-radius: 5px; font-size: 11.5px; text-align: right; }
 .pf-chip.up { background: rgba(46,189,133,.12); color: var(--up); }
 .pf-chip.down { background: rgba(246,70,93,.12); color: var(--down); }
