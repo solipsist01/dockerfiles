@@ -28,3 +28,20 @@ Elke dienst heeft een eigen vlak; keys worden eerst getest en pas dan opgeslagen
 - Telefoon: één vinger schuift vrij (ook omhoog/omlaag), twee vingers naast elkaar zoomen de tijd (interval wisselt bij loslaten), twee vingers boven elkaar zoomen alleen de prijs, slepen op de prijsas rekt alleen verticaal.
 - Na standby, terugkomen op de pagina of een gat in de live data haalt de grafiek zelf de nieuwste candles op en verbindt live opnieuw.
 - Long/short-positie: tekentool met doel/stop, R:R, positiegrootte uit account × risico%, en of doel of stop het eerst geraakt is. Plaatst (nog) geen orders.
+
+## Backtest (range trading op BTC)
+
+Knop **Backtest** in de bovenbalk opent een paneel onder de grafiek.
+
+- Markt: BTC/USDT, BTC/USDC of BTC-perp; interval 15m (max. 2 jaar), 1h, 4h of 1D; periode 1/2/4 jaar of alles (2017+).
+- Historie komt van `/api/history` (blokken van 10.000 candles; Binance/Bitstamp voor oud, OKX voor nieuw) en wordt in de
+  SQLite-candlecache bewaard: de eerste keer 1h-alles ~30 s, daarna direct.
+- Strategie (`static/bt-engine.js`): een range wordt herkend over de laatste *N* candles als boven- én onderkant minstens
+  X keer apart geraakt zijn, de koers een paar keer door het midden ging en de breedte tussen min/max × ATR ligt.
+  Long bij de onderkant, short bij de bovenkant; doel = overkant of midden; stop buiten de rand; range eindigt bij een
+  slot buiten de rand. Instap "op de rand" (limiet) of "reclaim" (prik buiten de range, slot weer binnen).
+- Geen vooruitkijken: handel pas vanaf de candle ná de herkenning. Pessimistisch binnen een candle (stop gaat voor doel).
+- Positiegrootte: risico % van het kapitaal bij de stop (standaard 1%), begrensd door max. hefboom; maker/taker-fees en
+  slippage op stops tellen mee.
+- Resultaat: rendement, CAGR, drawdown, winrate, gem. R, profit factor, long/short apart, equity-curve, tradelijst.
+  Klik een trade om ernaartoe te springen; ranges en trades worden in de grafiek getekend (vinkje "In grafiek").
