@@ -1,4 +1,6 @@
-/* CandleView backtest-kern: ranges (steun/weerstand) herkennen en de onder-/bovenkant ervan handelen.
+/* CandleView backtest-kern. Twee strategieën:
+ *  - 'range': ranges (steun/weerstand) herkennen en de onder-/bovenkant ervan handelen;
+ *  - 'trend': trend volgen: uitbraak uit het N-candle-kanaal (met gemiddelde-filter), meelopende ATR-stop.
  *
  * Werkt zonder vooruit te kijken: een range wordt pas herkend na de slotkoers van candle i en er wordt vanaf
  * candle i+1 gehandeld. Binnen één candle weten we de volgorde van hoog en laag niet; daarom is de simulatie
@@ -11,6 +13,12 @@
 'use strict';
 
 const DEFAULTS = {
+  strategy: 'range',   // 'range' | 'trend'
+  // trend volgen
+  entryLen: 55,        // instap bij een slot boven het hoogste (onder het laagste) van de vorige N candles
+  maLen: 200,          // alleen long boven / short onder het gemiddelde van zoveel candles (0 = uit)
+  trailAtr: 3,         // meelopende stop: zoveel ATR onder het hoogste punt sinds instap (short: boven het laagste)
+  // range trading
   lookback: 48,        // candles waarover een range gemeten wordt (minimale duur)
   minTouches: 2,       // minimaal aantal aparte aanrakingen van boven- én onderkant
   zone: 0.15,          // aanraakzone als deel van de rangebreedte
@@ -69,6 +77,80 @@ function midCrosses(b, i0, i1, mid) {
 
 function run(b, params) {
   const p = { ...DEFAULTS, ...params };
+  return p.strategy === 'trend' ? runTrend(b, p) : runRange(b, p);
+}
+
+function firstTradeIdx(b, p, startIdx) {
+  let i = -1;
+  for (let k = 0; k < b.c.length && b.t[k] < p.from; k++) i = k;
+  return Math.max(startIdx, i + 1);
+}
+
+// ---------------------------------------------------------------- trend volgen
+function runTrend(b, p) {
+  const n = b.c.length, N = Math.max(2, p.entryLen | 0), M = Math.max(0, p.maLen | 0);
+  const atr = atrSeries(b, p.atrLen);
+  const sma = new Float64Array(n);
+  if (M) { let sum = 0; for (let i = 0; i < n; i++) { sum += b.c[i]; if (i >= M) sum -= b.c[i - M]; sma[i] = i >= M - 1 ? sum / M : NaN; } }
+  const trades = [], equity = [];
+  let cap = p.capital, peak = cap, maxDD = 0, pos = null, pending = null;
+  const pct = x => x / 100, slip = pct(p.slippage), fee = pct(p.takerFee);
+  const startIdx = Math.max(N, M, p.atrLen);
+  const firstTrade = firstTradeIdx(b, p, startIdx);
+  if (n) equity.push([b.t[Math.min(firstTrade, n - 1)], cap]);
+
+  const close = (j, price, why) => {
+    const gross = pos.dir * pos.qty * (price - pos.entry);
+    const fees = pos.qty * pos.entry * fee + pos.qty * price * fee;
+    const pnl = gross - fees;
+    cap += pnl;
+    trades.push({ ...pos, exitT: b.t[j], exitIdx: j, exit: price, why, pnl, fees, r: pnl / pos.riskAmt, capAfter: cap });
+    equity.push([b.t[j], cap]);
+    if (cap > peak) peak = cap;
+    maxDD = Math.max(maxDD, (peak - cap) / peak);
+    pos = null;
+  };
+
+  for (let j = startIdx; j < n; j++) {
+    const o = b.o[j], h = b.h[j], l = b.l[j], c = b.c[j];
+    // 1. signaal van de vorige slotkoers: instappen op de open van deze candle
+    if (pending && !pos && cap > 0) {
+      const d = pending.dir, entry = o * (1 + d * slip), stop = pending.stop;
+      const dist = d * (entry - stop);
+      if (dist > 0) {
+        let qty = cap * pct(p.risk) / dist;
+        qty = Math.min(qty, cap * p.maxLev / entry);
+        pos = { dir: d, entryT: b.t[j], entryIdx: j, entry, stop, initStop: stop, target: null, rr: null, soft: null,
+          qty, riskAmt: qty * dist, ext: entry, range: -1, capBefore: cap, path: [[b.t[j], stop]] };
+      }
+    }
+    pending = null;
+    // 2. stop (intrabar; gat over de stop heen = uit op de open)
+    if (pos) {
+      if (pos.dir > 0) { if (o <= pos.stop) close(j, o * (1 - slip), 'stop'); else if (l <= pos.stop) close(j, pos.stop * (1 - slip), 'stop'); }
+      else { if (o >= pos.stop) close(j, o * (1 + slip), 'stop'); else if (h >= pos.stop) close(j, pos.stop * (1 + slip), 'stop'); }
+    }
+    // 3. op de slotkoers: stop laten meelopen (alleen in de goede richting)
+    if (pos) {
+      if (pos.dir > 0) { pos.ext = Math.max(pos.ext, h); const ns = pos.ext - p.trailAtr * atr[j]; if (ns > pos.stop) pos.stop = ns; }
+      else { pos.ext = Math.min(pos.ext, l); const ns = pos.ext + p.trailAtr * atr[j]; if (ns < pos.stop) pos.stop = ns; }
+      pos.path.push([b.t[j], pos.stop]);
+    }
+    // 4. nieuw signaal (uitbraak uit het kanaal van de vorige N candles)
+    if (!pos && j >= firstTrade - 1 && j + 1 < n) {
+      let hh = -Infinity, ll = Infinity;
+      for (let k = j - N; k < j; k++) { if (b.h[k] > hh) hh = b.h[k]; if (b.l[k] < ll) ll = b.l[k]; }
+      const up = !M || c > sma[j], dn = !M || c < sma[j];
+      if (p.sides !== 'short' && c > hh && up) pending = { dir: 1, stop: c - p.trailAtr * atr[j] };
+      else if (p.sides !== 'long' && c < ll && dn) pending = { dir: -1, stop: c + p.trailAtr * atr[j] };
+    }
+  }
+  if (pos) close(n - 1, b.c[n - 1], 'end');
+  return { params: p, ranges: [], trades, equity, stats: stats(trades, [], p, b, firstTrade, maxDD, cap) };
+}
+
+// ---------------------------------------------------------------- range trading
+function runRange(b, p) {
   const n = b.c.length, N = Math.max(5, p.lookback | 0);
   const atr = atrSeries(b, p.atrLen);
   const ranges = [], trades = [];
@@ -79,9 +161,7 @@ function run(b, params) {
   let armLong = false, armShort = false;
   const pct = x => x / 100;
   const startIdx = Math.max(N, p.atrLen);
-  let firstTrade = -1;
-  for (let i = 0; i < n && b.t[i] < p.from; i++) firstTrade = i;
-  firstTrade = Math.max(startIdx, firstTrade + 1);
+  const firstTrade = firstTradeIdx(b, p, startIdx);
   if (n) equity.push([b.t[Math.min(firstTrade, n - 1)], cap]);
 
   const close = (j, price, why) => {
@@ -257,7 +337,43 @@ function stats(trades, ranges, p, b, firstTrade, maxDD, cap) {
   };
 }
 
-const api = { run, DEFAULTS, atrSeries };
+// ---------------------------------------------------------------- deelperiodes en optimaliseren
+// Resultaat van alleen de trades die in [from, to) instapten (rendement samengesteld via pnl/kapitaal vóór de trade).
+function segment(res, b, from, to) {
+  const list = res.trades.filter(t => t.entryT >= from && t.entryT < to);
+  const s = sideStats(list);
+  let eq = 1, peak = 1, dd = 0;
+  for (const t of list) { eq *= 1 + t.pnl / t.capBefore; peak = Math.max(peak, eq); dd = Math.max(dd, (peak - eq) / peak); }
+  const gw = list.filter(t => t.pnl > 0).reduce((a, t) => a + t.pnl / t.capBefore, 0);
+  const gl = -list.filter(t => t.pnl <= 0).reduce((a, t) => a + t.pnl / t.capBefore, 0);
+  const i0 = lowerBound(b.t, Math.max(from, res.stats.from)), i1 = Math.min(b.t.length - 1, lowerBound(b.t, to) - 1);
+  const years = i1 > i0 ? (b.t[i1] - b.t[i0]) / (365.25 * 86400) : 0;
+  return { ...s, ret: eq - 1, maxDD: dd, profitFactor: gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0),
+    cagr: years > 0 && eq > 0 ? Math.pow(eq, 1 / years) - 1 : 0, years,
+    buyHold: i1 > i0 ? b.c[i1] / b.c[i0] - 1 : 0, from: i0 < b.t.length ? b.t[i0] : from, to: i1 >= 0 ? b.t[i1] : to };
+}
+function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
+
+const GRIDS = {
+  trend: { entryLen: [20, 40, 55, 100], trailAtr: [2, 3, 4, 5], maLen: [0, 100, 200] },
+  range: { entry: ['edge', 'reclaim'], stopAtr: [0.5, 1, 1.5], lookback: [48, 96], stopMode: ['wick', 'close'] },
+};
+// Alle combinaties draaien; kiezen gebeurt ALLEEN op de trades vóór 'split'. De periode erna is de controle.
+function optimize(b, base, split, minTrades = 15) {
+  const grid = GRIDS[base.strategy === 'trend' ? 'trend' : 'range'];
+  const keys = Object.keys(grid);
+  const combos = keys.reduce((acc, k) => acc.flatMap(c => grid[k].map(v => ({ ...c, [k]: v }))), [{}]);
+  const rows = combos.map(c => {
+    const res = run(b, { ...base, ...c });
+    const is = segment(res, b, 0, split), oos = segment(res, b, split, Infinity);
+    return { params: c, is, oos };
+  });
+  // score: gem. R op de in-sample-periode; te weinig trades telt niet mee
+  rows.sort((x, y) => (y.is.n >= minTrades) - (x.is.n >= minTrades) || y.is.avgR - x.is.avgR);
+  return { keys, rows };
+}
+
+const api = { run, DEFAULTS, atrSeries, segment, optimize, GRIDS };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else root.BTEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

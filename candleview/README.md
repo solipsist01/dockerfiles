@@ -29,7 +29,7 @@ Elke dienst heeft een eigen vlak; keys worden eerst getest en pas dan opgeslagen
 - Na standby, terugkomen op de pagina of een gat in de live data haalt de grafiek zelf de nieuwste candles op en verbindt live opnieuw.
 - Long/short-positie: tekentool met doel/stop, R:R, positiegrootte uit account × risico%, en of doel of stop het eerst geraakt is. Plaatst (nog) geen orders.
 
-## Backtest (range trading op BTC)
+## Backtest (BTC: range trading of trend volgen)
 
 Knop **Backtest** in de bovenbalk opent een paneel onder de grafiek.
 
@@ -47,3 +47,8 @@ Knop **Backtest** in de bovenbalk opent een paneel onder de grafiek.
   slippage op stops tellen mee.
 - Resultaat: rendement, CAGR, drawdown, winrate, gem. R, profit factor, long/short apart, equity-curve, tradelijst.
   Klik een trade om ernaartoe te springen; ranges en trades worden in de grafiek getekend (vinkje "In grafiek").
+- **Trend volgen**: instap bij een slot boven het hoogste (short: onder het laagste) van de vorige N candles, op de open van
+  de volgende candle; alleen in de richting van het gemiddelde (instelbaar, 0 = uit). Meelopende stop op × ATR van het
+  hoogste/laagste punt sinds instap; risico per trade geldt tot de eerste stop. Taker-fee + slippage op in- en uitstap.
+- **Controle (out-of-sample)**: resultaten apart vóór en ná een datum (standaard 2022). **Optimaliseer** draait een rooster
+  van instellingen, kiest de beste op alleen de periode ervóór en toont hoe ze het daarna deden (klik een rij om toe te passen).

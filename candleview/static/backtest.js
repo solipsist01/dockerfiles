@@ -1,4 +1,4 @@
-/* CandleView backtest-paneel: range trading op BTC (long onderkant, short bovenkant).
+/* CandleView backtest-paneel op BTC: range trading (long onderkant, short bovenkant) en trend volgen (kanaal-uitbraak).
  * Rekenwerk in bt-engine.js; dit bestand haalt historie op, toont resultaten en tekent ranges/trades in de grafiek. */
 (function () {
 'use strict';
@@ -18,6 +18,9 @@ const ALL_FROM = Date.UTC(2017, 0, 1) / 1000;
 
 // Velden van het formulier: [sleutel, label, type, opties/stap, uitleg]
 const FIELDS = [
+  ['entryLen', 'Kanaal-lengte (candles)', 'num', 1, 'Instap bij een slot boven het hoogste (short: onder het laagste) van zoveel vorige candles. Instap op de open van de volgende candle.'],
+  ['maLen', 'Trendfilter: gemiddelde (candles)', 'num', 10, 'Alleen long boven en short onder dit gemiddelde. 0 = geen filter.'],
+  ['trailAtr', 'Meelopende stop (× ATR)', 'num', 0.25, 'Stop op zoveel ATR van het hoogste punt sinds instap (short: laagste); ook de eerste stop. Het risico per trade geldt tot hier.'],
   ['entry', 'Instap', 'sel', [['edge', 'Op de rand (limiet)'], ['reclaim', 'Reclaim (prik + slot terug)']],
     'Rand: limietorder net binnen de onder-/bovenkant. Reclaim: pas instappen als een candle buiten de range prikt en weer binnen sluit.'],
   ['target', 'Doel', 'sel', [['opposite', 'Overkant van de range'], ['mid', 'Midden van de range']], 'Waar de winst genomen wordt.'],
@@ -41,8 +44,13 @@ const FIELDS = [
   ['slippage', 'Slippage op stops (%)', 'num', 0.01, ''],
 ];
 
+const TREND_ONLY = new Set(['entryLen', 'maLen', 'trailAtr']);
+const RANGE_ONLY = new Set(['entry', 'target', 'lookback', 'minTouches', 'zone', 'minCross', 'minWidthAtr', 'maxWidthAtr', 'entryFrac',
+  'stopAtr', 'stopMode', 'hardAtr', 'breakAtr', 'makerFee']);
+const STRATS = { range: 'range trading', trend: 'trend volgen' };
+const SPLITS = { '': 'Geen controle', '2021': 'Controle vanaf 2021', '2022': 'Controle vanaf 2022', '2023': 'Controle vanaf 2023', '2024': 'Controle vanaf 2024' };
 const BT = {
-  open: false, show: true, market: 'OKX:BTC-USDT', iv: '4h', period: 'all',
+  open: false, show: true, market: 'OKX:BTC-USDT', iv: '4h', period: 'all', split: '2022', opt: null,
   params: { ...E.DEFAULTS }, data: new Map(), res: null, sel: -1, busy: false, token: 0,
 };
 
@@ -51,11 +59,14 @@ const panel = document.createElement('section');
 panel.id = 'bt'; panel.className = 'bt hidden';
 panel.innerHTML = `
   <div class="bt-head">
-    <b class="bt-title"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></svg>Backtest <small>range trading</small></b>
+    <b class="bt-title"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></svg>Backtest</b>
+    <select id="btStrat">${Object.entries(STRATS).map(([k, v]) => `<option value="${k}">${v[0].toUpperCase() + v.slice(1)}</option>`).join('')}</select>
     <select id="btMarket">${MARKETS.map(m => `<option value="${m.id}">${m.label}</option>`).join('')}</select>
     <select id="btIv">${Object.keys(IVS).map(k => `<option value="${k}">${k}</option>`).join('')}</select>
     <select id="btPeriod">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select>
+    <select id="btSplit" title="Out-of-sample: resultaten apart tonen vóór en ná deze datum. Optimaliseren kiest alleen op de periode ervóór.">${Object.entries(SPLITS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
     <button class="btn primary" id="btRun">Start</button>
+    <button class="btn ghost" id="btOpt" title="Probeert een reeks instellingen, kiest de beste op de periode vóór de controledatum en laat zien hoe die het daarna doet">Optimaliseer</button>
     <span class="bt-status" id="btStatus"></span>
     <span class="spacer"></span>
     <label class="chk"><input type="checkbox" id="btShow" checked> In grafiek</label>
@@ -66,6 +77,7 @@ panel.innerHTML = `
     <div class="bt-res">
       <div class="bt-verdict" id="btVerdict">Kies instellingen en druk op <b>Start</b>.</div>
       <div class="bt-stats" id="btStats"></div>
+      <div class="bt-opt hidden" id="btOptBox"></div>
       <canvas id="btEq"></canvas>
     </div>
     <div class="bt-trades"><table><thead><tr><th>#</th><th>Instap</th><th></th><th>In</th><th>Uit</th><th>Reden</th><th>R</th></tr></thead><tbody id="btTrades"></tbody></table></div>
@@ -73,12 +85,13 @@ panel.innerHTML = `
 document.getElementById('app').appendChild(panel);
 
 const btn = document.createElement('button');
-btn.className = 'tb-btn'; btn.id = 'btBtn'; btn.title = 'Backtest: range trading op BTC';
+btn.className = 'tb-btn'; btn.id = 'btBtn'; btn.title = 'Backtest op BTC: range trading of trend volgen';
 btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></svg><span class="lbl">Backtest</span>';
 $('#indDrop').after(btn);
 
 function renderParams() {
-  $('#btParams').innerHTML = FIELDS.map(([k, label, type, opt, tip]) => {
+  const trend = BT.params.strategy === 'trend';
+  $('#btParams').innerHTML = FIELDS.filter(([k]) => trend ? !RANGE_ONLY.has(k) : !TREND_ONLY.has(k)).map(([k, label, type, opt, tip]) => {
     const v = BT.params[k];
     let input;
     if (type === 'sel') input = `<select data-k="${k}">${opt.map(([val, l]) => `<option value="${val}"${val === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -98,12 +111,14 @@ function readParams() {
     else { const n = parseFloat(el.value); if (!isNaN(n)) BT.params[k] = el.dataset.pct ? n / 100 : n; }
   }
   BT.params.lookback = Math.max(5, Math.min(400, Math.round(BT.params.lookback)));
+  BT.params.entryLen = Math.max(2, Math.min(400, Math.round(BT.params.entryLen)));
+  BT.params.maLen = Math.max(0, Math.min(400, Math.round(BT.params.maLen)));
 }
 
 function persist() {
   const p = {};
-  for (const [k] of FIELDS) if (BT.params[k] !== E.DEFAULTS[k]) p[k] = BT.params[k];
-  cv.saveSettings({ bt: { open: BT.open, show: BT.show, market: BT.market, iv: BT.iv, period: BT.period, params: p } });
+  for (const k of [...FIELDS.map(f => f[0]), 'strategy']) if (BT.params[k] !== E.DEFAULTS[k]) p[k] = BT.params[k];
+  cv.saveSettings({ bt: { open: BT.open, show: BT.show, market: BT.market, iv: BT.iv, period: BT.period, split: BT.split, params: p } });
 }
 
 function setOpen(on) {
@@ -124,7 +139,8 @@ function periodFrom() {
 
 async function getData(token) {
   const key = BT.market + '|' + BT.iv, sec = IVS[BT.iv];
-  const from = periodFrom(), want = from - (Math.min(400, BT.params.lookback) + 60) * sec; // + aanloop voor ATR/range
+  const warm = Math.min(400, Math.max(BT.params.lookback, BT.params.entryLen, BT.params.maLen)) + 60;
+  const from = periodFrom(), want = from - warm * sec; // + aanloop voor ATR/range/gemiddelde
   let d = BT.data.get(key);
   if (d && d.t.length && d.fromReq <= want) return d;
   const now = Date.now() / 1000;
@@ -145,6 +161,8 @@ async function getData(token) {
   return acc;
 }
 
+function splitT() { return BT.split ? Date.UTC(+BT.split, 0, 1) / 1000 : 0; }
+
 // ---------------------------------------------------------------- draaien
 let runTimer = 0;
 async function run() {
@@ -157,7 +175,7 @@ async function run() {
     await new Promise(r => setTimeout(r, 0));
     const t0 = performance.now();
     BT.res = E.run(d, { ...BT.params, from: periodFrom() });
-    BT.res.market = BT.market; BT.res.iv = BT.iv;
+    BT.res.market = BT.market; BT.res.iv = BT.iv; BT.res.data = d;
     BT.sel = -1;
     status(`${d.t.length.toLocaleString('nl-NL')} candles · ${Math.round(performance.now() - t0)} ms`);
     renderResult();
@@ -187,18 +205,22 @@ function renderResult() {
   const r = BT.res, s = r.stats;
   const good = s.avgR > 0.05 && s.profitFactor > 1.1, bad = s.avgR < 0;
   $('#btVerdict').className = 'bt-verdict ' + (s.n < 30 ? 'warn' : good ? 'good' : bad ? 'bad' : 'warn');
-  $('#btVerdict').innerHTML = !s.n ? 'Geen trades: geen ranges gevonden met deze instellingen.'
+  const sp = splitT(), seg = sp > s.from && sp < s.to;
+  const is = seg ? E.segment(r, r.data, 0, sp) : null, oos = seg ? E.segment(r, r.data, sp, Infinity) : null;
+  $('#btVerdict').innerHTML = !s.n ? 'Geen trades met deze instellingen.'
     : `<b>${good ? 'Winstgevend' : bad ? 'Verliesgevend' : 'Ongeveer break-even'}</b> · gemiddeld <b>${rfmt(s.avgR)}</b> per trade over ${s.n} trades` +
-      ` (${fmtDate(s.from)} – ${fmtDate(s.to)})` + (s.n < 30 ? ' · <b>weinig trades: niet betrouwbaar</b>' : '');
+      ` (${fmtDate(s.from)} – ${fmtDate(s.to)})` + (s.n < 30 ? ' · <b>weinig trades: niet betrouwbaar</b>' : '') +
+      (seg ? `<br>Vóór ${BT.split}: <b class="${is.avgR > 0 ? 'up' : 'down'}">${rfmt(is.avgR)}</b> (${is.n} trades, ${pct(is.ret, 0)}) · ` +
+        `vanaf ${BT.split}: <b class="${oos.avgR > 0 ? 'up' : 'down'}">${rfmt(oos.avgR)}</b> (${oos.n} trades, ${pct(oos.ret, 0)}, buy &amp; hold ${pct(oos.buyHold, 0)})` : '');
   const cell = (k, v, cls = '', tip = '') => `<div class="bt-stat" title="${esc(tip)}"><small>${k}</small><b class="${cls}">${v}</b></div>`;
   const sgn = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
   $('#btStats').innerHTML = [
     cell('Rendement', pct(s.totalReturn), sgn(s.totalReturn), `Van ${num(r.params.capital, 0)} naar ${num(s.endCap, 0)}`),
     cell('Per jaar', pct(s.cagr), sgn(s.cagr), 'Samengesteld jaarrendement (CAGR)'),
     cell('Max. drawdown', pct(-s.maxDD), 'down', 'Grootste daling vanaf een top (per gesloten trade)'),
-    cell('Trades', s.n, '', `${s.rangesTraded} van ${s.ranges} ranges verhandeld`),
+    cell('Trades', s.n, '', r.params.strategy === 'trend' ? `Gem. ${num(s.avgBars, 0)} candles in een trade` : `${s.rangesTraded} van ${s.ranges} ranges verhandeld`),
     cell('Winrate', pct(s.winrate, 0).replace('+', ''), '', `Long ${pct(s.long.winrate, 0).replace('+', '')} · short ${pct(s.short.winrate, 0).replace('+', '')}`),
-    cell('Gem. R', rfmt(s.avgR), sgn(s.avgR), `Winst gem. ${rfmt(s.avgWinR)} · verlies gem. ${rfmt(s.avgLossR)} · gepland R:R ${num(s.avgPlannedRR, 1)}`),
+    cell('Gem. R', rfmt(s.avgR), sgn(s.avgR), `Winst gem. ${rfmt(s.avgWinR)} · verlies gem. ${rfmt(s.avgLossR)}` + (r.params.strategy === 'trend' ? '' : ` · gepland R:R ${num(s.avgPlannedRR, 1)}`)),
     cell('Profit factor', isFinite(s.profitFactor) ? num(s.profitFactor) : '∞', s.profitFactor >= 1 ? 'up' : 'down', 'Bruto winst / bruto verlies'),
     cell('Verliesreeks', s.maxLossStreak, '', 'Langste reeks verliezers achter elkaar'),
     cell('Long', `${s.long.n} · ${rfmt(s.long.sumR)}`, sgn(s.long.sumR), 'Aantal · totaal R'),
@@ -209,7 +231,7 @@ function renderResult() {
   drawEquity();
   const rows = r.trades.map((t, i) => `<tr data-i="${i}" class="${t.pnl > 0 ? 'win' : 'loss'}${i === BT.sel ? ' sel' : ''}">` +
     `<td>${i + 1}</td><td>${fmtDate(t.entryT, true)}</td><td><span class="pf-side ${t.dir > 0 ? 'long' : 'short'}">${t.dir > 0 ? 'L' : 'S'}</span></td>` +
-    `<td>${num(t.entry, 0)}</td><td>${num(t.exit, 0)}</td><td>${{ stop: 'stop', close: 'slot', target: 'doel', end: 'einde' }[t.why]}</td>` +
+    `<td>${num(t.entry, 0)}</td><td>${num(t.exit, 0)}</td><td>${{ stop: t.path ? 'trail' : 'stop', close: 'slot', target: 'doel', end: 'open' }[t.why]}</td>` +
     `<td class="${t.r > 0 ? 'up' : 'down'}">${rfmt(t.r)}</td></tr>`);
   $('#btTrades').innerHTML = rows.reverse().join('') || '<tr><td colspan="7" class="muted">Geen trades</td></tr>';
 }
@@ -237,6 +259,50 @@ function drawEquity() {
   g.fillStyle = '#7c8699'; g.font = '10.5px Inter, system-ui, sans-serif';
   g.fillText(fmtDate(t0), 4, h - 2); g.textAlign = 'right'; g.fillText(fmtDate(t1), w - 4, h - 2);
   g.fillText('Equity (kapitaal ' + num(r.params.capital, 0) + ')', w - 4, 11);
+  const sp = splitT();
+  if (sp > t0 && sp < t1) {
+    const xs = X(sp);
+    g.strokeStyle = 'rgba(240,180,41,.7)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xs, 14); g.lineTo(xs, h - 14); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#f0b429'; g.textAlign = 'left'; g.fillText('controle →', xs + 4, 24);
+  }
+}
+
+// ---------------------------------------------------------------- optimaliseren (alleen op de periode vóór de controledatum)
+const OPT_LABEL = { entryLen: 'kanaal', trailAtr: 'stop×ATR', maLen: 'gem.', entry: 'instap', stopAtr: 'stop×ATR', lookback: 'range', stopMode: 'stop op' };
+const OPT_VAL = { edge: 'rand', reclaim: 'reclaim', wick: 'lont', close: 'slot' };
+async function optimize() {
+  if (!BT.split) { toastErr('Kies eerst een controledatum: optimaliseren zonder controle is precies hoe je jezelf voor de gek houdt.'); return; }
+  const token = ++BT.token;
+  $('#btOpt').disabled = true;
+  try {
+    const d = await getData(token);
+    if (token !== BT.token) return;
+    status('<span class="spinner"></span>Optimaliseren…');
+    await new Promise(r => setTimeout(r, 30));
+    const t0 = performance.now();
+    const o = E.optimize(d, { ...BT.params, from: periodFrom() }, splitT());
+    BT.opt = o;
+    const best = o.rows[0];
+    Object.assign(BT.params, best.params);
+    renderParams(); persist();
+    status(`${o.rows.length} combinaties · ${Math.round(performance.now() - t0)} ms`);
+    renderOpt();
+    await run();
+  } finally { $('#btOpt').disabled = false; }
+}
+function toastErr(m) { cv.toast(m, true); }
+function renderOpt() {
+  const o = BT.opt, box = $('#btOptBox');
+  if (!o) { box.classList.add('hidden'); return; }
+  const pos = o.rows.filter(r => r.oos.avgR > 0).length;
+  const fmtP = c => o.keys.map(k => `${OPT_LABEL[k] || k} ${OPT_VAL[c[k]] || c[k]}`).join(' · ');
+  const cellR = x => `<td class="${x.avgR > 0 ? 'up' : 'down'}">${rfmt(x.avgR)} <small>(${x.n})</small></td>`;
+  box.innerHTML = `<div class="bt-opt-head"><b>Optimalisatie</b><span>${pos} van ${o.rows.length} combinaties winstgevend vanaf ${BT.split}` +
+    ` · beste vóór ${BT.split} is toegepast</span><button class="tb-btn icon" id="btOptClose" title="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>` +
+    `<table><thead><tr><th>Instellingen</th><th>Vóór ${BT.split}</th><th>Vanaf ${BT.split}</th><th>Rend. vanaf</th></tr></thead><tbody>` +
+    o.rows.slice(0, 8).map((r, i) => `<tr data-opt="${i}"><td>${esc(fmtP(r.params))}</td>${cellR(r.is)}${cellR(r.oos)}<td class="${r.oos.ret > 0 ? 'up' : 'down'}">${pct(r.oos.ret, 0)}</td></tr>`).join('') +
+    `</tbody></table>`;
+  box.classList.remove('hidden');
 }
 
 // ---------------------------------------------------------------- naar een trade springen
@@ -275,7 +341,7 @@ cv.addOverlay((ctx, g) => {
   const r = BT.res, S = cv.S;
   if (!r || !BT.show || !BT.open || !S.info || S.info.id !== r.market || !S.bars.length) return;
   const w = g.w, h = g.h;
-  const X = t => cv.xOfTime(g, t), Y = p => cv.yOf(p);
+  const X = t => cv.xOfTime(g, t), Y = p => p == null ? null : cv.yOf(p);
   const lastT = S.bars[S.bars.length - 1].time;
   // ranges
   for (const rg of r.ranges) {
@@ -297,9 +363,22 @@ cv.addOverlay((ctx, g) => {
     const ye = Y(t.entry), ys = Y(t.stop), yt = Y(t.target), yx = Y(t.exit);
     if (ye == null) return;
     const sel = i === BT.sel;
-    ctx.fillStyle = `rgba(46,189,133,${sel ? 0.22 : 0.12})`; ctx.fillRect(x1, Math.min(ye, yt), x2 - x1, Math.abs(yt - ye));
-    ctx.fillStyle = `rgba(246,70,93,${sel ? 0.22 : 0.12})`; ctx.fillRect(x1, Math.min(ye, ys), x2 - x1, Math.abs(ys - ye));
     const win = t.pnl > 0;
+    if (t.path) { // trend: vlak van instap tot uitstap, meelopende stop als trap
+      ctx.fillStyle = win ? `rgba(46,189,133,${sel ? 0.2 : 0.1})` : `rgba(246,70,93,${sel ? 0.2 : 0.1})`;
+      ctx.fillRect(x1, Math.min(ye, yx), x2 - x1, Math.abs(yx - ye));
+      ctx.strokeStyle = 'rgba(246,70,93,.85)'; ctx.lineWidth = 1; ctx.beginPath();
+      let first = true, py = null;
+      for (const [pt, pv] of t.path) {
+        const px = X(pt), y = Y(pv); if (px == null || y == null) continue;
+        if (first) { ctx.moveTo(px, y); first = false; } else { ctx.lineTo(px, py); ctx.lineTo(px, y); }
+        py = y;
+      }
+      if (!first) { ctx.lineTo(x2, py); ctx.stroke(); }
+    } else {
+      ctx.fillStyle = `rgba(46,189,133,${sel ? 0.22 : 0.12})`; ctx.fillRect(x1, Math.min(ye, yt), x2 - x1, Math.abs(yt - ye));
+      ctx.fillStyle = `rgba(246,70,93,${sel ? 0.22 : 0.12})`; ctx.fillRect(x1, Math.min(ye, ys), x2 - x1, Math.abs(ys - ye));
+    }
     ctx.strokeStyle = win ? '#2ebd85' : '#f6465d'; ctx.lineWidth = sel ? 2 : 1.2; ctx.setLineDash([4, 3]);
     ctx.beginPath(); ctx.moveTo(x1, ye); ctx.lineTo(x2, yx); ctx.stroke(); ctx.setLineDash([]);
     // instap-driehoek
@@ -328,6 +407,9 @@ cv.addOverlay((ctx, g) => {
 btn.addEventListener('click', () => setOpen(!BT.open));
 $('#btClose').addEventListener('click', () => setOpen(false));
 $('#btRun').addEventListener('click', run);
+$('#btOpt').addEventListener('click', optimize);
+$('#btStrat').addEventListener('change', e => { BT.params.strategy = e.target.value; BT.opt = null; renderOpt(); renderParams(); persist(); if (BT.res) run(); });
+$('#btSplit').addEventListener('change', e => { BT.split = e.target.value; BT.opt = null; renderOpt(); persist(); if (BT.res) { renderResult(); } });
 $('#btShow').addEventListener('change', e => { BT.show = e.target.checked; cv.redraw(); persist(); });
 for (const [id, k] of [['#btMarket', 'market'], ['#btIv', 'iv'], ['#btPeriod', 'period']]) {
   $(id).addEventListener('change', e => { BT[k] = e.target.value; persist(); if (BT.res) run(); });
@@ -338,7 +420,10 @@ panel.addEventListener('change', e => {
   persist(); rerunSoon();
 });
 panel.addEventListener('click', e => {
-  if (e.target.closest('#btReset')) { BT.params = { ...E.DEFAULTS }; renderParams(); persist(); rerunSoon(); return; }
+  if (e.target.closest('#btReset')) { BT.params = { ...E.DEFAULTS, strategy: BT.params.strategy }; renderParams(); persist(); rerunSoon(); return; }
+  if (e.target.closest('#btOptClose')) { BT.opt = null; renderOpt(); return; }
+  const orow = e.target.closest('#btOptBox tr[data-opt]');
+  if (orow && BT.opt) { Object.assign(BT.params, BT.opt.rows[+orow.dataset.opt].params); renderParams(); persist(); run(); return; }
   const tr = e.target.closest('#btTrades tr[data-i]'); if (tr) goTrade(+tr.dataset.i);
 });
 window.addEventListener('resize', () => { if (BT.open) drawEquity(); });
@@ -350,9 +435,12 @@ window.addEventListener('resize', () => { if (BT.open) drawEquity(); });
   if (MARKETS.some(m => m.id === s.market)) BT.market = s.market;
   if (IVS[s.iv]) BT.iv = s.iv;
   if (PERIODS[s.period]) BT.period = s.period;
+  if (s.split != null && s.split in SPLITS) BT.split = s.split;
   BT.show = s.show !== false;
   Object.assign(BT.params, s.params || {});
+  if (!STRATS[BT.params.strategy]) BT.params.strategy = 'range';
   $('#btMarket').value = BT.market; $('#btIv').value = BT.iv; $('#btPeriod').value = BT.period; $('#btShow').checked = BT.show;
+  $('#btStrat').value = BT.params.strategy; $('#btSplit').value = BT.split;
   renderParams();
   if (s.open) setOpen(true);
 })();
