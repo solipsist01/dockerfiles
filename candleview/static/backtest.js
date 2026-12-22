@@ -31,6 +31,9 @@ const FIELDS = [
   ['maxWidthAtr', 'Breedte max (× ATR)', 'num', 0.5, ''],
   ['entryFrac', 'Instap binnen rand (% breedte)', 'pct', 1, 'Alleen bij instap op de rand.'],
   ['stopAtr', 'Stop buiten rand/lont (× ATR)', 'num', 0.1, ''],
+  ['stopMode', 'Stop werkt op', 'sel', [['wick', 'Elke aanraking (lont)'], ['close', 'Slotkoers + noodstop']],
+    'Slotkoers: alleen uit als een candle voorbij de stop sluit; lonten tellen niet. Een noodstop verderop vangt crashes op.'],
+  ['hardAtr', 'Noodstop verder (× ATR)', 'num', 0.25, 'Alleen bij stop op slotkoers. Het risico per trade (1%) geldt tot deze noodstop.'],
   ['breakAtr', 'Range gebroken bij slot buiten (× ATR)', 'num', 0.1, 'Daarna wordt een nieuwe range gezocht.'],
   ['maxLev', 'Max. hefboom', 'num', 1, 'Positie wordt kleiner als 1% risico meer hefboom zou vragen.'],
   ['makerFee', 'Fee maker (%)', 'num', 0.01, 'Limietorders: instap op de rand en het doel.'],
@@ -85,6 +88,7 @@ function renderParams() {
   }).join('') + '<button class="btn ghost" id="btReset">Standaardwaarden</button>';
   const dis = BT.params.entry !== 'edge';
   const ef = $('#btParams [data-k="entryFrac"]'); if (ef) ef.closest('label').classList.toggle('off', dis);
+  const ha = $('#btParams [data-k="hardAtr"]'); if (ha) ha.closest('label').classList.toggle('off', BT.params.stopMode !== 'close');
 }
 
 function readParams() {
@@ -205,7 +209,7 @@ function renderResult() {
   drawEquity();
   const rows = r.trades.map((t, i) => `<tr data-i="${i}" class="${t.pnl > 0 ? 'win' : 'loss'}${i === BT.sel ? ' sel' : ''}">` +
     `<td>${i + 1}</td><td>${fmtDate(t.entryT, true)}</td><td><span class="pf-side ${t.dir > 0 ? 'long' : 'short'}">${t.dir > 0 ? 'L' : 'S'}</span></td>` +
-    `<td>${num(t.entry, 0)}</td><td>${num(t.exit, 0)}</td><td>${{ stop: 'stop', target: 'doel', end: 'einde' }[t.why]}</td>` +
+    `<td>${num(t.entry, 0)}</td><td>${num(t.exit, 0)}</td><td>${{ stop: 'stop', close: 'slot', target: 'doel', end: 'einde' }[t.why]}</td>` +
     `<td class="${t.r > 0 ? 'up' : 'down'}">${rfmt(t.r)}</td></tr>`);
   $('#btTrades').innerHTML = rows.reverse().join('') || '<tr><td colspan="7" class="muted">Geen trades</td></tr>';
 }
@@ -305,6 +309,10 @@ cv.addOverlay((ctx, g) => {
     if (up) { ctx.moveTo(x1, ye + 2); ctx.lineTo(x1 - s, ye + 2 + s * 1.6); ctx.lineTo(x1 + s, ye + 2 + s * 1.6); }
     else { ctx.moveTo(x1, ye - 2); ctx.lineTo(x1 - s, ye - 2 - s * 1.6); ctx.lineTo(x1 + s, ye - 2 - s * 1.6); }
     ctx.closePath(); ctx.fill();
+    if (t.soft != null) { // stop op slotkoers: stippellijn; het rode vlak loopt door tot de noodstop
+      const yso = Y(t.soft);
+      if (yso != null) { ctx.strokeStyle = 'rgba(246,70,93,.9)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x1, yso); ctx.lineTo(x2, yso); ctx.stroke(); ctx.setLineDash([]); }
+    }
     ctx.beginPath(); ctx.arc(x2, yx, 3, 0, Math.PI * 2); ctx.fillStyle = win ? '#2ebd85' : '#f6465d'; ctx.fill();
     if (g.sp > 2.5 || sel) {
       ctx.font = '600 10.5px Inter, system-ui, sans-serif'; ctx.textAlign = 'left';
@@ -326,7 +334,7 @@ for (const [id, k] of [['#btMarket', 'market'], ['#btIv', 'iv'], ['#btPeriod', '
 }
 panel.addEventListener('change', e => {
   const el = e.target.closest('#btParams [data-k]'); if (!el) return;
-  readParams(); if (el.dataset.k === 'entry') renderParams();
+  readParams(); if (el.dataset.k === 'entry' || el.dataset.k === 'stopMode') renderParams();
   persist(); rerunSoon();
 });
 panel.addEventListener('click', e => {

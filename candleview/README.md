@@ -41,6 +41,8 @@ Knop **Backtest** in de bovenbalk opent een paneel onder de grafiek.
   Long bij de onderkant, short bij de bovenkant; doel = overkant of midden; stop buiten de rand; range eindigt bij een
   slot buiten de rand. Instap "op de rand" (limiet) of "reclaim" (prik buiten de range, slot weer binnen).
 - Geen vooruitkijken: handel pas vanaf de candle ná de herkenning. Pessimistisch binnen een candle (stop gaat voor doel).
+- Stop op slotkoers (optie): pas uit als een candle voorbij de stop sluit, lonten tellen niet; een noodstop
+  (× ATR verder) vangt crashes op en het risico % geldt tot die noodstop.
 - Positiegrootte: risico % van het kapitaal bij de stop (standaard 1%), begrensd door max. hefboom; maker/taker-fees en
   slippage op stops tellen mee.
 - Resultaat: rendement, CAGR, drawdown, winrate, gem. R, profit factor, long/short apart, equity-curve, tradelijst.

@@ -21,6 +21,8 @@ const DEFAULTS = {
   entryFrac: 0.10,     // edge: instap zo ver binnen de rand (deel van de breedte)
   target: 'opposite',  // 'opposite' = vlak voor de overkant, 'mid' = midden van de range
   stopAtr: 0.5,        // stop zo ver buiten de rand (edge) of de lont (reclaim), in ATR
+  stopMode: 'wick',    // 'wick' = stop wordt intrabar geraakt; 'close' = pas uit bij een slot voorbij de stop (lonten tellen niet)
+  hardAtr: 1.5,        // close-modus: noodstop nog zo ver voorbij de stop, in ATR; het risico (1%) geldt tot de noodstop
   breakAtr: 0.5,       // range is gebroken bij een slot zo ver buiten de rand, in ATR
   sides: 'both',       // 'both' | 'long' | 'short'
   risk: 1,             // % van het kapitaal per trade
@@ -83,7 +85,7 @@ function run(b, params) {
   if (n) equity.push([b.t[Math.min(firstTrade, n - 1)], cap]);
 
   const close = (j, price, why) => {
-    const fee = why === 'target' ? pct(p.makerFee) : pct(p.takerFee);
+    const fee = why === 'target' ? pct(p.makerFee) : pct(p.takerFee); // stop, slot-stop en einde: marktorder
     const gross = pos.dir * pos.qty * (price - pos.entry);
     const fees = pos.qty * pos.entry * pos.feeIn + pos.qty * price * fee;
     const pnl = gross - fees;
@@ -98,14 +100,26 @@ function run(b, params) {
   };
 
   const open = (j, dir, entry, stop, target, feeIn, rr) => {
+    let soft = null;
+    if (p.stopMode === 'close') { // stop op slotkoers + noodstop verderop
+      soft = stop; stop = stop - dir * p.hardAtr * (rng ? rng.atr : 0);
+      rr = Math.abs(target - entry) / Math.abs(entry - stop);
+    }
     const dist = Math.abs(entry - stop);
     if (!(dist > 0) || cap <= 0) return false;
     const riskAmt = cap * pct(p.risk);
     let qty = riskAmt / dist;
     const maxQty = cap * p.maxLev / entry;
     if (qty > maxQty) qty = maxQty;
-    pos = { dir, entryT: b.t[j], entryIdx: j, entry, stop, target, qty, riskAmt: qty * dist, feeIn, range: ranges.length - 1, capBefore: cap, rr };
+    pos = { dir, entryT: b.t[j], entryIdx: j, entry, stop, soft, target, qty, riskAmt: qty * dist, feeIn, range: ranges.length - 1, capBefore: cap, rr };
     return true;
+  };
+
+  // Slot-stop: sluit de candle voorbij de (zachte) stop, dan uit tegen de slotkoers.
+  const closeCheck = j => {
+    if (!pos || pos.soft == null) return;
+    const c = b.c[j], slip = pct(p.slippage);
+    if (pos.dir > 0 ? c < pos.soft : c > pos.soft) close(j, c * (1 - pos.dir * slip), 'close');
   };
 
   for (let j = startIdx; j < n; j++) {
@@ -126,6 +140,7 @@ function run(b, params) {
         else if (h >= pos.stop) close(j, pos.stop * (1 + slip), 'stop');
         else if (l <= pos.target) close(j, pos.target, 'target');
       }
+      closeCheck(j);
     }
 
     // 2. instappen binnen een actieve range
@@ -145,10 +160,14 @@ function run(b, params) {
         else side = hitL ? 1 : hitS ? -1 : 0;
         if (side > 0) {
           const px = Math.min(o, eL);
-          if (open(j, 1, px, sL, tL, pct(p.makerFee), (tL - px) / (px - sL)) && l <= sL) close(j, sL * (1 - pct(p.slippage)), 'stop');
+          if (open(j, 1, px, sL, tL, pct(p.makerFee), (tL - px) / (px - sL))) {
+            if (l <= pos.stop) close(j, pos.stop * (1 - pct(p.slippage)), 'stop'); else closeCheck(j);
+          }
         } else if (side < 0) {
           const px = Math.max(o, eS);
-          if (open(j, -1, px, sS, tS, pct(p.makerFee), (px - tS) / (sS - px)) && h >= sS) close(j, sS * (1 + pct(p.slippage)), 'stop');
+          if (open(j, -1, px, sS, tS, pct(p.makerFee), (px - tS) / (sS - px))) {
+            if (h >= pos.stop) close(j, pos.stop * (1 + pct(p.slippage)), 'stop'); else closeCheck(j);
+          }
         }
       } else { // reclaim: prik onder/boven de rand, slot weer binnen (aan de goede kant van het midden)
         const tL = p.target === 'mid' ? mid : top - p.zone * w;
