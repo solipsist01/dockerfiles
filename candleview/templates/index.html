@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=34">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=35">
 </head>
 <body>
 <div id="app">
@@ -78,21 +78,23 @@
     <div id="chartMsg" class="chart-msg hidden"></div>
   </main>
 
-  <aside id="watchlist">
-    <div id="pf" class="pf hidden">
-      <div class="wl-head pf-head">
-        <button class="pf-toggle" id="pfToggle" title="In-/uitklappen"><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg><span>Portfolio</span><small id="pfSum"></small></button>
-        <button class="tb-btn icon" id="pfRefresh" title="Nu bijwerken"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+  <aside id="watchlist" data-tab="wl">
+    <div class="wl-head side-head">
+      <div class="side-tabs">
+        <button class="side-tab" id="tabPf" data-tab="pf">Portfolio <small id="pfSum"></small></button>
+        <button class="side-tab" data-tab="wl">Watchlist</button>
       </div>
+      <button class="tb-btn icon tab-pf" id="pfRefresh" title="Nu bijwerken"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+      <button class="tb-btn icon tab-wl" id="wlAdd" title="Toevoegen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div id="pf" class="pf tab-pf">
       <ul id="pfList"></ul>
     </div>
-    <div class="wl-head">
-      <span>Watchlist</span>
-      <button class="tb-btn icon" id="wlAdd" title="Toevoegen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <div class="wl-body tab-wl">
+      <div class="wl-cols"><span>Symbool</span><span>Laatste</span><span>Wijz.</span></div>
+      <ul id="wlList"></ul>
+      <div class="wl-foot" id="wlFoot"></div>
     </div>
-    <div class="wl-cols"><span>Symbool</span><span>Laatste</span><span>Wijz.</span></div>
-    <ul id="wlList"></ul>
-    <div class="wl-foot" id="wlFoot"></div>
   </aside>
 </div>
 
@@ -155,6 +157,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=34"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=35"></script>
 </body>
 </html>

@@ -1068,9 +1068,7 @@ async function refreshPfQuotes() {
   } catch (_) { /* stil */ } finally { pfQuotesBusy = false; }
 }
 function renderPortfolio() {
-  const box = $('#pf');
-  box.classList.toggle('hidden', !PF.configured.length);
-  box.classList.toggle('closed', !PF.open);
+  sideTab();
   if (!PF.configured.length) return;
   // per broker, dan grootste waarde eerst
   const items = [...PF.items].sort((a, b) => (a.broker > b.broker ? 1 : a.broker < b.broker ? -1 : 0) || (Math.abs(b.value || 0) - Math.abs(a.value || 0)));
@@ -1111,7 +1109,15 @@ $('#pfList').addEventListener('click', e => {
   const li = e.target.closest('li[data-id]'); if (!li || !li.dataset.id) return;
   loadSymbol(li.dataset.id, S.iv);
 });
-$('#pfToggle').addEventListener('click', () => { PF.open = !PF.open; saveSettings({ pfOpen: PF.open }); renderPortfolio(); });
+// Portfolio en watchlist als tabbladen; zonder gekoppelde broker alleen de watchlist.
+let SIDE_TAB = 'pf';
+function sideTab(t) {
+  if (t) { SIDE_TAB = t; saveSettings({ sideTab: t }); }
+  const aside = $('#watchlist'), hasPf = PF.configured.length > 0;
+  aside.classList.toggle('no-pf', !hasPf);
+  aside.dataset.tab = hasPf ? SIDE_TAB : 'wl';
+}
+document.querySelectorAll('.side-tab').forEach(b => b.addEventListener('click', () => sideTab(b.dataset.tab)));
 $('#pfRefresh').addEventListener('click', () => loadPortfolio(true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPortfolio(); });
 
@@ -1763,7 +1769,7 @@ function frame() {
   renderHeader();
   requestAnimationFrame(frame);
   const wl = loadWatchlist();
-  PF.open = S.settings.pfOpen !== false; PF.day = S.settings.pfDay === true; loadPortfolio();
+  SIDE_TAB = S.settings.sideTab === 'wl' ? 'wl' : 'pf'; sideTab(); PF.day = S.settings.pfDay === true; loadPortfolio();
   const sym = S.settings.symbol || 'OKX:BTC-USDC';
   await loadSymbol(sym, S.settings.interval || '1h');
   await wl;

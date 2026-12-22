@@ -272,14 +272,15 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
   .live span { display: none; }
 }
 
-/* portfolio boven de watchlist */
-.pf { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); max-height: 45%; min-height: 0; }
-.pf-head { padding-left: 6px; }
-.pf-toggle { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 13.5px; }
-.pf-toggle svg { width: 16px; height: 16px; transition: transform .15s; }
-.pf.closed .pf-toggle svg { transform: rotate(-90deg); }
-.pf.closed #pfList { display: none; }
-.pf-toggle small { color: var(--dim); font-weight: 500; }
+/* portfolio en watchlist als tabbladen */
+.side-head { padding-left: 8px; }
+.side-tabs { display: flex; gap: 2px; margin-right: auto; }
+.side-tab { font: inherit; font-weight: 650; font-size: 13.5px; color: var(--dim); padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.side-tab:hover { color: var(--text); background: var(--hover); }
+.side-tab small { color: var(--dim); font-weight: 500; margin-left: 2px; }
+#watchlist[data-tab="pf"] .side-tab[data-tab="pf"], #watchlist[data-tab="wl"] .side-tab[data-tab="wl"] { color: var(--text); background: var(--panel-2); }
+#watchlist[data-tab="pf"] .tab-wl, #watchlist[data-tab="wl"] .tab-pf, #watchlist.no-pf .side-tab[data-tab="pf"] { display: none !important; }
+.wl-body, .pf { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #pfList { list-style: none; margin: 0; padding: 2px 0 6px; overflow-y: auto; }
 #pfList li { display: grid; grid-template-columns: 6px 34px 1fr auto 58px; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; cursor: pointer; border-left: 2px solid transparent; }
 #pfList li:hover { background: var(--hover); }
