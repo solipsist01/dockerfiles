@@ -418,6 +418,7 @@ def okx_quotes(insts):
             continue
         last = float(r["last"])
         out[f"OKX:{inst}"] = {"last": last, "ref": float(r["open24h"]) or None, "open": True,
+                              "dayOpen": float(r.get("sodUtc0") or 0) or None,  # dagopening 00:00 UTC (= TradingView/Binance-dagcandle)
                               "high": float(r["high24h"]), "low": float(r["low24h"]),
                               "vol": float(r["volCcy24h"]) * (last if inst.endswith("-SWAP") else 1)}
     return out
@@ -542,8 +543,13 @@ def yahoo_chart(sym, params):
     return res
 
 
+def yahoo_day(sym):
+    """Dagcandle van vandaag (of de laatste handelsdag) inclusief meta."""
+    return cache.get(("yday", sym), 10, lambda: yahoo_chart(sym, {"range": "1d", "interval": "1d"}))
+
+
 def yahoo_meta(sym):
-    return cache.get(("ymeta", sym), 10, lambda: yahoo_chart(sym, {"range": "1d", "interval": "1d"})["meta"])
+    return yahoo_day(sym)["meta"]
 
 
 def yahoo_info(sym):
@@ -666,10 +672,13 @@ def yahoo_klines(sym, iv, end=None, since=None, limit=1000):
 
 
 def yahoo_quote(sym):
-    meta = yahoo_meta(sym)
+    res = yahoo_day(sym)
+    meta = res["meta"]
     period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     now = time.time()
+    opens = (((res.get("indicators") or {}).get("quote") or [{}])[0].get("open")) or []
     return {
+        "dayOpen": next((x for x in reversed(opens) if x), None),  # opening van de (laatste) sessie
         "last": meta.get("regularMarketPrice"),
         "ref": meta.get("chartPreviousClose") or meta.get("previousClose"),
         "open": bool(period.get("start") and period["start"] <= now < period.get("end", 0)),
@@ -808,6 +817,7 @@ def alpaca_quotes(syms):
         last = (sn.get("latestTrade") or {}).get("p") or (sn.get("dailyBar") or {}).get("c")
         ref = (sn.get("prevDailyBar") or {}).get("c")
         out[f"STOCK:{sym}"] = {"last": last, "ref": ref, "open": is_open,
+                               "dayOpen": (sn.get("dailyBar") or {}).get("o"),  # opening van de (laatste) sessie
                                "high": (sn.get("dailyBar") or {}).get("h"), "low": (sn.get("dailyBar") or {}).get("l")}
     return out
 

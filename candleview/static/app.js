@@ -898,6 +898,7 @@ setInterval(() => {
   if (document.hidden) return;
   const hasYahoo = S.watch.some(w => w.source === 'stock') || (S.info && S.info.source === 'stock');
   if (hasYahoo) refreshQuotes();
+  if (PF.items.length) refreshPfQuotes();
 }, 15000);
 
 const tick = { ws: null, key: '', timer: null };
@@ -914,8 +915,9 @@ function connectTickerWs() {
     for (const d of data) {
       const id = 'OKX:' + d.instId, last = +d.last;
       const vol = +d.volCcy24h * (d.instId.endsWith('-SWAP') ? last : 1);
-      S.quotes[id] = { ...(S.quotes[id] || {}), last, ref: +d.open24h, high: +d.high24h, low: +d.low24h, vol, open: true };
+      S.quotes[id] = { ...(S.quotes[id] || {}), last, ref: +d.open24h, high: +d.high24h, low: +d.low24h, vol, open: true, dayOpen: +d.sodUtc0 || undefined };
       updateWlRow(id);
+      if (PF.ids.has(id)) pfRenderSoon();
       if (S.info && S.info.id === id) { renderQuoteHead(); renderWlFoot(); }
     }
   }, null, () => {
@@ -1009,7 +1011,15 @@ $('#config').addEventListener('click', async e => {
 
 // ---------------------------------------------------------------- portfolio (Trading 212 + OKX)
 
-const PF = { items: [], errors: {}, configured: [], timer: null, open: true };
+const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set() };
+let pfRenderTimer = 0; // live koersen (websocket) werken de portfolio hooguit eens per 2 s bij
+function pfRenderSoon() { if (!pfRenderTimer) pfRenderTimer = setTimeout(() => { pfRenderTimer = 0; renderPortfolio(); }, 2000); }
+// Winst/verlies vandaag: verandering sinds de dagopening (crypto 00:00 UTC, aandelen de opening van de (laatste) sessie).
+function dayPnl(it) {
+  const q = it.id && S.quotes[it.id];
+  if (!q || !q.dayOpen || !q.last || it.value == null) return null;
+  return (it.side === 'short' ? -1 : 1) * Math.abs(it.value) * (q.last - q.dayOpen) / q.last;
+}
 function fmtNum(x, d) { return x == null || isNaN(x) ? '—' : Number(x).toLocaleString('nl-NL', { maximumFractionDigits: d }); }
 function fmtQty(x) { return x == null ? '' : fmtNum(x, x >= 100 ? 0 : x >= 1 ? 4 : 8); }
 const CCY_SIGN = { USD: '$', EUR: '€', GBP: '£' };
@@ -1024,6 +1034,7 @@ async function loadPortfolio(force) {
   try {
     const r = await api('/api/portfolio' + (force ? '?t=' + Date.now() : ''));
     PF.items = r.items; PF.errors = r.errors || {}; PF.configured = r.configured || [];
+    PF.ids = new Set(PF.items.map(it => it.id).filter(Boolean));
   } catch (e) { PF.errors = { app: e.message }; }
   renderPortfolio();
   refreshPfQuotes();
@@ -1033,8 +1044,8 @@ async function loadPortfolio(force) {
 let pfQuotesBusy = false, pfQuotesAt = 0;
 async function refreshPfQuotes() {
   const known = new Set(S.watch.map(w => w.id)); if (S.info) known.add(S.info.id);
-  const ids = [...new Set(PF.items.map(it => it.id).filter(id => id && id.startsWith('STOCK:') && !known.has(id)))];
-  if (!ids.length || pfQuotesBusy || Date.now() - pfQuotesAt < 60000 && ids.every(id => S.quotes[id])) return;
+  const ids = [...new Set(PF.items.map(it => it.id).filter(id => id && !known.has(id)))];
+  if (!ids.length || pfQuotesBusy || Date.now() - pfQuotesAt < 14000 && ids.every(id => S.quotes[id])) return;
   pfQuotesBusy = true;
   try {
     const q = await api(`/api/quotes?ids=${encodeURIComponent(ids.join(','))}`);
@@ -1052,14 +1063,19 @@ function renderPortfolio() {
   const items = [...PF.items].sort((a, b) => (a.broker > b.broker ? 1 : a.broker < b.broker ? -1 : 0) || (Math.abs(b.value || 0) - Math.abs(a.value || 0)));
   let html = '';
   for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
+  if (items.length) html += '<li class="pf-cols"><span></span><span></span><span></span><span>Totaal</span><span title="Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is)">Vandaag</span></li>';
   html += items.map(it => {
     const cls = it.pnl > 0 ? 'up' : it.pnl < 0 ? 'down' : '';
+    const dp = dayPnl(it), dcls = dp > 0 ? 'up' : dp < 0 ? 'down' : '';
+    const q = it.id && S.quotes[it.id];
+    const dtip = dp == null ? 'Geen dagopening bekend' : `Sinds opening ${fmtNum(q.dayOpen, q.dayOpen < 1 ? 6 : 2)} → ${fmtNum(q.last, q.last < 1 ? 6 : 2)} (${fmtPct(pct(q.last, q.dayOpen))})`;
     const sub = [it.kind !== it.side ? it.kind : '', it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
     const active = S.info && it.id && S.info.id === it.id ? ' active' : '';
     return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
       mktDot(it.id) + `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
       `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${escapeHtml(String(it.side || 'long').toUpperCase())}</span></b><small>${escapeHtml(sub)}</small></div>` +
-      `<div class="pf-pnl ${cls}">${fmtMoney(it.pnl, it.pnlCcy)}</div></li>`;
+      `<div class="pf-pnl ${cls}" title="Totaal sinds aankoop">${fmtMoney(it.pnl, it.pnlCcy)}</div>` +
+      `<div class="pf-pnl pf-day ${dcls}" title="${escapeHtml(dtip)}">${dp == null ? '—' : fmtMoney(dp, it.pnlCcy)}</div></li>`;
   }).join('');
   if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';
   $('#pfList').innerHTML = html;
