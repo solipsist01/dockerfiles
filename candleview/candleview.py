@@ -1222,45 +1222,6 @@ def api_klines():
     return jsonify(klines_for(sid, iv, end, since, limit))
 
 
-@app.get("/api/history")
-def api_history():
-    """Lange historie voor de backtest, in blokken van max ~10.000 candles (van nieuw naar oud).
-    Gebruikt de SQLite-candlecache waar die een volledig aaneengesloten stuk heeft, anders de bronnen."""
-    sid, _src, _sym = parse_id(request.args.get("id"))
-    iv = request.args.get("interval", "1h")
-    if iv not in INTERVAL_SEC:
-        fail("Ongeldig interval")
-    sec = INTERVAL_SEC[iv]
-    end = int(request.args["end"]) if request.args.get("end") else None
-    start = int(request.args.get("from") or 0)
-    pages = max(1, min(int(request.args.get("pages", 10)), 20))
-    t0 = time.time()
-    out, more = [], True
-    for _ in range(pages):
-        before = out[0]["time"] if out else end
-        bars = None
-        if before:
-            cached = cache_before(sid, iv, before, 1000)
-            # alleen gebruiken als het een heel blok is dat aansluit (geen gat naar 'before')
-            if len(cached) == 1000 and before - cached[-1]["time"] <= sec * 3:
-                bars, more = cached, True
-        if bars is None:
-            r = klines_for(sid, iv, before, None, 1000)
-            bars, more = r["bars"], r["more"]
-        if before:
-            bars = [b for b in bars if b["time"] < before]
-        if not bars:
-            more = False
-            break
-        out = bars + out
-        if out[0]["time"] <= start or not more or time.time() - t0 > 20:
-            break
-    out = [b for b in out if b["time"] >= start]
-    return jsonify({"t": [b["time"] for b in out], "o": [b["open"] for b in out], "h": [b["high"] for b in out],
-                    "l": [b["low"] for b in out], "c": [b["close"] for b in out], "v": [b["volume"] for b in out],
-                    "more": bool(more and out and out[0]["time"] > start)})
-
-
 @app.get("/api/quotes")
 def api_quotes():
     ids = [parse_id(x)[0] for x in request.args.get("ids", "").split(",") if x][:100]

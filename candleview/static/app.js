@@ -386,7 +386,6 @@ async function getInfo(id) {
   return info;
 }
 
-const symbolHooks = [];
 async function loadSymbol(id, iv, opts = {}) {
   const token = ++S.token;
   rememberCurrent();
@@ -399,7 +398,6 @@ async function loadSymbol(id, iv, opts = {}) {
   if (!info.intervals.includes(iv)) iv = info.intervals.includes('1h') ? '1h' : info.intervals[0];
   const changedSym = !S.info || S.info.id !== info.id;
   S.info = info; S.iv = iv;
-  for (const fn of symbolHooks) { try { fn(info, iv); } catch (_) { /* */ } }
   candles.applyOptions({ priceFormat: { type: 'price', precision: info.precision, minMove: Math.pow(10, -info.precision) } });
   chart.applyOptions({ timeScale: { secondsVisible: iv === '1s' } });
   renderHeader();
@@ -1215,7 +1213,6 @@ function pointAt(x, y, snap = S.magnet) {
 
 function fibLevels(d) { return FIB_LEVELS.map(([lv, col]) => ({ lv, col, price: d.p[1].p + (d.p[0].p - d.p[1].p) * lv })); }
 
-const overlayFns = [];
 function draw() {
   const g = geom();
   const dpr = window.devicePixelRatio || 1;
@@ -1230,7 +1227,6 @@ function draw() {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
   const list = S.hide ? [] : S.drawings.slice();
   if (S.draft) list.push(S.draft);
-  for (const fn of overlayFns) { try { fn(ctx, g); } catch (e) { console.warn(e); } } // o.a. backtest (onder de tekeningen)
   for (const d of list) {
     try { drawOne(g, d, d === S.draft || d.id === S.sel, d.id === S.hover); } catch (_) { /* punt buiten beeld */ }
   }
@@ -1702,21 +1698,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- render loop
 
-// Oudere candles (bv. uit de backtest-historie) vooraan toevoegen zonder dat het beeld verspringt.
-function prependBars(id, iv, bars) {
-  if (!S.info || S.info.id !== id || S.iv !== iv || !S.bars.length) return 0;
-  const first = S.bars[0].time, older = bars.filter(b => b.time < first);
-  if (!older.length) return 0;
-  S.bars = older.concat(S.bars); setAllData({ shift: older.length });
-  return older.length;
-}
-window.__cv = {
-  resync, S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live,
-  // voor backtest.js
-  api, toast, escapeHtml, saveSettings, loadSymbol, setRange, xOfTime, yOf, timeToLogical, prependBars,
-  addOverlay: fn => { overlayFns.push(fn); needDraw = true; }, redraw: () => { needDraw = true; },
-  onSymbol: fn => symbolHooks.push(fn),
-};
+window.__cv = { resync, S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
 
 function frame() {
   flushLive();
