@@ -1011,14 +1011,26 @@ $('#config').addEventListener('click', async e => {
 
 // ---------------------------------------------------------------- portfolio (Trading 212 + OKX)
 
-const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set() };
+const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set(), pct: false };
 let pfRenderTimer = 0; // live koersen (websocket) werken de portfolio hooguit eens per 2 s bij
 function pfRenderSoon() { if (!pfRenderTimer) pfRenderTimer = setTimeout(() => { pfRenderTimer = 0; renderPortfolio(); }, 2000); }
+// Percentages: t.o.v. de inleg (totaal) en t.o.v. de waarde bij de dagopening (vandaag).
+const dirOf = it => it.side === 'short' ? -1 : 1;
+function costOf(it) { return it.value == null || it.pnl == null ? null : Math.abs(it.value) - dirOf(it) * it.pnl; } // inleg = waarde ∓ winst
+function totalPct(it) { const c = costOf(it); return c > 0 ? it.pnl / c * 100 : null; }
+function dayPct(it) { const q = it.id && S.quotes[it.id]; return q && q.dayOpen && q.last ? dirOf(it) * pct(q.last, q.dayOpen) : null; }
+// Dollars en stablecoins tellen samen in de totaalregel.
+const ccyGroup = c => (['USD', 'USDT', 'USDC'].includes(c) ? 'USD' : c || '?');
+function pfCell(kind, amount, pctVal, ccy, tip) {
+  const v = PF.pct ? pctVal : amount, cls = v > 0 ? 'up' : v < 0 ? 'down' : '';
+  const txt = v == null ? '—' : PF.pct ? `<span class="pf-chip ${cls}">${fmtPct(v)}</span>` : fmtMoney(v, ccy);
+  return `<div class="pf-pnl ${kind} ${PF.pct ? '' : cls}" data-sw title="${escapeHtml(tip)} · klik: ${PF.pct ? 'bedrag' : 'procent'}">${txt}</div>`;
+}
 // Winst/verlies vandaag: verandering sinds de dagopening (crypto 00:00 UTC, aandelen de opening van de (laatste) sessie).
 function dayPnl(it) {
   const q = it.id && S.quotes[it.id];
   if (!q || !q.dayOpen || !q.last || it.value == null) return null;
-  return (it.side === 'short' ? -1 : 1) * Math.abs(it.value) * (q.last - q.dayOpen) / q.last;
+  return dirOf(it) * Math.abs(it.value) * (q.last - q.dayOpen) / q.last;
 }
 function fmtNum(x, d) { return x == null || isNaN(x) ? '—' : Number(x).toLocaleString('nl-NL', { maximumFractionDigits: d }); }
 function fmtQty(x) { return x == null ? '' : fmtNum(x, x >= 100 ? 0 : x >= 1 ? 4 : 8); }
@@ -1063,25 +1075,39 @@ function renderPortfolio() {
   const items = [...PF.items].sort((a, b) => (a.broker > b.broker ? 1 : a.broker < b.broker ? -1 : 0) || (Math.abs(b.value || 0) - Math.abs(a.value || 0)));
   let html = '';
   for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
-  if (items.length) html += '<li class="pf-cols"><span></span><span></span><span></span><span>Totaal</span><span title="Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is)">Vandaag</span></li>';
+  const unit = PF.pct ? '%' : '€/$';
+  if (items.length) html += `<li class="pf-cols"><span></span><span></span><span></span>` +
+    `<button data-sw title="Sinds aankoop · klik: wisselen tussen bedrag en procent">Totaal <i>${unit}</i></button>` +
+    `<button data-sw title="Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is) · klik: wisselen tussen bedrag en procent">Vandaag <i>${unit}</i></button></li>`;
+  const sums = new Map(); // per munt: totaal, vandaag, inleg, waarde bij opening
   html += items.map(it => {
-    const cls = it.pnl > 0 ? 'up' : it.pnl < 0 ? 'down' : '';
-    const dp = dayPnl(it), dcls = dp > 0 ? 'up' : dp < 0 ? 'down' : '';
-    const q = it.id && S.quotes[it.id];
-    const dtip = dp == null ? 'Geen dagopening bekend' : `Sinds opening ${fmtNum(q.dayOpen, q.dayOpen < 1 ? 6 : 2)} → ${fmtNum(q.last, q.last < 1 ? 6 : 2)} (${fmtPct(pct(q.last, q.dayOpen))})`;
+    const dp = dayPnl(it), q = it.id && S.quotes[it.id];
+    const dtip = dp == null ? 'Geen dagopening bekend' : `Sinds opening ${fmtNum(q.dayOpen, q.dayOpen < 1 ? 6 : 2)} → ${fmtNum(q.last, q.last < 1 ? 6 : 2)}: ${fmtMoney(dp, it.pnlCcy)} (${fmtPct(dayPct(it))})`;
+    const tp = totalPct(it), ttip = `Sinds aankoop: ${fmtMoney(it.pnl, it.pnlCcy)}` + (tp == null ? '' : ` (${fmtPct(tp)} op een inleg van ${fmtMoney(costOf(it), it.pnlCcy).replace(/^[+−]/, '')})`);
+    const g = ccyGroup(it.pnlCcy), sm = sums.get(g) || { ccy: it.pnlCcy, pnl: 0, cost: 0, day: 0, open: 0, dayN: 0 };
+    if (it.pnl != null && costOf(it) > 0) { sm.pnl += it.pnl; sm.cost += costOf(it); }
+    if (dp != null) { sm.day += dp; sm.open += Math.abs(it.value) - dirOf(it) * dp; sm.dayN++; } // open = waarde bij de dagopening
+    if (g === 'USD') sm.ccy = 'USD';
+    sums.set(g, sm);
     const sub = [it.kind !== it.side ? it.kind : '', it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
     const active = S.info && it.id && S.info.id === it.id ? ' active' : '';
     return `<li data-id="${escapeHtml(it.id || '')}" class="${it.id ? '' : 'nochart'}${active}" title="${escapeHtml(it.name || '')}${it.id ? '' : ' (geen grafiek beschikbaar)'}">` +
       mktDot(it.id) + `<span class="pf-broker ${it.broker}">${it.broker === 't212' ? 'T212' : 'OKX'}</span>` +
       `<div class="wl-name"><b>${escapeHtml(it.display)} <span class="pf-side ${it.side}">${escapeHtml(String(it.side || 'long').toUpperCase())}</span></b><small>${escapeHtml(sub)}</small></div>` +
-      `<div class="pf-pnl ${cls}" title="Totaal sinds aankoop">${fmtMoney(it.pnl, it.pnlCcy)}</div>` +
-      `<div class="pf-pnl pf-day ${dcls}" title="${escapeHtml(dtip)}">${dp == null ? '—' : fmtMoney(dp, it.pnlCcy)}</div></li>`;
+      pfCell('', it.pnl, tp, it.pnlCcy, ttip) + pfCell('pf-day', dp, dayPct(it), it.pnlCcy, dtip) + '</li>';
   }).join('');
+  // totaalregel per munt (€, $ …)
+  if (items.length) for (const sm of sums.values()) {
+    const tp = sm.cost > 0 ? sm.pnl / sm.cost * 100 : null, dpp = sm.open > 0 && sm.dayN ? sm.day / sm.open * 100 : null;
+    html += `<li class="pf-total"><span></span><span></span><div class="wl-name"><b>Totaal ${escapeHtml(CCY_SIGN[sm.ccy] || sm.ccy)}</b><small>inleg ${fmtMoney(sm.cost, sm.ccy).replace(/^[+−]/, '')}</small></div>` +
+      pfCell('', sm.pnl, tp, sm.ccy, 'Alle posities in deze munt samen') + pfCell('pf-day', sm.dayN ? sm.day : null, dpp, sm.ccy, 'Alle posities in deze munt samen, sinds de dagopening') + '</li>';
+  }
   if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';
   $('#pfList').innerHTML = html;
   $('#pfSum').textContent = items.length ? String(items.length) : '';
 }
 $('#pfList').addEventListener('click', e => {
+  if (e.target.closest('[data-sw]')) { PF.pct = !PF.pct; saveSettings({ pfPct: PF.pct }); renderPortfolio(); return; } // bedrag ⇄ procent
   const li = e.target.closest('li[data-id]'); if (!li || !li.dataset.id) return;
   loadSymbol(li.dataset.id, S.iv);
 });
@@ -1737,7 +1763,7 @@ function frame() {
   renderHeader();
   requestAnimationFrame(frame);
   const wl = loadWatchlist();
-  PF.open = S.settings.pfOpen !== false; loadPortfolio();
+  PF.open = S.settings.pfOpen !== false; PF.pct = S.settings.pfPct === true; loadPortfolio();
   const sym = S.settings.symbol || 'OKX:BTC-USDC';
   await loadSymbol(sym, S.settings.interval || '1h');
   await wl;
