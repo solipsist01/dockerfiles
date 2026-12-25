@@ -30,7 +30,7 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 #app {
   display: grid;
   grid-template-columns: 46px 1fr 300px;
-  grid-template-rows: 50px 1fr;
+  grid-template-rows: 50px minmax(0, 1fr);
   grid-template-areas: "top top top" "tools chart list";
   height: 100vh; height: 100dvh;
 }
@@ -264,14 +264,6 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
   .tb-btn .lbl, .brand span { display: none; }
   .quote-head .qh-chg { display: none; }
 }
-@media (max-width: 900px) {
-  #app { grid-template-columns: 42px 1fr 0; }
-  #app #watchlist { display: none; }
-  #app.wl-open #watchlist { display: flex; position: fixed; right: 0; top: 50px; bottom: 0; width: min(320px, 88vw); z-index: 50; box-shadow: -20px 0 40px rgba(0,0,0,.5); }
-  .intervals button.fav-extra { display: none; }
-  .live span { display: none; }
-}
-
 /* portfolio en watchlist als tabbladen */
 .side-head { padding-left: 8px; }
 .side-tabs { display: flex; gap: 2px; margin-right: auto; }
@@ -317,3 +309,78 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
 #pfList li.pf-total { cursor: default; border-top: 1px solid var(--line); }
 #pfList li.pf-total:hover { background: none; }
 #pfList li.pf-total .wl-name b { font-size: 12px; color: var(--muted); }
+
+/* ------------------------------------------------------------ telefoon: lijst als beginscherm, grafiek na een tik */
+.search-close, .m-top, #backBtn, #wlEdit, .wl-abs { display: none; }
+@media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  #app, #app.no-wl { grid-template-columns: 42px 1fr 0; }
+  #app { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .intervals button.fav-extra, .live span, #wlToggle, #topbar .brand, #topbar #cfgBtn { display: none; }
+  #backBtn { display: inline-flex; color: var(--text); }
+  #ivDrop .menu, #indDrop .menu { left: auto; right: 0; }
+  #zoomBar { opacity: 1; }
+  #tools { min-height: 0; overflow-y: auto; scrollbar-width: none; } #tools > * { flex-shrink: 0; }
+  #legend { right: 72px; } .lg-ohlc { gap: 2px 8px; }
+
+  /* de grafiek blijft er op volle grootte onder liggen, zodat openen meteen gaat */
+  #app.view-chart #watchlist { display: none; }
+  #app:not(.view-chart) #watchlist {
+    display: flex; position: fixed; inset: 0; z-index: 50; border: 0; background: var(--bg);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  .m-top { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 8px; flex: none; }
+  .m-top .brand { margin: 0; font-size: 18px; }
+  .m-top .brand span { display: inline; }
+  .m-top .tb-btn { width: 44px; height: 44px; color: var(--text); }
+  .m-top .tb-btn svg { width: 23px; height: 23px; }
+
+  .side-head { padding: 4px 8px 10px 12px; flex: none; }
+  .side-tabs { gap: 6px; }
+  .side-tab { font-size: 16px; padding: 8px 14px; border-radius: 9px; }
+  .side-head .tb-btn { width: 40px; height: 40px; }
+  #wlEdit { display: inline-flex; }
+  #wlAdd, .wl-cols, .wl-foot { display: none; }
+  .editing #wlEdit { color: var(--accent); background: var(--accent-soft); }
+
+  #wlList, #pfList { padding: 0 0 calc(12px + env(safe-area-inset-bottom)); flex: 1; overscroll-behavior: contain; }
+  #wlList li, #wlList li.active, #pfList li, #pfList li.active { border-left: 0; background: none; -webkit-tap-highlight-color: transparent; }
+  #wlList li:active, #pfList li[data-id]:active { background: var(--hover); }
+  #wlList li[data-id] { grid-template: "dot ic name last" auto "dot ic name chg" auto / 14px 36px minmax(0, 1fr) auto; padding: 9px 14px 9px 10px; border-bottom: 1px solid var(--line); }
+  #wlList .mkt-dot { grid-area: dot; } #wlList .wl-ic { grid-area: ic; width: 34px; height: 34px; font-size: 12px; }
+  #wlList .wl-name { grid-area: name; padding: 0 8px 0 10px; }
+  .wl-name b { font-size: 15.5px; }
+  .wl-name small { font-size: 13px; color: var(--muted); margin-top: 1px; }
+  .wl-last { grid-area: last; font: 650 15.5px var(--font); font-variant-numeric: tabular-nums; }
+  .wl-chg { grid-area: chg; font: 13px var(--font); font-variant-numeric: tabular-nums; margin-top: 1px; min-height: 17px; }
+  .wl-chg span { padding: 0; min-width: 0; font-size: 13px; }
+  .wl-chg .up, .wl-chg .down { background: none; }
+  .wl-abs { display: inline; font-style: normal; margin-right: 7px; }
+  #wlList li .wl-del, #wlList li:hover .wl-del { display: none; }
+  .editing #wlList li[data-id] { padding-right: 58px; }
+  #watchlist.editing #wlList li .wl-del { display: grid; width: 38px; height: 38px; right: 10px; color: var(--down); }
+
+  #pfList li { grid-template-columns: 8px 38px minmax(0, 1fr) auto 66px; gap: 8px; padding: 10px 14px 10px 10px; border-bottom: 1px solid var(--line); }
+  #pfList li.pf-cols { padding: 0 14px 8px 10px; font-size: 12px; }
+  #pfList li.pf-cols button { padding: 6px 12px !important; }
+  #pfList li.pf-total { border-top: 0; }
+  #pfList li.pf-total .wl-name b { font-size: 14px; }
+  .pf-broker { font-size: 10px; padding: 5px 0; }
+  .pf-pnl { font-size: 13.5px; }
+  .pf-chip { font-size: 12.5px; min-width: 62px; }
+
+  #search { padding-top: 0; }
+  #search .modal-card { width: 100%; height: 100%; border: 0; border-radius: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
+  #search kbd, .search-hint { display: none; }
+  #searchList { max-height: none; flex: 1; }
+  #searchList li:not(.s-empty) { grid-template-columns: 30px auto minmax(0, 1fr) auto 34px; }
+  .search-close { display: grid !important; }
+}
+@media (max-width: 600px) {
+  /* bovenbalk in twee rijen: symbool + koers, daaronder de intervallen */
+  #app { grid-template-rows: 92px minmax(0, 1fr); }
+  #topbar { flex-wrap: wrap; align-content: center; gap: 4px 6px; padding: 0 8px; }
+  #backBtn { order: 0; } .symbol-btn { order: 1; min-width: 0; } #topbar .spacer { order: 2; } .quote-head { order: 3; } .live { order: 4; padding: 0 4px; }
+  #topbar .sep { order: 5; width: 100%; height: 0; margin: 0; }
+  .intervals { order: 6; margin: 0; } #indDrop { order: 7; }
+  .quote-head .qh-chg { display: inline; }
+}

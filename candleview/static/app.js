@@ -803,6 +803,11 @@ function mktDot(id) {
   const tip = open === true ? (id.startsWith('OKX:') ? 'Crypto: altijd open' : 'Beurs open') : open === false ? 'Beurs gesloten' : 'Status onbekend';
   return `<span class="mkt-dot ${cls}" title="${tip}"></span>`;
 }
+// Verandering: percentage, en op de telefoon ook het bedrag ervoor.
+function chgHtml(q, precision) {
+  const p = pct(q.last, q.ref), d = q.last - q.ref;
+  return `<span class="${p >= 0 ? 'up' : 'down'}"><i class="wl-abs">${d >= 0 ? '+' : '−'}${fmt(Math.abs(d), precision)}</i>${fmtPct(p)}</span>`;
+}
 function renderWatchlist() {
   const ul = $('#wlList');
   ul.innerHTML = S.watch.map(w => {
@@ -813,7 +818,7 @@ function renderWatchlist() {
       mktDot(w.id) + wlIcon(w) +
       `<div class="wl-name"><b>${escapeHtml(w.display)}</b><small>${escapeHtml(w.source === 'okx' ? (w.type === 'perp' ? 'OKX · perpetual' : 'OKX · spot') : w.name)}</small></div>` +
       `<div class="wl-last">${q && q.last != null ? fmt(q.last, precision) : '—'}</div>` +
-      `<div class="wl-chg">${p == null ? '' : `<span class="${p >= 0 ? 'up' : 'down'}">${fmtPct(p)}</span>`}</div>` +
+      `<div class="wl-chg">${p == null ? '' : chgHtml(q, precision)}</div>` +
       `<button class="wl-del" title="Verwijderen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></li>`;
   }).join('') || '<li style="cursor:default;color:var(--muted);display:block">Leeg. Klik + om iets toe te voegen.</li>';
   renderWlFoot();
@@ -833,7 +838,7 @@ function updateWlRow(id) {
     setTimeout(() => lastEl.classList.remove('flash-up', 'flash-down'), 350);
   }
   lastEl.dataset.v = q.last;
-  if (q.ref) { const p = pct(q.last, q.ref); $('.wl-chg', li).innerHTML = `<span class="${p >= 0 ? 'up' : 'down'}">${fmtPct(p)}</span>`; }
+  if (q.ref) $('.wl-chg', li).innerHTML = chgHtml(q, w.precision != null ? w.precision : 2);
 }
 function renderWlFoot() {
   const f = $('#wlFoot'); const info = S.info;
@@ -853,8 +858,9 @@ $('#wlList').addEventListener('click', async e => {
     try { await api(`/api/watchlist?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch (err) { toast(err.message, true); }
     return;
   }
+  if ($('#watchlist').classList.contains('editing')) return;
   if (!S.info || S.info.id !== id) loadSymbol(id, S.iv);
-  $('#app').classList.remove('wl-open');
+  showChart();
 });
 // drag & drop sorteren
 let dragId = null;
@@ -877,8 +883,24 @@ $('#wlList').addEventListener('drop', e => {
   api('/api/watchlist/order', { method: 'PUT', body: { ids: S.watch.map(w => w.id) } }).catch(err => toast(err.message, true));
 });
 $('#wlAdd').addEventListener('click', () => openSearch(''));
+$('#wlEdit').addEventListener('click', () => $('#watchlist').classList.toggle('editing'));
+
+// Telefoon: de lijst is het beginscherm, de grafiek ligt erboven als aparte stap in de geschiedenis.
+// Zo brengt ook de terugknop of het veeggebaar van de telefoon je terug naar de lijst.
+const PHONE = matchMedia('(max-width: 900px), (pointer: coarse) and (max-height: 500px)'); // zelfde als in style.css
+function setView() { $('#app').classList.toggle('view-chart', !!(history.state && history.state.cvChart)); }
+function showChart() {
+  $('#watchlist').classList.remove('editing');
+  if (!PHONE.matches || (history.state && history.state.cvChart)) return;
+  history.pushState({ cvChart: true }, ''); setView();
+}
+window.addEventListener('popstate', () => { closeSearch(); closeConfig(); closeMenus(); setView(); });
+$('#backBtn').addEventListener('click', () => history.back());
+$('#mSearch').addEventListener('click', () => openSearch(''));
+$('#searchClose').addEventListener('click', closeSearch);
+$('#mCfg').addEventListener('click', () => openConfig());
+setView();
 $('#wlToggle').addEventListener('click', () => {
-  if (window.innerWidth <= 900) { $('#app').classList.toggle('wl-open'); return; }
   const hidden = $('#app').classList.toggle('no-wl'); saveSettings({ watchlistHidden: hidden });
 });
 
@@ -1107,7 +1129,8 @@ function renderPortfolio() {
 $('#pfList').addEventListener('click', e => {
   if (e.target.closest('[data-sw]')) { PF.day = !PF.day; saveSettings({ pfDay: PF.day }); renderPortfolio(); return; } // totaal ⇄ vandaag
   const li = e.target.closest('li[data-id]'); if (!li || !li.dataset.id) return;
-  loadSymbol(li.dataset.id, S.iv);
+  if (!S.info || S.info.id !== li.dataset.id) loadSymbol(li.dataset.id, S.iv);
+  showChart();
 });
 // Portfolio en watchlist als tabbladen; zonder gekoppelde broker alleen de watchlist.
 let SIDE_TAB = 'pf';
@@ -1167,14 +1190,14 @@ $('#searchInput').addEventListener('keydown', e => {
   else if (e.key === 'Enter') {
     const r = searchResults[searchSel]; if (!r) return;
     if (e.shiftKey) { addToWatch(r).then(() => renderSearch('x')); return; }
-    closeSearch(); loadSymbol(r.id, S.iv);
+    closeSearch(); loadSymbol(r.id, S.iv); showChart();
   }
 });
 $('#searchList').addEventListener('click', e => {
   const li = e.target.closest('li[data-i]'); if (!li) return;
   const r = searchResults[+li.dataset.i];
   if (e.target.closest('.s-add')) { addToWatch(r).then(() => renderSearch('x')); return; }
-  closeSearch(); loadSymbol(r.id, S.iv);
+  closeSearch(); loadSymbol(r.id, S.iv); showChart();
 });
 $('#search').addEventListener('mousedown', e => { if (e.target.id === 'search') closeSearch(); });
 $('#symbolBtn').addEventListener('click', () => openSearch(''));
