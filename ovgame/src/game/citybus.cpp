@@ -1,3 +1,4 @@
+#include "werk.h"
 #include "citybus.h"
 #include <algorithm>
 #include <cstdio>
@@ -736,6 +737,9 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
             oper = rest;
         } else if (key == "bron") {
             gtfs = rest == "gtfs";
+        } else if (key == "alleen") {
+            // "alleen werk": treinvervangend vervoer, rijdt alleen op dagen met werkzaamheden (werk.h)
+            if (rest == "werk" && !werkVandaag()) { printf("Lijn %s: geen werkzaamheden vandaag, rijdt niet\n", ref.c_str()); return false; }
         } else if (key == "halte") {
             std::istringstream hs(rest);
             std::string id, nm;

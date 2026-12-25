@@ -1,4 +1,5 @@
 #include <atomic>
+#include "werk.h"
 #include <chrono>
 #include <thread>
 #include "traffic.h"
@@ -2031,6 +2032,26 @@ bool Traffic::build(const World& world, const Railways& rail, const Stations& st
                 double base = day * 86400.0 + slot * 1800.0;
                 order.push_back({base + patterns_[pi]->entryRel, (int)pi, base});
             }
+    // werkzaamheden Eindhoven - Boxtel (werk.h): ritten over dat stuk rijden niet (treinvervangende bussen Boxtel - Best -
+    // Eindhoven). Een rit rijdt erover als zijn pad langs het spoor bij Best komt (halte of doorkomst Best van een andere rit)
+    if (werkVandaag()) {
+        std::vector<Vec3> best;
+        for (const auto& p : patterns_)
+            for (const StopTime& t : p->stops)
+                if (t.station == "Best") best.push_back(p->path.pos(t.d));
+        std::vector<bool> cut(patterns_.size(), false);
+        int n = 0;
+        for (size_t pi = 0; pi < patterns_.size(); pi++) {
+            for (const Vec3& b : best) {
+                Vec3 q = patterns_[pi]->path.pos(patterns_[pi]->path.closest(b.x, b.z));
+                if (std::hypot(q.x - b.x, q.z - b.z) < 30.0f) { cut[pi] = true; break; }
+            }
+            n += cut[pi];
+            if (cut[pi] && verbose) printf("  werk: %s %s rijdt niet\n", patterns_[pi]->number.c_str(), patterns_[pi]->dest.c_str());
+        }
+        order.erase(std::remove_if(order.begin(), order.end(), [&](const Inst& o) { return cut[o.pat]; }), order.end());
+        printf("Werkzaamheden Eindhoven - Boxtel: %d series rijden niet (treinvervangende bussen)\n", n);
+    }
     std::sort(order.begin(), order.end(), [](const Inst& a, const Inst& b) { return a.entry < b.entry; });
     services_.reserve(order.size());
     std::vector<double> baseOf;
