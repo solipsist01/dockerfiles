@@ -92,14 +92,15 @@ public:
     int carCount() const override { return model_->sections(); }
     float carLen(int i) const override { return model_->sec[i].length; }
     CarPose carPose(int i) const override { return pose_[i]; }
-    float floorAt(int, float) const override { return BUS_FLOOR; }
+    float floorAt(int, float) const override { return model_->rail ? BUS_FLOOR : model_->floorY; }
+    float floorAt3(int car, float lx, float lz, float curY) const override;  // hoge vloer: treden bij de deuren
     bool walkable(int car, float lx, float lz) const override;
     bool inDoorway(int car, float lz, int side) const override;
     float doorOpen() const override { return door_; }
     int doorSide() const override { return (int)doorSide_; }
     float halfWidth() const override { return BUS_HW; }
     float jointGap() const override { return model_->jointGap; }
-    float floorHeight() const override { return BUS_FLOOR; }
+    float floorHeight() const override { return model_->rail ? BUS_FLOOR : std::min(model_->floorY, 0.40f); }  // onderste trede
     int seatCount() const override { return (int)model_->seats.size(); }
     SeatInfo seat(int i) const override { return model_->seats[i]; }
     float seatHeight() const override { return 0.45f; }

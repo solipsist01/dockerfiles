@@ -1528,6 +1528,68 @@ int main(int argc, char** argv) {
                 }
                 if (wf) fclose(wf);
             }
+        if (const char* wp = getenv("OV_BUSWALK")) {
+            // test: elk bustype op OV_SPAWNAT: bij elke deur van de stoep naar binnen lopen, het gangpad in, en weer uitstappen
+            FILE* wf = fopen(wp, "w");
+            float ax = 0, az = 0, ah = 0;
+            if (const char* sa = getenv("OV_SPAWNAT")) sscanf(sa, "%f,%f,%f", &ax, &az, &ah);
+            int fout = 0;
+            for (int bt = getenv("OV_BUSFROM") ? atoi(getenv("OV_BUSFROM")) : 0; bt < BUS_TYPES; bt++) {
+                Input fake;
+                fake.captured = true;
+                player.vehicle = nullptr;
+                buses.removeFree(nullptr);
+                CityBus* b = buses.spawnFree(Vec3(ax, world.heightAt(ax, az), az), ah, bt);
+                const BusLayout& Ly = *busLayout(bt);
+                if (!b) { fprintf(wf, "%s: FOUT niet geplaatst\n", Ly.model); fout++; continue; }
+                for (float t = 0; t < 2.5f; t += 0.05f) simulate(0.05f, fake);
+                if (b->doorOpen() < 0.9f) {
+                    std::vector<Hotspot> hs;
+                    b->hotspots(hs);
+                    fprintf(wf, "%s: deuren dicht na plaatsen (%.1f)\n", Ly.model, b->doorOpen());
+                }
+                auto walkTo = [&](int c, float lx, float lz, float secs, bool untilIn, bool untilOut) {
+                    for (float t = 0; t < secs; t += 0.05f) {
+                        Vec3 to = b->carToWorld(c, lx, 0, lz);
+                        if (std::hypot(to.x - player.pos.x, to.z - player.pos.z) < 0.12f) break;
+                        player.yaw = std::atan2(to.x - player.pos.x, -(to.z - player.pos.z));
+                        player.pitch = 0;
+                        fake.down['W'] = true;
+                        simulate(0.05f, fake);
+                        if ((untilIn && player.vehicle) || (untilOut && !player.vehicle)) break;
+                    }
+                    fake.down['W'] = false;
+                };
+                std::string res;
+                for (int c = 0; c < b->carCount(); c++)
+                    for (int k = 0; k < Ly.sec[c].doors; k++) {
+                        float dz = Ly.sec[c].doorZ[k];
+                        Vec3 o = b->carToWorld(c, -(BUS_HW + 1.3f), 0, dz);
+                        player.vehicle = nullptr;
+                        player.fly = false;
+                        player.pos = Vec3(o.x, world.heightAt(o.x, o.z), o.z);
+                        walkTo(c, 0, dz, 4, true, false);
+                        bool in = player.vehicle == b;
+                        walkTo(c, 0, dz, 3, false, false);
+                        float y = player.pos.y - b->carPose(c).y;
+                        walkTo(c, 0, dz + (k == 0 && c == 0 ? -1.6f : 1.6f), 3, false, false);
+                        float moved = std::fabs(player.lz - dz), y2 = player.pos.y - b->carPose(c).y;
+                        walkTo(c, 0, dz, 3, false, false);
+                        walkTo(c, -(BUS_HW + 1.5f), dz, 4, false, true);
+                        bool out = !player.vehicle;
+                        bool ok = in && out && std::fabs(y - Ly.floor) < 0.05f && std::fabs(y2 - Ly.floor) < 0.05f && moved > 1.0f;
+                        if (!ok) fout++;
+                        char bf[160];
+                        snprintf(bf, sizeof bf, " [%d.%d %s in=%d hoogte=%.2f/%.2f gelopen=%.1f uit=%d]", c, k, ok ? "goed" : "FOUT", in, y, y2, moved, out);
+                        res += bf;
+                    }
+                fprintf(wf, "%s vloer %.2f:%s\n", Ly.model, Ly.floor, res.c_str());
+                fflush(wf);
+            }
+            fprintf(wf, "KLAAR, %d fout\n", fout);
+            fclose(wf);
+            return 0;
+        }
         for (int i = 1; i < argc; i++)  // test spawnmenu: --spawntest soort index bestand (soort 0 trein, 1 bus); naast het dichtstbijzijnde spoor
             if (strcmp(argv[i], "--spawntest") == 0 && i + 3 < argc) {
                 FILE* wf = fopen(argv[i + 3], "w");
@@ -2466,6 +2528,10 @@ int main(int argc, char** argv) {
         bool showPlayers = net.connected() && (in.down[VK_TAB] || (in.down[VK_F7] && !player.fly)) && state == PLAYING;  // F7 = controller Y
 
         // ---------- toetsen ----------
+        if (const char* mt = getenv("OV_MENUTAB")) {  // test: voertuigmenu op tabblad N; met OV_MENUEND doorgebladerd tot het eind
+            if (!spawner.menuOpen()) { in.pressed['J'] = true; spawner.setTab(atoi(mt)); }
+            else if (getenv("OV_MENUEND")) in.wheel = -1;
+        }
         bool mapToggle = in.pressed['M'] || in.pressed[VK_HOME];
         if (state == PLAYING) {
             if (map.isOpen()) {
@@ -3821,7 +3887,56 @@ int main(int argc, char** argv) {
         }
 
         if (!shotPath || world.streamingIdle()) frame++;
-        if (shotPath && frame >= shotFrames) {
+        if (const char* bd = getenv("OV_BUSSHOTS"); bd && shotPath && frame >= shotFrames) {
+            // test: alle bustypen na elkaar op OV_SPAWNAT fotograferen: <map>\\<model>_<aanzicht>.png
+            // (0 deurzijde, 1 schuin voor, 2 binnen naar voren, 3 chauffeur, 4 linkerkant achter); OV_BUSFROM: eerste type
+            static int bt = getenv("OV_BUSFROM") ? atoi(getenv("OV_BUSFROM")) : 0, view = -1, wait = 0;
+            static Vehicle* bv = nullptr;
+            if (wait > 0) wait--;
+            else {
+                if (view >= 0) renderer.saveScreenshot((std::string(bd) + "\\" + busLayout(bt)->model + "_" + std::to_string(view) + ".png").c_str());
+                if (++view > 4) { view = 0; bt++; bv = nullptr; }
+                if (bt >= BUS_TYPES) break;
+                float ax = 0, az = 0, ah = 0;
+                if (const char* sa = getenv("OV_SPAWNAT")) sscanf(sa, "%f,%f,%f", &ax, &az, &ah);
+                if (!bv) {
+                    player.vehicle = nullptr;
+                    buses.removeFree(nullptr);
+                    tsModel(busLayout(bt)->model)->loadNow();
+                    bv = buses.spawnFree(Vec3(ax, world.heightAt(ax, az), az), ah, bt);
+                }
+                if (bv) {
+                    CarPose cp = bv->carPose(0);
+                    Vec3 fw(std::sin(cp.h), 0, std::cos(cp.h)), sd(-fw.z, 0, fw.x);  // sd: deurzijde
+                    const float L = busLayout(bt)->sec[0].length, tot = L + (bv->carCount() > 1 ? busLayout(bt)->sec[1].length : 0);
+                    Vec3 mid = Vec3(cp.x, cp.y + 1.6f, cp.z) - fw * ((tot - L) / 2);
+                    Vec3 eye = view == 0 ? mid + sd * (tot * 0.72f + 2) : view == 1 ? mid + fw * (tot * 0.5f + 6) + sd * 5.0f : mid - fw * (tot * 0.5f + 5) - sd * 6.0f;
+                    if (view == 3) {
+                        float ex, ey, ez;
+                        bv->driverEye(ex, ey, ez);
+                        if (player.vehicle) player.alight(player.pos);
+                        player.fly = true;
+                        player.pos = bv->carToWorld(0, ex, ey - player.eyeH, ez);
+                        player.yaw = PI - cp.h;
+                        player.pitch = -0.12f;
+                    } else if (view == 2) {
+                        float ex = 0, ez = -L * 0.5f + 1.5f;
+                        player.fly = false;
+                        player.board(bv, 0, ex, ez);
+                        player.yaw = PI - cp.h;
+                        player.pitch = -0.12f;
+                    } else {
+                        if (player.vehicle) player.alight(player.pos);
+                        player.fly = true;
+                        player.pos = Vec3(eye.x, eye.y - player.eyeH, eye.z);
+                        Vec3 to = mid - player.eye();
+                        player.yaw = std::atan2(to.x, -to.z);
+                        player.pitch = std::atan2(to.y, std::hypot(to.x, to.z));
+                    }
+                }
+                wait = 3;
+            }
+        } else if (shotPath && frame >= shotFrames) {
             for (int i = 1; i + 1 < argc; i++)
                 if (!strcmp(argv[i], "--dumpboards")) boards.dump(argv[i + 1]);
             renderer.saveScreenshot(shotPath);

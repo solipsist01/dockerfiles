@@ -6,7 +6,19 @@
 
 bool Spawner::drawMenu(TextRenderer& t, int w, int h, float sc, const Input& in) {
     if (!menu_) return false;
-    float W0 = std::min(w * 0.9f, 560 * sc), H0 = std::min(h * 0.9f, (110 + 52 * (choices_.size() + 1)) * sc);
+    // tabbladen (soort voertuig) met een lijst in drie kolommen; muiswiel = bladeren als het niet past
+    static const char* TAB[] = {"Treinen", "Stads- en streekbussen", "Gelede bussen", "Touringcar en schoolbus", "Dubbeldekkers"};
+    const int TABS = 5, COLS = 3;
+    auto tabOf = [](const Choice& c) {
+        if (c.kind == 0) return 0;
+        auto has = [&](const char* q) { return c.label.find(q) != std::string::npos; };
+        return has("geleed") ? 2 : has("touringcar") || has("schoolbus") ? 3 : has("dubbeldekker") ? 4 : 1;
+    };
+    std::vector<int> list;
+    for (size_t i = 0; i < choices_.size(); i++)
+        if (tabOf(choices_[i]) == tab_) list.push_back((int)i);
+    if (tab_ > 0) std::sort(list.begin(), list.end(), [&](int a, int b) { return choices_[a].label < choices_[b].label; });
+    float W0 = std::min(w * 0.94f, 1380 * sc), H0 = std::min(h * 0.9f, 860 * sc);
     float x0 = (w - W0) / 2, y0 = (h - H0) / 2;
     auto hit = [&](float x, float y, float bw, float bh) { return in.mouseX >= x && in.mouseX <= x + bw && in.mouseY >= y && in.mouseY <= y + bh; };
     auto button = [&](float x, float y, float bw, float bh, const std::string& label, Color4 bg, Color4 fg) {
@@ -14,25 +26,45 @@ bool Spawner::drawMenu(TextRenderer& t, int w, int h, float sc, const Input& in)
         Color4 c = bg;
         if (over) { c.r = std::min(1.0f, c.r + 0.1f); c.g = std::min(1.0f, c.g + 0.1f); c.b = std::min(1.0f, c.b + 0.1f); }
         t.rect(x, y, bw, bh, c);
-        t.text(x + 16 * sc, y + (bh - 22 * sc) / 2, label, 19 * sc, fg);
+        float fs = 18 * sc, tw = t.measure(label, fs);  // lange namen passend maken
+        if (tw > bw - 20 * sc) fs *= (bw - 20 * sc) / tw;
+        t.text(x + 10 * sc, y + (bh - fs * 1.15f) / 2, label, fs, fg);
         return over && in.lClick;
     };
     t.rect(x0 - 6 * sc, y0 - 6 * sc, W0 + 12 * sc, H0 + 12 * sc, {0, 0, 0, 0.55f});
     t.rect(x0, y0, W0, H0, {0.10f, 0.12f, 0.17f, 0.97f});
     t.text(x0 + 20 * sc, y0 + 14 * sc, "Voertuig neerzetten", 26 * sc, {1.0f, 0.82f, 0.2f, 1});
     t.text(x0 + 20 * sc, y0 + 50 * sc, "Zonder machinist of chauffeur - je rijdt zelf. Esc = sluiten", 15 * sc, {0.75f, 0.78f, 0.85f, 1});
-    float y = y0 + 80 * sc;
-    for (size_t i = 0; i < choices_.size(); i++) {
-        const Choice& c = choices_[i];
-        Color4 bg = c.kind == 0 ? Color4{0.15f, 0.25f, 0.50f, 1} : Color4{0.50f, 0.15f, 0.15f, 1};
-        if (button(x0 + 16 * sc, y, W0 - 32 * sc, 44 * sc, (c.kind == 0 ? "Trein:  " : "Bus:  ") + c.label, bg, {1, 1, 1, 1})) {
-            sel_ = (int)i;
-            menu_ = false;
-            placing_ = true;
-            flipped_ = false;
+    float tw = (W0 - 32 * sc) / TABS, y = y0 + 80 * sc;
+    for (int k = 0; k < TABS; k++) {
+        bool on = k == tab_;
+        if (button(x0 + 16 * sc + k * tw, y, tw - 8 * sc, 44 * sc, TAB[k], on ? Color4{0.85f, 0.65f, 0.10f, 1} : Color4{0.22f, 0.25f, 0.33f, 1}, on ? Color4{0.05f, 0.05f, 0.05f, 1} : Color4{1, 1, 1, 1})) {
+            tab_ = k;
+            scroll_ = 0;
+            return false;
         }
-        y += 52 * sc;
     }
+    y += 60 * sc;
+    const float yEnd = y0 + H0 - 66 * sc, cw = (W0 - 32 * sc) / COLS;
+    const int vis = std::max(1, (int)((yEnd - y) / (48 * sc))), rows = ((int)list.size() + COLS - 1) / COLS;
+    if (in.wheel != 0) scroll_ -= in.wheel > 0 ? 1 : -1;
+    scroll_ = std::max(0, std::min(scroll_, rows - vis));
+    for (int r = 0; r < vis; r++)
+        for (int k = 0; k < COLS; k++) {
+            size_t n = (size_t)(r + scroll_) * COLS + k;
+            if (n >= list.size()) break;
+            const Choice& c = choices_[list[n]];
+            Color4 bg = c.kind == 0 ? Color4{0.15f, 0.25f, 0.50f, 1} : Color4{0.50f, 0.15f, 0.15f, 1};
+            if (button(x0 + 16 * sc + k * cw, y + r * 48 * sc, cw - 8 * sc, 42 * sc, c.label, bg, {1, 1, 1, 1})) {
+                sel_ = list[n];
+                menu_ = false;
+                placing_ = true;
+                flipped_ = false;
+            }
+        }
+    if (rows > vis)
+        t.text(x0 + W0 - 330 * sc, y0 + 50 * sc, "Muiswiel: bladeren (" + std::to_string(scroll_ + 1) + "/" + std::to_string(rows - vis + 1) + ")", 15 * sc, {1.0f, 0.82f, 0.2f, 1});
+    y = y0 + H0 - 56 * sc;
     bool rem = button(x0 + 16 * sc, y, W0 - 32 * sc, 44 * sc, "Mijn neergezette voertuigen weghalen", {0.30f, 0.30f, 0.33f, 1}, {1, 1, 1, 1});
     if (rem) menu_ = false;
     return rem;

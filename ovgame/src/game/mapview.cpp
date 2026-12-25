@@ -704,6 +704,9 @@ void MapView::drawMini(TextRenderer& text, const MapContext& ctx, int w, int h) 
         bool need = !miniTex_ || miniT_ != T || std::fabs(scale - miniScale_) > 1e-4f * scale ||
                     std::fabs(ctx.player.x - miniCx_) * scale > size * 0.45f || std::fabs(ctx.player.z - miniCz_) * scale > size * 0.45f;
         if (need) {
+            GLint prevFbo = 0, vp[4];
+            glGetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &prevFbo);  // voor het aanmaken hieronder: dat bindt miniFbo_
+            glGetIntegerv(GL_VIEWPORT, vp);
             if (miniT_ != T) {
                 if (!miniTex_) glGenTextures(1, &miniTex_);
                 glBindTexture(GL_TEXTURE_2D, miniTex_);
@@ -717,9 +720,6 @@ void MapView::drawMini(TextRenderer& text, const MapContext& ctx, int w, int h) 
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, miniTex_, 0);
                 miniT_ = T;
             }
-            GLint prevFbo = 0, vp[4];
-            glGetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &prevFbo);
-            glGetIntegerv(GL_VIEWPORT, vp);
             glBindFramebuffer(GL_FRAMEBUFFER, miniFbo_);
             glViewport(0, 0, T, T);
             render(0, 0, T, T, ctx.player.x, ctx.player.z, scale, ctx, T, T, true, 1);

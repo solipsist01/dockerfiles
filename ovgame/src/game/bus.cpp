@@ -302,7 +302,9 @@ BusModel buildBus(int type) {
         const std::string nm = Ly.model;
         auto starts = [&](const char* p) { return nm.rfind(p, 0) == 0; };
         m.soundSet = starts("tram") ? "tram_gvb" : starts("byd") ? "bus_byd" : starts("citea") ? "bus_citea"
-                   : starts("ebusco") || starts("ecitaro") || starts("volvo") ? "bus_ecitaro" : "bus_man";
+                   : starts("ebusco") || starts("ecitaro") || starts("volvo") || starts("enviro100ev") || starts("enviro500ev")
+                             || starts("eversum") || starts("hess") || starts("eway") || starts("eata") || starts("man12e")
+                             || starts("hycity") || starts("urbino") ? "bus_ecitaro" : "bus_man";  // BS27: elektrisch/waterstof
     }
     auto section = [&](int si, float L, std::vector<float> axles, std::vector<float> doorZ, bool isFront, bool isRear, bool joinedBehind, bool joinedFront) {
         MB b, g;

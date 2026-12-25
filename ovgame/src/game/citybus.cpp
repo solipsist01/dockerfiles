@@ -250,6 +250,18 @@ bool CityBus::inDoorway(int car, float lz, int side) const {
     return false;
 }
 
+float CityBus::floorAt3(int car, float lx, float lz, float) const {
+    float f = floorAt(car, lz), low = floorHeight();
+    if (f - low < 0.2f) return f;
+    // touringcar, schoolbus: van de onderste trede (bij de deur, -x) omhoog naar het gangpad
+    for (float d : model_->sec[car].doorZ)
+        if (std::fabs(lz - d) < 0.8f) {
+            float t = std::max(0.0f, std::min(1.0f, (-0.30f - lx) / (BUS_HW - 0.55f)));
+            return f + (low - f) * t;
+        }
+    return f;
+}
+
 bool CityBus::walkable(int car, float lx, float lz) const {
     const BusSection& s = model_->sec[car];
     float L = s.length;
@@ -1992,7 +2004,7 @@ void BusFleet::collectPeople(std::vector<PersonDraw>& out, Vec3 cam, double cloc
                 d.sitting = true;
                 d.anim.kind = p.variant == 2 ? ANIM_SIT_PHONE : ANIM_SIT;
             } else {
-                d.pos = b->carToWorld(p.car, p.lx, b->model_->floorY, p.lz);
+                d.pos = b->carToWorld(p.car, p.lx, b->model_->rail ? b->model_->floorY : b->floorAt3(p.car, p.lx, p.lz, 0), p.lz);
                 d.h = cp.h + p.lh;
                 walkAnim(p.speed);
                 if (p.st == BusPax::CHECKIN && p.path.empty()) d.anim.kind = ANIM_IDLE;
@@ -2199,6 +2211,11 @@ void BusFleet::addCollision(Collision& col, Vec3 p) const {
             float fy = cp.y + b.model_->floorY;
             float ext = b.model_->articulated ? b.model_->jointGap / 2 + 0.05f : b.model_->rail ? 0.45f : 0.0f;
             col.addDynamicFloor({q.x, q.z, ax, az, L / 2 + ext, BUS_HW + 0.3f, fy, fy, 0});
+            if (!b.model_->rail && b.model_->floorY > b.floorHeight() + 0.2f)  // onderste trede van een hoge bus
+                for (float dz : b.model_->sec[c].doorZ) {
+                    Vec3 t = b.carToWorld(c, -(BUS_HW - 0.15f), 0, dz);
+                    col.addDynamicFloor({t.x, t.z, ax, az, 0.8f, 0.45f, cp.y + b.floorHeight(), cp.y + b.floorHeight(), 0});
+                }
         }
     }
 }
