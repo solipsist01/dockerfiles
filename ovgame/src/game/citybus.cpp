@@ -1546,7 +1546,8 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
             if (o.trip_ >= 0 && !o.manual_ && !o.remote_ && lines_[D.line].queueEvery && o.trip().dir == T.dir) {
                 // tweetallen: afstand langs de route (in krappe bochten kijkt de achterste bus anders langs de voorste heen)
                 float ahead = o.routePos() - b.routePos();
-                if (ahead > 0 && ahead < 60) targetV = std::min(targetV, std::max(0.0f, (ahead - o.carLen(0) - 3.0f) * 0.6f));
+                float gap = ahead - o.carLen(0) - 3.0f;  // op tijd remmen, ook bij 80 km/u
+                if (ahead > 0 && ahead < 250) targetV = std::min(targetV, gap <= 0 ? 0.0f : std::sqrt(o.v_ * o.v_ + 2 * 1.1f * gap));
                 continue;
             }
             for (int c = 0; c < o.carCount(); c++) {
