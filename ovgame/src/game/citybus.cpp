@@ -107,7 +107,13 @@ float CityBus::stopS(int k) const {
     const BusSection& f = model_->sec[0];
     if (model_->rail) return routeOff_ + dir().stops[k].s + 0.5f - (f.length / 2 - f.axleF);  // tram: neus net voorbij het stoppunt
     float doorOff = (f.length / 2 - 0.85f) - f.axleF;  // voordeur t.o.v. de vooras
-    return routeOff_ + dir().stops[k].s - doorOff;
+    float back = trip().slot && (k == trip().first || k == trip().last) ? slotGap() * trip().slot : 0;  // tweede bus staat erachter
+    return routeOff_ + dir().stops[k].s - doorOff - back;
+}
+
+// Opstelplaats: het vorige tweetal vertrekt 'stand' seconden eerder; tot dat weg is wacht deze bus twee plekken naar achteren
+bool CityBus::holding(double clock) const {
+    return trip_ >= 0 && trip().stand > 0 && clock < trip().plan[trip().first] - trip().stand + 10;
 }
 
 // Tram: s_ = draaistel van de voorbak. De middenbak staat met zijn twee draaistellen op het spoor; voor- en achterbak
@@ -171,7 +177,23 @@ void CityBus::startTrip(int tripIdx, bool connect, bool nearPlayer) {
     const LineTrip& T = trip();
     pts_.clear(); cum_.clear(); lim_.clear();
     Vec3 S = D.pts[0], dS = normalize(flat(D.pts[1] - D.pts[0]));
-    if (connect && nearPlayer) {
+    // opstelplaats: de route begint op de weg waar de bus al staat, dus gewoon doorrijden (geen keerlus, geen sprong)
+    float joinS = -1;
+    if (connect && fleet_->lines_[D.line].queueEvery) {
+        float run = 0;
+        for (size_t k = 0; k + 1 < D.pts.size() && run < 300; k++) {
+            Vec3 a = flat(D.pts[k]), d = flat(D.pts[k + 1]) - a;
+            float l = length(d);
+            if (l < 1e-3f) continue;
+            float u = clampf(dot(flat(E) - a, d) / l, 0, l);
+            if (dot(d, dE) / l > 0.8f && length(flat(E) - (a + d * (u / l))) < 2.5f) { joinS = run + u; break; }
+            run += l;
+        }
+    }
+    if (joinS >= 0) {
+        addPoint(S - dS * 40.0f, D.lim[0]);
+        positioning_ = true;
+    } else if (connect && nearPlayer) {
         std::vector<Vec3> ctrl, out;
         Vec3 f = dE, l(dE.z, 0, -dE.x);  // links van de rijrichting
         float dist = length(flat(S - E));
@@ -196,7 +218,9 @@ void CityBus::startTrip(int tripIdx, bool connect, bool nearPlayer) {
     }
     routeOff_ = pts_.empty() ? 0 : cum_.back() + std::hypot(S.x - pts_.back().x, S.z - pts_.back().z);
     for (size_t k = 0; k < D.pts.size(); k++) addPoint(D.pts[k], D.lim[k]);
-    if (!connect || !nearPlayer) s_ = stopS(T.first);
+    const bool place = joinS < 0 && (!connect || !nearPlayer);
+    if (joinS >= 0) s_ = routeOff_ + joinS;
+    else if (place) s_ = stopS(T.first);
     next_ = T.first;
     atStop_ = -1;
     seatTaken_.resize(model_->seats.size(), 0);
@@ -206,7 +230,7 @@ void CityBus::startTrip(int tripIdx, bool connect, bool nearPlayer) {
     welcomed_ = false;
     pace_ = 1;
     paceTimer_ = 0;
-    if (!connect || !nearPlayer) {
+    if (place) {
         // klaar voor vertrek op de eerste halte
         state_ = LAYOVER;
         atStop_ = T.first;
@@ -214,6 +238,12 @@ void CityBus::startTrip(int tripIdx, bool connect, bool nearPlayer) {
         doorSide_ = model_->rail && D.stops[T.first].lat < 0 ? 1.0f : -1.0f;
         v_ = 0;
         positioning_ = false;
+        if (holding(fleet_->clock_)) {  // het vorige tweetal staat er nog: erachter
+            s_ -= 2 * slotGap();
+            state_ = DRIVE;
+            atStop_ = -1;
+            positioning_ = true;
+        }
     } else {
         state_ = DRIVE;
     }
@@ -716,9 +746,10 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
     std::string destName[2], ref, oper = "Hermes", routeKey, nextLabel;
     std::vector<int> busTypes;
     bool gtfs = false;
+    int queueEvery = 0;
     struct GStop { float x = 0, z = 0; std::string place, name; };
     std::map<std::string, GStop> gstops;
-    struct Raw { std::string day, dest; int dir; std::vector<std::pair<std::string, int>> times; std::vector<bool> tp; };
+    struct Raw { std::string day, dest; int dir; std::vector<std::pair<std::string, int>> times; std::vector<bool> tp; int slot = 0; };
     std::vector<Raw> raws;
     std::string day, line;
     while (std::getline(in, line)) {
@@ -749,6 +780,8 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
             oper = rest;
         } else if (key == "bron") {
             gtfs = rest == "gtfs";
+        } else if (key == "opstellen") {
+            queueEvery = atoi(rest.c_str());  // twee bussen tegelijk op de halte (richting 0), de volgende twee erachter
         } else if (key == "alleen") {
             // "alleen werk": treinvervangend vervoer, rijdt alleen op dagen met werkzaamheden (werk.h)
             if (rest == "werk" && !werkVandaag()) { printf("Lijn %s: geen werkzaamheden vandaag, rijdt niet\n", ref.c_str()); return false; }
@@ -788,6 +821,7 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
                 std::string head = body.substr(0, bar);
                 body = body.substr(bar + 1);
                 size_t sp = head.find(' ');
+                if (queueEvery && sp != std::string::npos && sp > 0 && head[sp - 1] == 'b') r.slot = 1;  // omloop "...b": tweede bus
                 r.dest = sp == std::string::npos ? "" : trim(head.substr(sp + 1));
             }
             std::stringstream ss(body);
@@ -815,6 +849,7 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
         L.operatorName = oper;
         L.articulated = ref == "401" || ref == "402";  // HOV-lijnen: altijd gelede bussen
         L.busTypes = busTypes;
+        L.queueEvery = queueEvery;
         L.routeKey = routeKey;
         if (!nextLabel.empty()) L.nextLabel = nextLabel;
         if (!busTypes.empty()) {
@@ -950,6 +985,8 @@ bool BusFleet::loadTimetable(const std::string& file, int weekday) {
                 if (bestDir < 0 || bestN < (int)(r.times.size() * 0.7f)) { unmatched++; continue; }
                 T.dir = bestDir;
                 T.dest = r.dest;
+                T.slot = r.slot;
+                T.stand = r.dir == 0 ? queueEvery : 0;
                 const LineDir& D = dirs_[T.dir];
                 T.plan.assign(D.stops.size(), -1.0);
                 T.timing.assign(D.stops.size(), false);
@@ -1029,6 +1066,8 @@ void BusFleet::makeBlocks(int line, size_t firstTrip) {
             if (at < 0) continue;
             double arr = L.plan[L.last];
             double minLay = at == T.first ? 120 : 60;
+            if (T.stand) minLay = T.stand + 120;  // eerst nog achter het vorige tweetal staan
+            if (L.slot != T.slot) continue;
             if (arr + minLay <= dep && dep - arr <= 45 * 60 && (best < 0 || arr > bestEnd)) { bestEnd = arr; best = (int)b; }
         }
         if (best < 0) {
@@ -1309,7 +1348,7 @@ void BusFleet::spawnBlock(int bi, double clock, Vec3 playerPos) {
     {
         // staat de bus nu op een eindpunt te wachten op een rit die pas later vertrekt: pas 6 min ervoor verschijnen
         const LineTrip& T0 = trips_[B.trips[pos]];
-        if (clock < T0.plan[T0.first] - 360) { B.spawned = false; return; }
+        if (clock < T0.plan[T0.first] - (T0.stand ? T0.stand + 240 : 360)) { B.spawned = false; return; }
     }
     auto bus = std::make_unique<CityBus>();
     CityBus& b = *bus;
@@ -1324,7 +1363,7 @@ void BusFleet::spawnBlock(int bi, double clock, Vec3 playerPos) {
     if (clock > T.plan[T.first]) {
         b.placeBySchedule(clock);
         seedOnboard(b, clock);
-    } else b.door_ = clock > T.plan[T.first] - 150 ? 1.0f : 0.0f;
+    } else b.door_ = b.state_ == CityBus::LAYOVER && clock > T.plan[T.first] - std::max(150, T.stand) ? 1.0f : 0.0f;
     buses_.push_back(std::move(bus));
 }
 
@@ -1336,7 +1375,8 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         LineBlock& B = blocks_[bi];
         if (B.spawned || B.done) continue;
         if (clock > B.end + 60) { B.done = true; continue; }
-        if (clock >= B.start - 360) spawnBlock((int)bi, clock, playerPos);
+        const int stand = trips_[B.trips[0]].stand;
+        if (clock >= B.start - (stand ? stand + 240 : 360)) spawnBlock((int)bi, clock, playerPos);
     }
     // omroep alleen in de bus waar de speler in zit
     const CityBus* inBus = nullptr;
@@ -1394,7 +1434,7 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
                 if (b.outTimer_ > 45 && b.door_ <= 0) {
                     const LineBlock& B = blocks_[b.block_];
                     const LineTrip* NT = b.blockPos_ + 1 < (int)B.trips.size() ? &trips_[B.trips[b.blockPos_ + 1]] : nullptr;
-                    if (NT && !aboard && NT->plan[NT->first] - clock > 480) {
+                    if (NT && !aboard && NT->plan[NT->first] - clock > (NT->stand ? 1200 : 480)) {
                         // lange keertijd: even naar de stalling, 6 min voor vertrek staat hij weer klaar
                         blocks_[b.block_].spawned = false;
                         b.parked_ = true;
@@ -1414,9 +1454,9 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
                 b.computePose();
                 continue;
             }
-            bool boarding = b.state_ == CityBus::STOP || clock > b.depart_ - 150;
+            bool boarding = b.state_ == CityBus::STOP || clock > b.depart_ - std::max(150, T.stand);
             // reizigers stappen nog in of uit: wachten
-            if (boarding && b.door_ > 0.5f && (paxBusy(&b) || waitingAt(T.dir, b.atStop_) > 0)) b.depart_ = std::max(b.depart_, clock + 3.5);
+            if (boarding && b.door_ > 0.5f && (paxBusy(&b) || waitingFor(T, b.atStop_))) b.depart_ = std::max(b.depart_, clock + 3.5);
             bool wantOpen = boarding && clock < b.depart_ - 3;
             // reizigers die nog instappen: de speler in de deuropening
             if (!aboard && clock > b.depart_ - 4 && b.door_ > 0.5f)
@@ -1494,7 +1534,8 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
                 targetV = std::min(targetV, std::sqrt(vt * vt + 2 * DEC * std::max(0.0f, (k - 1) * 4.0f)));
             }
         }
-        float stopAt = target >= 0 ? b.stopS(target) : 1e9f;
+        const bool hold = b.positioning_ && b.holding(clock);
+        float stopAt = target >= 0 ? b.stopS(target) - (hold ? 2 * b.slotGap() : 0) : 1e9f;
         if (target >= 0) targetV = std::min(targetV, std::sqrt(2 * 1.1f * std::max(0.0f, stopAt - b.s_)));
         // andere bussen en de speler voor de bus
         Vec3 fwd(std::sin(b.pose_[0].h), 0, std::cos(b.pose_[0].h));
@@ -1502,6 +1543,12 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         for (auto& op : buses_) {
             const CityBus& o = *op;
             if (&o == &b || o.state_ == CityBus::OFFDUTY) continue;
+            if (o.trip_ >= 0 && !o.manual_ && !o.remote_ && lines_[D.line].queueEvery && o.trip().dir == T.dir) {
+                // tweetallen: afstand langs de route (in krappe bochten kijkt de achterste bus anders langs de voorste heen)
+                float ahead = o.routePos() - b.routePos();
+                if (ahead > 0 && ahead < 60) targetV = std::min(targetV, std::max(0.0f, (ahead - o.carLen(0) - 3.0f) * 0.6f));
+                continue;
+            }
             for (int c = 0; c < o.carCount(); c++) {
                 const CarPose& p = o.pose_[c];
                 if (std::sin(p.h) * fwd.x + std::cos(p.h) * fwd.z < 0.3f) continue;  // tegenligger (ook stilstaand: nooit op elkaar wachten)
@@ -1526,7 +1573,7 @@ void BusFleet::update(float dt, double clock, Vec3 playerPos, const Vehicle* pla
         // haltes voorbij zonder te stoppen
         while (!b.positioning_ && b.next_ < T.last && b.next_ != target && b.s_ > b.stopS(b.next_) + 3) b.next_++;
         // aankomst
-        if (target >= 0 && stopAt - b.s_ < 0.3f && b.v_ < 0.6f) {
+        if (target >= 0 && !hold && stopAt - b.s_ < 0.3f && b.v_ < 0.6f) {
             b.v_ = 0;
             b.atStop_ = target;
             b.doorSide_ = b.model_->rail && D.stops[target].lat < 0 ? 1.0f : -1.0f;  // tram: perron links of rechts
@@ -1646,6 +1693,16 @@ int BusFleet::waitingAt(int dir, int k) const {
     return waitCnt_[dir][k];
 }
 
+bool BusFleet::boardsHere(const BusPax& p, const LineTrip& T) const {
+    // opstelplaats: ieder zijn eigen bus; wie zijn bus gemist heeft mag met een latere mee
+    return p.dep < 0 || p.dep < T.plan[T.first] - 60 || std::fabs(p.dep - T.plan[T.first]) < 1;
+}
+bool BusFleet::waitingFor(const LineTrip& T, int k) const {
+    if (!lines_[dirs_[T.dir].line].queueEvery) return waitingAt(T.dir, k) > 0;
+    for (const BusPax& p : pax_)
+        if (p.st == BusPax::WAIT && p.dir == T.dir && p.from == k && p.appear <= clock_ + 2 && boardsHere(p, T)) return true;
+    return false;
+}
 bool BusFleet::busiestStop(Vec3& pos, Vec3& tangent, Vec3& side) const {
     int best = 0;
     for (size_t d = 0; d < waitCnt_.size(); d++)
@@ -1695,10 +1752,13 @@ void BusFleet::generatePax(double clock) {
             double hod = std::fmod(T.plan[k], 86400.0) / 3600.0;
             float tod = ((hod >= 7 && hod < 9.5) || (hod >= 16 && hod < 18.5)) ? 1.6f : (hod < 6.5 || hod > 21) ? 0.35f : 1.0f;
             PRng r{hash32((uint32_t)(T.id * 7919 + k * 104729 + 17))};
-            int n = poisson(base * tod, r);
+            const bool queue = k == T.first && lines_[D.line].queueEvery;
+            if (queue && T.plan[k] < clock + 60) continue;  // net gestart: niet nog een lading voor een bus die al weggaat
+            const float back = queue ? T.slot * b.slotGap() : 0;
+            int n = poisson(queue && T.stand ? 16.0f * std::min(tod, 1.4f) : base * tod, r);  // gestrande treinreizigers
             Vec3 t(st.tx, 0, st.tz), rt(-st.tz * st.side, 0, st.tx * st.side);
             float gy = world_->heightAt(st.x, st.z);
-            Vec3 P(st.x, gy, st.z);
+            Vec3 P = Vec3(st.x, gy, st.z) - t * back;
             for (int j = 0; j < n; j++) {
                 BusPax p;
                 p.id = paxId_++;
@@ -1722,16 +1782,20 @@ void BusFleet::generatePax(double clock) {
                     pick -= w[q];
                 }
                 double want = T.plan[k] - 30 - r.f() * 570;
+                if (queue) {  // pas als hun eigen bus er staat
+                    p.dep = T.plan[k];
+                    want = T.plan[k] - 45 - r.f() * (T.stand ? T.stand - 75 : 30);
+                }
                 p.appear = want < clock + 15 ? clock + 15 + r.f() * 25 : want;
                 // wachtplek: op de bank (abri / bankje) of op het trottoir achter de paal
                 int idx = 0, benchUsed = 0;
                 for (const BusPax& q : pax_)
-                    if ((q.st == BusPax::WAIT || q.st == BusPax::TO_DOOR) && std::hypot(q.spot.x - st.x, q.spot.z - st.z) < 9) {
+                    if ((q.st == BusPax::WAIT || q.st == BusPax::TO_DOOR) && std::hypot(q.spot.x - P.x, q.spot.z - P.z) < 9) {
                         idx++;
                         if (q.bench) benchUsed++;
                     }
                 int benchN = (st.flags & 1) ? 4 : (st.flags & 2) ? 3 : 0;
-                if (benchUsed < benchN && r.f() < 0.55f) {
+                if (!back && benchUsed < benchN && r.f() < 0.55f) {
                     p.bench = true;
                     p.spot = (st.flags & 1) ? P + rt * 2.02f - t * 2.4f + t * (-1.1f + 0.73f * benchUsed) : P + rt * 1.42f - t * 1.5f + t * (-0.6f + 0.6f * benchUsed);
                     p.spotH = std::atan2(-rt.x, -rt.z);
@@ -1762,7 +1826,7 @@ void BusFleet::seedOnboard(CityBus& b, double clock) {
     double hod = std::fmod(clock, 86400.0) / 3600.0;
     float tod = ((hod >= 7 && hod < 9.5) || (hod >= 16 && hod < 18.5)) ? 1.7f : (hod < 6.5 || hod > 21) ? 0.4f : 1.0f;
     PRng r{hash32((uint32_t)(T.id * 31337 + b.next_))};
-    int n = poisson(4.5f * tod * (b.model_->articulated ? 1.6f : 1.0f), r);
+    int n = poisson((T.stand ? 16.0f / tod * std::min(tod, 1.4f) : 4.5f) * tod * (b.model_->articulated ? 1.6f : 1.0f), r);
     for (int j = 0; j < n; j++) {
         BusPax p;
         p.id = paxId_++;
@@ -1824,7 +1888,7 @@ void BusFleet::updatePax(float dt, double clock) {
         if (k < 0 || !b.servingStop(k)) continue;
         bool terminal = k == T.last;
         for (BusPax& p : pax_) {
-            if (p.st == BusPax::WAIT && !terminal && p.dir == T.dir && p.from == k && p.appear <= clock && p.to <= T.last) {
+            if (p.st == BusPax::WAIT && !terminal && p.dir == T.dir && p.from == k && p.appear <= clock && p.to <= T.last && boardsHere(p, T)) {
                 p.st = BusPax::TO_DOOR;
                 p.bus = &b;
                 p.queue = b.boardQ_++;

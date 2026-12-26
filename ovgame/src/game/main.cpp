@@ -1528,6 +1528,72 @@ int main(int argc, char** argv) {
                 }
                 if (wf) fclose(wf);
             }
+        if (const char* wp = getenv("OV_QUEUELOG")) {
+            // test: opstelplaats (NTV Boxtel) versneld naspelen vanaf --time, OV_QUEUEMIN minuten: vertrekken, bezetting, botsingen, sprongen
+            FILE* wf = fopen(wp, "w");
+            const float DT = 0.1f;
+            const int mins = getenv("OV_QUEUEMIN") ? atoi(getenv("OV_QUEUEMIN")) : 75;
+            double c0 = trainOk ? traffic.clock() : fallbackClock;
+            Vec3 at(-11190, 12, -15575);  // bij de rij
+            struct Last { Vec3 p; int stop = -1; int trip = -1; float still = 0; };
+            std::map<int, Last> last;
+            int hits = 0, jumps = 0;
+            auto hms = [](double t) { char q[16]; int v = (int)std::fmod(t, 86400.0); snprintf(q, sizeof q, "%02d:%02d:%02d", v / 3600, v / 60 % 60, v % 60); return std::string(q); };
+            for (int i = 0; i < mins * 600; i++) {
+                double c = c0 + i * (double)DT;
+                buses.update(DT, c, at, nullptr, false);
+                std::vector<CityBus*> q;
+                for (CityBus* b : buses.buses())
+                    if (b->inService() && buses.lines()[b->dir().line].queueEvery) q.push_back(b);
+                for (CityBus* b : q) {
+                    Vec3 p(b->carPose(0).x, 0, b->carPose(0).z);
+                    Last& l = last[b->id];
+                    const bool first = l.trip < 0;
+                    if (!first && length(p - l.p) > 3.5f) { jumps++; fprintf(wf, "%s SPRONG bus %d %.1f m\n", hms(c).c_str(), b->id, length(p - l.p)); }
+                    int st = b->currentStop().empty() ? -1 : b->nextIndex();
+                    if (!first && l.stop >= 0 && st < 0)
+                        fprintf(wf, "%s vertrek bus %d van %s (%d reizigers, plan %s)\n", hms(c).c_str(), b->id, b->dir().stops[b->trip().first].name.c_str(), b->passengers(), hms(b->trip().plan[b->trip().first]).c_str());
+                    if (!first && l.stop < 0 && st >= 0 && !b->currentStop().empty())
+                        fprintf(wf, "%s aankomst bus %d %s (rit plan %s - %s)\n", hms(c).c_str(), b->id, b->currentStop().c_str(), hms(b->trip().plan[b->trip().first]).c_str(), hms(b->trip().plan[b->trip().last]).c_str());
+                    if (b->currentStop().empty() && b->speed() < 0.2f && length(p - at) > 200) {
+                        l.still += DT;
+                        if (l.still > 30 && l.still - DT <= 30) {  // onderweg vast: waarachter?
+                            fprintf(wf, "%s VAST bus %d dir %d route %.0f bij %.0f,%.0f h %.2f:", hms(c).c_str(), b->id, b->trip().dir, b->routePos(), p.x, p.z, b->carPose(0).h);
+                            for (CityBus* o : buses.buses())
+                                if (o != b) for (int k = 0; k < o->carCount(); k++) {
+                                    CarPose O = o->carPose(k);
+                                    if (std::hypot(O.x - p.x, O.z - p.z) < 40) fprintf(wf, " [%s bus %d bak %d %.0f,%.0f h %.2f v %.1f halte '%s' route %.0f]", o->inService() ? o->dir().ref.c_str() : "-", o->id, k, O.x, O.z, O.h, o->speed(), o->inService() ? o->currentStop().c_str() : "", o->inService() ? o->routePos() : 0);
+                                }
+                            fputs("\n", wf);
+                        }
+                    } else l.still = 0;
+                    l.p = p; l.stop = st; l.trip = b->trip().id;
+                }
+                if (i % 50 == 0)
+                    for (size_t x = 0; x < q.size(); x++)
+                        for (size_t y = x + 1; y < q.size(); y++) {
+                            CarPose A = q[x]->carPose(0), B = q[y]->carPose(0);
+                            float dx = B.x - A.x, dz = B.z - A.z, al = std::fabs(dx * std::sin(A.h) + dz * std::cos(A.h)), la = std::fabs(dx * std::cos(A.h) - dz * std::sin(A.h));
+                            if (al < q[x]->carLen(0) + 0.5f && la < 2.4f && std::cos(A.h - B.h) > 0.5f) { hits++; if (hits < 60) fprintf(wf, "%s BOTSING %d en %d (%.1f m) bij %.0f,%.0f\n", hms(c).c_str(), q[x]->id, q[y]->id, al, A.x, A.z); }
+                        }
+                if (i % 300 == 0) {
+                    fprintf(wf, "%s  %zu bussen | Boxtel:", hms(c).c_str(), q.size());
+                    Vec3 J(-11201.24f, 0, -15564.94f);
+                    std::vector<std::pair<float, std::string>> row;
+                    for (CityBus* b : q) {
+                        CarPose P = b->carPose(0);
+                        float d = std::hypot(P.x - J.x, P.z - J.z);
+                        if (d < 160) { char t[60]; snprintf(t, sizeof t, " [%d %.0fm %s%s %dp]", b->id, d, b->speed() > 0.2f ? "rijdt" : "staat", b->doorPos() > 0.5f ? " open" : "", b->passengers()); row.push_back({d, t}); }
+                    }
+                    std::sort(row.begin(), row.end());
+                    for (auto& r : row) fputs(r.second.c_str(), wf);
+                    fputs("\n", wf);
+                }
+            }
+            fprintf(wf, "KLAAR botsingen %d sprongen %d\n", hits, jumps);
+            fclose(wf);
+            return 0;
+        }
         if (const char* wp = getenv("OV_BUSWALK")) {
             // test: elk bustype op OV_SPAWNAT: bij elke deur van de stoep naar binnen lopen, het gangpad in, en weer uitstappen
             FILE* wf = fopen(wp, "w");

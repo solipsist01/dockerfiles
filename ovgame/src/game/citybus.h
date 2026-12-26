@@ -53,6 +53,7 @@ struct BusPax {
     Vec3 spot;                      // wachtplek
     float spotH = 0;
     bool bench = false;
+    double dep = -1;                // opstelplaats: geplande vertrektijd van zijn bus (stapt alleen in die bus), -1 = elke bus
     std::vector<Vec3> path;         // looproute (binnen: x = lx, z = lz)
     float timer = 0, phase = 0, speed = 0, press = 0, walked = 0;
 };
@@ -61,6 +62,7 @@ struct BusLine {
     bool articulated = false;        // VDL Citea SLFA-181 (18 m) in plaats van SLF-120 (12 m)
     std::string routeKey;            // "zw8": route uit data/bus/routes_*.txt (leeg = world.bin, op lijnnummer)
     std::string nextLabel = "Volgende halte";  // kopregel "volgende Nekstap" (Zwolle, RRReis)
+    int queueEvery = 0;              // kopregel "opstellen 300": per 300 s twee bussen tegelijk, de volgende twee wachten erachter
     std::vector<int> busTypes;       // bustypen (BUS_*; kopregel "bus byd12,byd18"), per omloop om de beurt; leeg = Citea 12/18 m
 };
 struct LineDir {
@@ -78,6 +80,8 @@ struct LineTrip {
     std::vector<double> plan;        // geplande tijd per halte (s, absolute klok); < 0 = niet bediend
     std::vector<bool> timing;        // hoofdhalte (busboek)
     int id = 0;
+    int slot = 0;                    // opstelplaats: 0 = voorste, 1 = achterste bus van het tweetal
+    int stand = 0;                   // opstelplaats: zo lang (s) staat de bus voor vertrek op de halte (0 = gewone lijn)
 };
 struct LineBlock {                   // omloop: ritten die dezelfde bus achter elkaar rijdt
     std::vector<int> trips;
@@ -203,6 +207,8 @@ private:
 public:
     const LineDir& dir() const;
     const LineTrip& trip() const;
+    float slotGap() const { return model_->sec[0].length + 4.5f; }  // opstelplaats: afstand tussen twee bussen
+    bool holding(double clock) const;  // staat nog achter het vorige tweetal te wachten
     float stopS(int k) const;       // padpositie van de vooras als de voordeur bij de haltepaal staat
     Vec3 posAt(float s) const;
     float pathEnd() const { return cum_.empty() ? 0 : cum_.back(); }
@@ -247,6 +253,8 @@ public:
     void setLookCount(int n) { lookCount_ = std::max(1, n); }
     void collectPeople(std::vector<PersonDraw>& out, Vec3 cam, double clock) const;
     int waitingAt(int dir, int k) const;
+    bool boardsHere(const BusPax& p, const LineTrip& T) const;  // mag deze wachtende reiziger met deze rit mee
+    bool waitingFor(const LineTrip& T, int k) const;            // wacht er nog iemand op deze rit
     bool busiestStop(Vec3& pos, Vec3& tangent, Vec3& side) const;  // test: halte met de meeste wachtenden
     // dienst rijden: bus voor deze rit klaarzetten op de eerste halte (na reset en klok zetten)
     CityBus* startDuty(int tripIdx, double clock);
