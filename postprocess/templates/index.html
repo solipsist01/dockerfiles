@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Postprocess</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e0a030'/%3E%3Cpath d='M9 8l9 8-9 8zM20 8h4v16h-4z' fill='%23181a1f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v={{ v }}">
+</head>
+<body>
+<header>
+  <h1>Postprocess</h1>
+  <input id="search" type="search" placeholder="Zoek een film" aria-label="Zoek een film">
+  <button id="open-settings" class="quiet">Mappen</button>
+</header>
+<main>
+  <p id="alert" class="alert" hidden></p>
+  <section id="active-section" hidden>
+    <h2>Bezig</h2>
+    <div id="active"></div>
+  </section>
+  <section>
+    <div id="films"><p class="empty">Films zoeken…</p></div>
+  </section>
+  <section id="history-section" hidden>
+    <h2>Verwerkt</h2>
+    <div id="history"></div>
+  </section>
+</main>
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Mappen</h2>
+    <h3>Hier staan films klaar</h3>
+    <div id="sources"></div>
+    <button type="button" class="quiet" data-add="sources">Map toevoegen</button>
+    <h3>Hier mogen ze heen</h3>
+    <p class="hint">De bovenste is de standaardkeuze.</p>
+    <div id="dests"></div>
+    <button type="button" class="quiet" data-add="dests">Map toevoegen</button>
+    <label class="check"><input type="checkbox" id="cleanup"> <span>Na afloop opruimen: de verwerkte .nl.srt en de map van de film, als die leeg is</span></label>
+    <p id="settings-error" class="alert" hidden></p>
+    <div class="actions"><button type="button" id="save-settings" class="primary">Opslaan</button><button class="quiet">Annuleren</button></div>
+  </form>
+</dialog>
+<dialog id="browser">
+  <h2>Kies een map</h2>
+  <p id="browse-path" class="path"></p>
+  <div id="browse-list"></div>
+  <div class="actions"><button type="button" id="browse-pick" class="primary">Deze map kiezen</button><button type="button" id="browse-close" class="quiet">Annuleren</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="/static/app.js?v={{ v }}"></script>
+</body>
+</html>
