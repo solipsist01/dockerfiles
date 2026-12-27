@@ -4,7 +4,9 @@ import os
 import time
 import urllib.request
 
-GONE = ('done', 'notneeded', 'error', 'nolib', 'missing')     # toestanden waarna er niets meer verandert
+# Toestanden waarna er niets meer verandert. 'missing' hoort er niet bij: Tdarr haalt het bestand
+# aan het eind heel even weg om het nieuwe neer te zetten.
+GONE = ('done', 'notneeded', 'error', 'nolib')
 
 
 class Tdarr:
@@ -59,10 +61,10 @@ class Tdarr:
         if not lib:
             return {'state': 'nolib'}
         base = {'library': lib.get('name', ''), 'db': lib['_id']}
-        if not os.path.exists(path):
-            return dict(base, state='missing')
         if path in workers:
             return dict(base, state='busy', **workers[path])
+        if not os.path.exists(path):
+            return dict(base, state='missing')
         rec = self.db('FileJSONDB', 'getById', path)
         if not rec or not rec.get('_id'):
             return dict(base, state='unseen')
@@ -71,10 +73,9 @@ class Tdarr:
         if seen and abs(seen / 1000 - os.path.getmtime(path)) > 2:
             return dict(base, state='unseen', stale=True)      # gegevens van een vorig bestand met deze naam
         what = rec.get('TranscodeDecisionMaker')
+        if what == 'Hold':
+            return dict(base, state='hold', until=(rec.get('holdUntil') or 0) / 1000)
         if what == 'Queued':
-            hold = (rec.get('holdUntil') or 0) / 1000
-            if hold > time.time():
-                return dict(base, state='hold', until=hold)
             return dict(base, state='queued')
         if what == 'Transcode success':
             return dict(base, state='done', old=rec.get('oldSize') or 0, new=rec.get('newSize') or 0)
@@ -92,4 +93,7 @@ class Tdarr:
 
     def force(self, path):
         """Wachttijd weg, in de rij, en vooraan: hetzelfde als 'release from hold' + 'bump' in Tdarr zelf."""
-        self.db('FileJSONDB', 'update', path, {'TranscodeDecisionMaker': 'Queued', 'holdUntil': 0, 'bumped': int(time.time() * 1000)})
+        obj = {'TranscodeDecisionMaker': 'Queued', 'holdUntil': 0, 'bumped': int(time.time() * 1000)}
+        if (self.db('FileJSONDB', 'getById', path) or {}).get('HealthCheck') == 'Hold':
+            obj['HealthCheck'] = 'Queued'
+        self.db('FileJSONDB', 'update', path, obj)

@@ -180,7 +180,7 @@ function tdarrTag(j) {
     case 'unseen': return [j.force ? 'Aangemeld bij Tdarr, wacht op bevestiging…' : 'Tdarr heeft hem nog niet opgemerkt…', ''];
     case 'hold': return [j.force ? 'Wordt naar voren gehaald in Tdarr…' : `✓ Staat in Tdarr${lib}, begint niet vóór ${day(t.until)}`, 'good'];
     case 'queued': return [t.bumped ? `✓ Vooraan in de Tdarr-wachtrij${lib}` : `✓ In de Tdarr-wachtrij${lib}`, 'good'];
-    case 'busy': return [`Tdarr is aan het transcoden: ${num(+t.pct || 0, 0)}%${t.eta ? ', nog ' + t.eta : ''}`, 'good'];
+    case 'busy': return [`Tdarr is aan het transcoden: ${num(+t.pct || 0, 0)}%${/\d/.test(t.eta) ? ', nog ' + t.eta : ''}`, 'good'];
     case 'done': return ['✓ Getranscodeerd' + (t.old && t.new ? `: ${num(t.old, 1)} → ${num(t.new, 1)} GB` : ''), 'good'];
     case 'notneeded': return ['✓ Transcoden is niet nodig volgens Tdarr', 'good'];
     case 'error': return ['Transcoden is mislukt in Tdarr', 'bad'];
