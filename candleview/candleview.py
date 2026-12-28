@@ -38,7 +38,10 @@ ENV_ALPACA_FEED = os.environ.get("ALPACA_FEED", "iex")
 ALPACA_KEYS = ("alpaca_key_id", "alpaca_secret", "alpaca_feed")
 T212_KEYS = ("t212_key", "t212_secret", "t212_env")
 OKXK_KEYS = ("okx_key", "okx_secret", "okx_pass", "okx_region", "okx_demo")
-SECRET_KEYS = ALPACA_KEYS + T212_KEYS + OKXK_KEYS  # in settings, nooit via /api/settings
+SPARCERO_KEYS = ("sparcero_key",)
+SPARCERO_API = os.environ.get("SPARCERO_API", "https://mifid.sparcero.com/api/1.0").rstrip("/")
+SPARCERO_MAPPER = os.environ.get("SPARCERO_MAPPER", "https://mapper.sparcero.com/api/1.0").rstrip("/")
+SECRET_KEYS = ALPACA_KEYS + T212_KEYS + OKXK_KEYS + SPARCERO_KEYS  # in settings, nooit via /api/settings
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 INTERVAL_SEC = {
@@ -842,10 +845,193 @@ def alpaca_search(q):
              "type": "aandeel"} for s in (exact + starts + name)[:15]]
 
 
+# ---------------------------------------------------------------- sparcero (Europese beurzen, 15 min vertraagd, gratis key)
+
+# achtervoegsel (zoals Yahoo) -> (MIC, naam, tijdzone, begin handel in seconden na middernacht)
+SPARCERO_EXCH = {
+    ".DE": ("XETR", "Xetra", "Europe/Berlin", 9 * 3600), ".F": ("XFRA", "Frankfurt", "Europe/Berlin", 8 * 3600),
+    ".PA": ("XPAR", "Euronext Paris", "Europe/Paris", 9 * 3600),
+    ".AS": ("XAMS", "Euronext Amsterdam", "Europe/Amsterdam", 9 * 3600),
+    ".BR": ("XBRU", "Euronext Brussel", "Europe/Brussels", 9 * 3600),
+    ".LS": ("XLIS", "Euronext Lissabon", "Europe/Lisbon", 8 * 3600),
+    ".IR": ("XDUB", "Euronext Dublin", "Europe/Dublin", 8 * 3600),
+    ".MI": ("XMIL", "Euronext Milaan", "Europe/Rome", 9 * 3600), ".OL": ("XOSL", "Oslo", "Europe/Oslo", 9 * 3600),
+    ".MC": ("BMEX", "Madrid", "Europe/Madrid", 9 * 3600), ".L": ("XLON", "Londen", "Europe/London", 8 * 3600),
+    ".VI": ("XWBO", "Wenen", "Europe/Vienna", 9 * 3600), ".CO": ("XCSE", "Kopenhagen", "Europe/Copenhagen", 9 * 3600),
+    ".ST": ("XSTO", "Stockholm", "Europe/Stockholm", 9 * 3600), ".HE": ("XHEL", "Helsinki", "Europe/Helsinki", 10 * 3600),
+}
+# interval -> (interval bij Sparcero, venster per verzoek in dagen); dag en langer haalt de hele geschiedenis op
+SPARCERO_IV = {"1m": ("1m", 5), "3m": ("1m", 7), "5m": ("5m", 20), "15m": ("15m", 60), "30m": ("30m", 90),
+               "1h": ("1h", 200), "2h": ("1h", 400), "4h": ("1h", 700), "6h": ("1h", 700), "8h": ("1h", 700),
+               "12h": ("1h", 700), "1d": ("1d", 0), "3d": ("1d", 0), "1w": ("1d", 0), "1M": ("1d", 0)}
+SPARCERO_START = 1756684800  # 2025-09-01: eerder heeft geen enkele beurs data
+SPARCERO_TTL = 20  # de data is toch 15 min oud
+
+
+def sparcero(path, params=None, base=None, key=None, timeout=12):
+    url = (base or SPARCERO_API) + path + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    return http_req(url, {"Authorization": f"Bearer {key or svc_creds('sparcero').get('sparcero_key', '')}",
+                          "User-Agent": "CandleView/1.0"}, "Sparcero", timeout)
+
+
+def sparcero_split(sym):
+    base, dot, suf = sym.rpartition(".")
+    return (base, dot + suf) if base and dot + suf in SPARCERO_EXCH else (sym, None)
+
+
+def sparcero_for(sym):
+    return sparcero_split(sym)[1] is not None and bool(svc_creds("sparcero").get("sparcero_key"))
+
+
+def sparcero_inst(sym):
+    """VOW3.DE -> {isin, mic, name, currency}. Verandert zelden: een dag bewaren."""
+    def load():
+        base, suf = sparcero_split(sym)
+        mic = SPARCERO_EXCH[suf][0]
+        ticker = base.replace("-", " ")  # MAERSK-B.CO heet daar MAERSK B
+        data = sparcero(f"/ticker/{urllib.parse.quote(ticker, safe='')}", {"mic": mic}, base=SPARCERO_MAPPER)
+        rows = [r for r in data.get("tickers") or [] if r.get("isin") and (r.get("ticker") or ticker).upper() == ticker]
+        own = [r for r in rows if r.get("origin") == "exchange"]  # lijst van de beurs zelf gaat voor
+        if len({r["isin"] for r in rows}) > 1 and own:
+            rows = own
+        if not rows:
+            raise SourceError(f"Sparcero kent {sym} niet", 404)
+        if len({r["isin"] for r in rows}) > 1:
+            raise SourceError(f"Sparcero: {sym} is niet eenduidig", 404)
+        return {"isin": rows[0]["isin"], "mic": mic, "name": rows[0].get("name") or sym,
+                "currency": rows[0].get("currency") or ""}
+    return cache.get(("spinst", sym), 86400, load)
+
+
+def sparcero_series(insts, iv, ttl=SPARCERO_TTL, **period):
+    """Candles per (mic, isin); bij meer valuta's de valuta van de notering, anders de drukste reeks."""
+    pairs = ",".join(sorted({f"{i['mic']}:{i['isin']}" for i in insts}))
+    params = {"pairs": pairs, "interval": iv, "fields": "o,h,l,c,v", **period}
+    data = cache.get(("spcan", tuple(sorted(params.items()))), ttl, lambda: sparcero("/cgi/candles/", params))
+    want = {(i["mic"], i["isin"]): i["currency"] for i in insts}
+    best = {}
+    for s in data.get("series") or []:
+        k = (s.get("operatingVenue"), s.get("isin"))
+        rank = (s.get("currency") == want.get(k), len(s.get("candles") or []))
+        if k not in best or rank > best[k][0]:
+            best[k] = (rank, [c for c in s.get("candles") or [] if None not in c[1:5]])
+    return {k: v[1] for k, v in best.items()}
+
+
+def sparcero_info(sym):
+    inst = sparcero_inst(sym)
+    _mic, exch, tz, _reg = SPARCERO_EXCH[sparcero_split(sym)[1]]
+    last = (_safe(sparcero_quotes, [sym]) or {}).get(f"STOCK:{sym}", {}).get("last") or 10
+    return {
+        "id": f"STOCK:{sym}", "source": "stock", "symbol": sym, "display": sym, "name": inst["name"], "exchange": exch,
+        "type": "aandeel", "currency": inst["currency"], "precision": 4 if last < 1 else 3 if last < 10 else 2,
+        "intervals": YAHOO_INTERVALS, "live": "poll", "timezone": tz, "delay": 15,
+    }
+
+
+def sparcero_klines(sym, iv, end=None, since=None, limit=1000):
+    inst = sparcero_inst(sym)
+    _mic, _exch, tzname, reg = SPARCERO_EXCH[sparcero_split(sym)[1]]
+    tz = ZoneInfo(tzname)
+    siv, window = SPARCERO_IV[iv]
+    now = time.time()
+    day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")
+
+    def fetch(p1, p2):
+        old = p2 < now - 2 * 86400
+        period = {"from": day(p1)} if p2 >= now else {"from": day(p1), "to": day(p2)}
+        rows = sparcero_series([inst], siv, 3600 if old else SPARCERO_TTL, **period).get((inst["mic"], inst["isin"]), [])
+        raw = [(c[0], *c[1:5], c[5] or 0) for c in rows]
+        if iv in ("1w", "1M"):
+            return _calendar_bucket(raw, iv)
+        return yahoo_bucket(raw, iv, tz, reg)
+
+    if since:
+        return [b for b in fetch(max(since, SPARCERO_START), now) if b["time"] >= since], True
+    p2 = min(end or now, now)
+    if not window:
+        bars = [b for b in fetch(SPARCERO_START, now) if not end or b["time"] < end]
+        return bars[-limit:], len(bars) > limit
+    bars, p1 = [], p2
+    for _ in range(4):
+        if p2 <= SPARCERO_START:
+            break
+        p1 = max(p2 - window * 86400, SPARCERO_START)
+        # vanaf middernacht (UTC) loopt het verzoek over hele dagen, dus geen halve candles aan de rand
+        bars = [b for b in fetch(p1, p2) if not end or b["time"] < end]
+        if bars:
+            break
+        p2 = p1
+    more = p1 > SPARCERO_START
+    if len(bars) > limit:
+        bars, more = bars[-limit:], True
+    return bars, more
+
+
+def _calendar_bucket(raw, iv):
+    """Dagcandles samenvoegen tot weken (vanaf maandag) of maanden."""
+    out = {}
+    for t, o, h, l, c, v in raw:
+        d = datetime.fromtimestamp(t, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        d = d - timedelta(days=d.weekday()) if iv == "1w" else d.replace(day=1)
+        k = int(d.timestamp())
+        b = out.get(k)
+        if b is None:
+            out[k] = {"time": k, "open": o, "high": h, "low": l, "close": c, "volume": v}
+        else:
+            b.update(high=max(b["high"], h), low=min(b["low"], l), close=c, volume=b["volume"] + v)
+    return [out[k] for k in sorted(out)]
+
+
+def sparcero_quotes(syms):
+    insts = {}
+    for sym in syms:
+        i = _safe(sparcero_inst, sym)
+        if i:
+            insts[sym] = i
+    if not insts:
+        return {}
+    days = sparcero_series(list(insts.values()), "1d", range="5d")
+    pairs = ",".join(sorted({f"{i['mic']}:{i['isin']}" for i in insts.values()}))
+    try:
+        lasts = cache.get(("splast", pairs), SPARCERO_TTL, lambda: sparcero("/cgi/last-prices/", {"pairs": pairs}))
+    except SourceError:
+        lasts = {}
+    out = {}
+    for sym, i in insts.items():
+        d = days.get((i["mic"], i["isin"])) or []
+        lp = ((lasts.get(i["isin"]) or {}).get(i["mic"]) or {}).get(i["currency"]) or {}
+        last = lp.get("p") or (d[-1][4] if d else None)
+        if last is None:
+            continue
+        q = {"last": float(last), "open": hours_open(sym), "src": "sparcero"}
+        if d:
+            q.update(dayOpen=d[-1][1], high=d[-1][2], low=d[-1][3], vol=d[-1][5])
+        if len(d) > 1:
+            q["ref"] = d[-2][4]
+        out[f"STOCK:{sym}"] = q
+    return out
+
+
+def sparcero_search(q):
+    """Zoeken op ticker: VOW3.DE precies, of VOW3 op de grootste beurzen."""
+    if not svc_creds("sparcero").get("sparcero_key"):
+        return []
+    qu = q.strip().upper().replace(" ", "-")
+    syms = [qu] if sparcero_split(qu)[1] else [qu + s for s in (".DE", ".PA", ".AS", ".BR")]
+    syms = [s for s in syms if len(qu) >= 2 and ID_RE.match(f"STOCK:{s}")]
+    if not syms:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        found = list(ex.map(lambda s: _safe(sparcero_inst, s), syms))
+    return [{"id": f"STOCK:{s}", "display": s, "name": i["name"], "exchange": SPARCERO_EXCH[sparcero_split(s)[1]][1],
+             "type": "aandeel"} for s, i in zip(syms, found) if i]
+
+
 # ---------------------------------------------------------------- generic
 
 def alpaca_for(sym):
-    """Alpaca kent alleen Amerikaanse aandelen; RR.L, ASML.AS enz. gaan altijd via Yahoo."""
+    """Alpaca kent alleen Amerikaanse aandelen; RR.L, ASML.AS enz. gaan via Sparcero (met key) of Yahoo."""
     return use_alpaca() and "." not in sym and not sym.startswith("^")
 
 
@@ -853,11 +1039,15 @@ def stock_intervals(sym=""):
     return ALPACA_INTERVALS if alpaca_for(sym) else YAHOO_INTERVALS
 
 
+def stock_fn(sym, alp, spa, yah):
+    return alp if alpaca_for(sym) else spa if sparcero_for(sym) else yah
+
+
 def info_for(sid):
     _sid, src, sym = parse_id(sid)
     if src == "OKX":
         return okx_info(sym)
-    return alpaca_info(sym) if alpaca_for(sym) else yahoo_info(sym)
+    return stock_fn(sym, alpaca_info, sparcero_info, yahoo_info)(sym)
 
 
 def klines_for(sid, iv, end, since, limit):
@@ -865,7 +1055,7 @@ def klines_for(sid, iv, end, since, limit):
     allowed = OKX_INTERVALS if src == "OKX" else stock_intervals(sym)
     if iv not in allowed:
         fail("Interval niet beschikbaar voor deze bron")
-    fn = okx_klines if src == "OKX" else (alpaca_klines if alpaca_for(sym) else yahoo_klines)
+    fn = okx_klines if src == "OKX" else stock_fn(sym, alpaca_klines, sparcero_klines, yahoo_klines)
     err = None
     try:
         bars, more = fn(sym, iv, end=end, since=since, limit=limit)
@@ -912,7 +1102,7 @@ _svc = {}
 
 def svc_creds(svc, refresh=False):
     """Opgeslagen keys van een dienst als dict (10 s gecachet per worker)."""
-    keys = T212_KEYS if svc == "t212" else OKXK_KEYS
+    keys = {"t212": T212_KEYS, "okx": OKXK_KEYS, "sparcero": SPARCERO_KEYS}[svc]
     hit = _svc.get(svc)
     if refresh or not hit or time.time() - hit[0] > 10:
         conn = connect()
@@ -1115,6 +1305,21 @@ def config_put_svc(svc):
         save_settings(c.items())
         svc_creds("t212", refresh=True)
         return jsonify(ok=True, msg=f"Trading 212 werkt: {n} positie(s) gevonden")
+    if svc == "sparcero":
+        key = (data.get("key") or "").strip() or svc_creds("sparcero", refresh=True).get("sparcero_key", "")
+        if not key:
+            fail("Vul de API key in")
+        if len(key) > 300 or not key.isascii() or not key.isprintable():
+            fail("Dit lijkt geen geldige key")
+        try:  # beide API's testen: koersen en ticker -> ISIN
+            n = len(sparcero("/cgi/exchange-list/", key=key))
+            sparcero("/ticker/VOW3", {"mic": "XETR"}, base=SPARCERO_MAPPER, key=key)
+        except SourceError as e:
+            fail(f"Sparcero weigert deze key ({str(e).split(': ', 1)[-1]})", 400)
+        save_settings([("sparcero_key", key)])
+        svc_creds("sparcero", refresh=True)
+        cache.data.clear()
+        return jsonify(ok=True, msg=f"Sparcero werkt: {n} beurzen")
     if svc == "okx":
         old = svc_creds("okx", refresh=True)
         c = {"okx_key": (data.get("key") or "").strip() or old.get("okx_key", ""),
@@ -1148,7 +1353,7 @@ def config_put_svc(svc):
 
 @app.delete("/api/config/<svc>")
 def config_delete_svc(svc):
-    keys = {"alpaca": ALPACA_KEYS, "t212": T212_KEYS, "okx": OKXK_KEYS}.get(svc)
+    keys = {"alpaca": ALPACA_KEYS, "t212": T212_KEYS, "okx": OKXK_KEYS, "sparcero": SPARCERO_KEYS}.get(svc)
     if not keys:
         abort(404)
     conn = db()
@@ -1204,9 +1409,11 @@ def api_search():
                 "name": f"{s_['base']} / {s_['quote']}" + (" perpetual swap" if perp else " spot"),
                 "exchange": "OKX", "type": "perp" if perp else "crypto"}
 
-    stocks = alpaca_search(q) if use_alpaca() else yahoo_search(q)
-    stock_exact = [s for s in stocks if s["display"] == qn]
-    stock_rest = [s for s in stocks if s["display"] != qn]
+    stocks = (alpaca_search(q) if use_alpaca() else yahoo_search(q))
+    have = {s["id"] for s in stocks}
+    stocks += [s for s in sparcero_search(q) if s["id"] not in have]
+    stock_exact = [s for s in stocks if s["display"].upper() in (qn, q.strip().upper())]
+    stock_rest = [s for s in stocks if s not in stock_exact]
     out = stock_exact + [c(*x) for x in crypto_exact]
     if crypto and crypto[0][1]["base"] == qn:
         out += [c(*x) for x in crypto[:14]] + stock_rest
@@ -1239,7 +1446,8 @@ def api_quotes():
     bsyms = [i.split(":", 1)[1] for i in ids if i.startswith("OKX:")]
     ssyms = [i.split(":", 1)[1] for i in ids if i.startswith("STOCK:")]
     asyms = [x for x in ssyms if alpaca_for(x)]
-    ysyms = [x for x in ssyms if x not in asyms]
+    esyms = [x for x in ssyms if x not in asyms and sparcero_for(x)]
+    ysyms = [x for x in ssyms if x not in asyms and x not in esyms]
     if bsyms:
         try:
             out.update(okx_quotes(bsyms))
@@ -1248,6 +1456,11 @@ def api_quotes():
     if asyms:
         try:
             out.update(alpaca_quotes(asyms))
+        except SourceError:
+            pass
+    if esyms:
+        try:
+            out.update(sparcero_quotes(esyms))
         except SourceError:
             pass
     if ysyms:
@@ -1269,7 +1482,10 @@ EXCH_HOURS = {
     ".PA": ("Europe/Paris", (9, 0), (17, 30)), ".AS": ("Europe/Amsterdam", (9, 0), (17, 30)),
     ".BR": ("Europe/Brussels", (9, 0), (17, 30)), ".MI": ("Europe/Rome", (9, 0), (17, 30)),
     ".MC": ("Europe/Madrid", (9, 0), (17, 30)), ".SW": ("Europe/Zurich", (9, 0), (17, 30)),
-    ".TO": ("America/Toronto", (9, 30), (16, 0)),
+    ".TO": ("America/Toronto", (9, 30), (16, 0)), ".VI": ("Europe/Vienna", (9, 0), (17, 30)),
+    ".LS": ("Europe/Lisbon", (8, 0), (16, 30)), ".IR": ("Europe/Dublin", (8, 0), (16, 30)),
+    ".OL": ("Europe/Oslo", (9, 0), (16, 20)), ".CO": ("Europe/Copenhagen", (9, 0), (17, 0)),
+    ".ST": ("Europe/Stockholm", (9, 0), (17, 30)), ".HE": ("Europe/Helsinki", (10, 0), (18, 30)),
 }
 
 
@@ -1395,11 +1611,13 @@ def settings_put():
 def config_get():
     key, secret, fd = alpaca_creds(refresh=True)
     t, o = svc_creds("t212", refresh=True), svc_creds("okx", refresh=True)
+    sp = svc_creds("sparcero", refresh=True).get("sparcero_key", "")
     stored = {r["key"] for r in db().execute("SELECT key FROM settings WHERE key IN (?,?,?)", ALPACA_KEYS)}
     return jsonify(
         stocks="alpaca" if key and secret else "yahoo",
         alpaca={"configured": bool(key and secret), "key_hint": (key[:4] + "…" + key[-3:]) if key else "",
                 "feed": fd, "source": "web" if "alpaca_key_id" in stored else ("env" if key else "")},
+        sparcero={"configured": bool(sp), "key_hint": hint(sp)},
         t212={"configured": bool(t.get("t212_key")), "key_hint": hint(t.get("t212_key", "")),
               "has_secret": bool(t.get("t212_secret")), "env": t.get("t212_env", "live")},
         okx={"configured": bool(o.get("okx_key")), "key_hint": hint(o.get("okx_key", "")),

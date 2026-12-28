@@ -354,12 +354,13 @@ function pollLoop(key) {
         await catchUpBars(key);
         const q = S.quotes[S.info.id];
         if (q && q.open === false) { delay = 60000; setLiveState('poll', 'beurs dicht'); }
+        else if (S.info.delay) { delay = 20000; setLiveState('poll', `${S.info.delay} min vertraagd`); }
         else setLiveState('poll', 'elke 5 s');
       } catch (_) { setLiveState('off', 'fout'); }
     }
     if (live.key === key) live.timer = setTimeout(tick, delay);
   };
-  setLiveState('poll', 'elke 5 s');
+  setLiveState('poll', S.info && S.info.delay ? `${S.info.delay} min vertraagd` : 'elke 5 s');
   live.timer = setTimeout(tick, 5000);
 }
 document.addEventListener('visibilitychange', () => {
@@ -653,7 +654,7 @@ function renderHeader() {
   wrap.appendChild(dd);
   $('#lgSym').textContent = info ? info.display : '';
   $('#lgIv').textContent = '· ' + ivLabel(S.iv);
-  $('#lgEx').textContent = info ? '· ' + (info.exchange || '') : '';
+  $('#lgEx').textContent = info ? '· ' + (info.exchange || '') + (info.delay ? ` · ${info.delay} min vertraagd · Data by Sparcero` : '') : '';
   renderMarketBadge();
   renderQuoteHead();
 }
@@ -808,6 +809,8 @@ function chgHtml(q, precision) {
   const p = pct(q.last, q.ref), d = q.last - q.ref;
   return `<span class="${p >= 0 ? 'up' : 'down'}"><i class="wl-abs">${d >= 0 ? '+' : '−'}${fmt(Math.abs(d), precision)}</i>${fmtPct(p)}</span>`;
 }
+// Bronvermelding die Sparcero vraagt, zodra er koersen van hen in beeld zijn.
+function renderCredit() { $('#srcCredit').classList.toggle('hidden', !Object.values(S.quotes).some(q => q.src === 'sparcero')); }
 function renderWatchlist() {
   const ul = $('#wlList');
   ul.innerHTML = S.watch.map(w => {
@@ -912,6 +915,7 @@ async function refreshQuotes() {
     const q = await api(`/api/quotes?ids=${encodeURIComponent(ids.join(','))}`);
     for (const [id, v] of Object.entries(q)) S.quotes[id] = { ...(S.quotes[id] || {}), ...v };
     S.watch.forEach(w => updateWlRow(w.id));
+    renderCredit();
     if (PF.configured.length) renderPortfolio();
     renderMarketBadge(); renderQuoteHead(); renderWlFoot();
   } catch (_) { /* stil */ }
@@ -953,7 +957,7 @@ function connectTickerWs() {
 // ---------------------------------------------------------------- instellingen
 
 // Elke dienst een eigen vlak: eigen status, eigen opslaan/testen en verwijderen. Secrets komen nooit terug naar de browser.
-const SVC_LABEL = { t212: 'Trading 212', okx: 'OKX', alpaca: 'Alpaca' };
+const SVC_LABEL = { t212: 'Trading 212', okx: 'OKX', alpaca: 'Alpaca', sparcero: 'Sparcero' };
 function svcEl(svc) { return $(`#config .svc[data-svc="${svc}"]`); }
 function svcField(svc, f) { return $(`[data-f="${f}"]`, svcEl(svc)); }
 function svcState(svc, ok, text) {
@@ -981,6 +985,10 @@ async function openConfig() {
     svcField('okx', 'region').value = c.okx.region || 'auto';
     svcField('okx', 'demo').checked = !!c.okx.demo;
     $('.svc-del', svcEl('okx')).classList.toggle('hidden', !c.okx.configured);
+    // Sparcero
+    svcState('sparcero', c.sparcero.configured, c.sparcero.configured ? 'actief' : 'geen key: Yahoo-terugval');
+    svcField('sparcero', 'key').placeholder = c.sparcero.configured ? `opgeslagen: ${c.sparcero.key_hint}` : 'plak hier je API key';
+    $('.svc-del', svcEl('sparcero')).classList.toggle('hidden', !c.sparcero.configured);
     // Alpaca
     svcState('alpaca', c.alpaca.configured, c.alpaca.configured ? 'actief' : 'geen key: Yahoo-terugval');
     svcField('alpaca', 'key').placeholder = c.alpaca.key_hint ? `opgeslagen: ${c.alpaca.key_hint}${c.alpaca.source === 'env' ? ' (uit compose)' : ''}` : 'PK…';
@@ -990,6 +998,11 @@ async function openConfig() {
   } catch (e) { toast(e.message, true); }
 }
 function closeConfig() { $('#config').classList.add('hidden'); }
+function afterSvc(svc) {
+  if (svc !== 'alpaca' && svc !== 'sparcero') { loadPortfolio(true); return; }
+  infoCache.clear(); barCache.clear(); pfQuotesAt = 0;
+  afterSourceChange(); refreshPfQuotes();
+}
 async function afterSourceChange() {
   await loadWatchlist();
   if (S.info && S.info.source === 'stock') loadSymbol(S.info.id, S.iv, { keepView: true });
@@ -1000,6 +1013,7 @@ async function saveSvc(svc) {
   const v = f => { const el = svcField(svc, f); return el.type === 'checkbox' ? el.checked : el.value.trim(); };
   const body = svc === 'alpaca'
     ? { alpaca_key_id: v('key'), alpaca_secret: v('secret'), alpaca_feed: v('feed') }
+    : svc === 'sparcero' ? { key: v('key') }
     : svc === 't212' ? { key: v('key'), secret: v('secret'), env: v('env') }
     : { key: v('key'), secret: v('secret'), passphrase: svcField('okx', 'passphrase').value, region: v('region'), demo: v('demo') };
   try {
@@ -1007,7 +1021,7 @@ async function saveSvc(svc) {
     toast(r.msg || `${SVC_LABEL[svc]} werkt${r.market_open ? ' (beurs open)' : ''}`);
     await openConfig();
     $('.svc-msg', sec).textContent = '✓ opgeslagen';
-    if (svc === 'alpaca') afterSourceChange(); else loadPortfolio(true);
+    afterSvc(svc);
   } catch (e) { msg.textContent = e.message; msg.classList.add('err'); }
   finally { btn.disabled = false; }
 }
@@ -1026,7 +1040,7 @@ $('#config').addEventListener('click', async e => {
     if (!confirm(`${SVC_LABEL[svc]}-keys verwijderen?`)) return;
     try {
       await api(`/api/config/${svc}`, { method: 'DELETE' }); toast(`${SVC_LABEL[svc]} ontkoppeld`); await openConfig();
-      if (svc === 'alpaca') afterSourceChange(); else loadPortfolio(true);
+      afterSvc(svc);
     } catch (err) { toast(err.message, true); }
   }
 });
@@ -1085,7 +1099,7 @@ async function refreshPfQuotes() {
   try {
     const q = await api(`/api/quotes?ids=${encodeURIComponent(ids.join(','))}`);
     for (const [id, v] of Object.entries(q)) S.quotes[id] = { ...(S.quotes[id] || {}), ...v };
-    pfQuotesAt = Date.now();
+    pfQuotesAt = Date.now(); renderCredit();
     renderPortfolio();
   } catch (_) { /* stil */ } finally { pfQuotesBusy = false; }
 }

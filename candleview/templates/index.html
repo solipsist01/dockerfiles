@@ -6,7 +6,7 @@
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=36">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=37">
 </head>
 <body>
 <div id="app">
@@ -105,6 +105,7 @@
       <ul id="wlList"></ul>
       <div class="wl-foot" id="wlFoot"></div>
     </div>
+    <div class="src-credit hidden" id="srcCredit">Europese aandelen 15 min vertraagd · Data by Sparcero</div>
   </aside>
 </div>
 
@@ -153,10 +154,18 @@
     <section class="svc" data-svc="alpaca">
       <div class="svc-head"><span class="svc-logo">ALP</span><div><b>Alpaca</b><small>Koersen van Amerikaanse aandelen</small></div><span class="pill svc-state"></span></div>
       <p class="muted">Alleen voor de grafieken van aandelen (NVDA, MSTR, …). Gratis account op <a href="https://app.alpaca.markets/signup" target="_blank" rel="noopener">alpaca.markets</a>,
-        daarna <i>Paper Trading → API Keys</i>. Zonder key valt hij terug op Yahoo (minder betrouwbaar). Niet-Amerikaanse aandelen komen altijd van Yahoo.</p>
+        daarna <i>Paper Trading → API Keys</i>. Zonder key valt hij terug op Yahoo (minder betrouwbaar). Europese aandelen komen van Sparcero (hieronder).</p>
       <label>API Key ID<input data-f="key" autocomplete="off" spellcheck="false"></label>
       <label>Secret Key<input data-f="secret" type="password" autocomplete="new-password" spellcheck="false"></label>
       <label>Feed<select data-f="feed"><option value="iex">IEX: realtime, gratis (alleen IEX-volume)</option><option value="sip">SIP: alle beurzen (betaald abonnement)</option></select></label>
+      <div class="cfg-actions"><button class="btn ghost svc-del">Verwijderen</button><span class="spacer"></span><span class="muted svc-msg"></span><button class="btn primary svc-save">Opslaan &amp; testen</button></div>
+    </section>
+
+    <section class="svc" data-svc="sparcero">
+      <div class="svc-head"><span class="svc-logo">SPA</span><div><b>Sparcero</b><small>Koersen van Europese aandelen</small></div><span class="pill svc-state"></span></div>
+      <p class="muted">Voor aandelen op Xetra, Parijs, Amsterdam, Londen enz. (VOW3.DE, UBI.PA, ASML.AS). Gratis account op <a href="https://sparcero.com/sign-up/" target="_blank" rel="noopener">sparcero.com</a>;
+        de key staat daar op het dashboard. Koersen zijn ongeveer 15 minuten vertraagd, de geschiedenis begint in het najaar van 2025.</p>
+      <label>API key<input data-f="key" autocomplete="off" spellcheck="false"></label>
       <div class="cfg-actions"><button class="btn ghost svc-del">Verwijderen</button><span class="spacer"></span><span class="muted svc-msg"></span><button class="btn primary svc-save">Opslaan &amp; testen</button></div>
     </section>
 
@@ -168,6 +177,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=36"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=37"></script>
 </body>
 </html>

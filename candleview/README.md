@@ -18,7 +18,7 @@ Alt+L long-positie · Alt+S short-positie · Alt+M of Shift+klik meten · Del ve
 Elke dienst heeft een eigen vlak; keys worden eerst getest en pas dan opgeslagen (SQLite), secrets gaan nooit terug naar de browser.
 - **Trading 212**: API key + secret (Basic auth), live of demo. Leest `/api/v0/equity/positions`. De API werkt alleen voor Invest/ISA, niet voor CFD.
 - **OKX**: key, secret, passphrase (alleen *Read*). Regio automatisch (EEA → Global → US). Leest saldo (spot, zonder stablecoins/stof) en posities (perps/margin, long/short).
-- **Alpaca**: alleen koersdata van Amerikaanse aandelen. Niet-Amerikaanse tickers (VUSA.L, ASML.AS) gaan via Yahoo.
+- **Alpaca**: alleen koersdata van Amerikaanse aandelen. Europese tickers (VUSA.L, ASML.AS) gaan via Sparcero (gratis key in het tandwiel, 15 min vertraagd), zonder key via Yahoo.
 
 **Portfolio** staat boven de watchlist zodra er een broker gekoppeld is: alle open posities met long/short en ongerealiseerde winst/verlies, elke 30 s bijgewerkt. Klik = grafiek.
 

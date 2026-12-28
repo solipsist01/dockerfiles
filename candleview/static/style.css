@@ -384,3 +384,6 @@ kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(
   .intervals { order: 6; margin: 0; } #indDrop { order: 7; }
   .quote-head .qh-chg { display: inline; }
 }
+.src-credit { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+.svc[data-svc="sparcero"] { --svc: #2ebd85; }
+.lg-title { flex-wrap: wrap; row-gap: 0; }
