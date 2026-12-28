@@ -990,7 +990,7 @@ async function refreshQuotes() {
 setInterval(() => {
   if (document.hidden) return;
   const hasYahoo = S.watch.some(w => w.source === 'stock') || (S.info && S.info.source === 'stock');
-  if (hasYahoo) refreshQuotes();
+  if (hasYahoo || PF.items.some(it => it.id && refStale(it.id))) refreshQuotes();
   if (PF.items.length) refreshPfQuotes();
 }, 15000);
 
@@ -1117,11 +1117,20 @@ $('#config').addEventListener('click', async e => {
 const PF = { items: [], errors: {}, configured: [], timer: null, open: true, ids: new Set(), day: false };
 let pfRenderTimer = 0; // live koersen (websocket) werken de portfolio hooguit eens per 2 s bij
 function pfRenderSoon() { if (!pfRenderTimer) pfRenderTimer = setTimeout(() => { pfRenderTimer = 0; renderPortfolio(); }, 2000); }
-// Percentages: t.o.v. de inleg (totaal) en t.o.v. de waarde bij de dagopening (vandaag).
+// Percentages: t.o.v. de inleg (totaal) en t.o.v. het slot van de vorige dag (vandaag).
 const dirOf = it => it.side === 'short' ? -1 : 1;
 function costOf(it) { return it.value == null || it.pnl == null ? null : Math.abs(it.value) - dirOf(it) * it.pnl; } // inleg = waarde ∓ winst
 function totalPct(it) { const c = costOf(it); return c > 0 ? it.pnl / c * 100 : null; }
-function dayPct(it) { const q = it.id && S.quotes[it.id]; return q && q.dayOpen && q.last ? dirOf(it) * pct(q.last, q.dayOpen) : null; }
+// Slot van de vorige dag: aandelen de vorige handelsdag, crypto de laatste gesloten dagcandle (00:00 UTC).
+// Net na middernacht is het crypto-slot nog van een dag te vroeg; dan even de dagopening, tot de server het nieuwe slot geeft.
+const utcDay = () => Math.floor(Date.now() / 86400000) * 86400;
+const refStale = id => id.startsWith('OKX:') && !!S.quotes[id] && S.quotes[id].dayT !== utcDay();
+function dayRef(it) {
+  const q = it.id && S.quotes[it.id]; if (!q) return null;
+  if (!it.id.startsWith('OKX:')) return q.ref || null;
+  return (!refStale(it.id) && q.dayRef) || q.dayOpen || null;
+}
+function dayPct(it) { const r = dayRef(it), q = S.quotes[it.id]; return r && q.last ? dirOf(it) * pct(q.last, r) : null; }
 // Dollars en stablecoins tellen samen in de totaalregel.
 const ccyGroup = c => (['USD', 'USDT', 'USDC'].includes(c) ? 'USD' : c || '?');
 // Twee kolommen: bedrag en procent. De knop bovenin kiest of dat 'totaal' of 'vandaag' is.
@@ -1130,11 +1139,11 @@ function pfCells(amount, pctVal, ccy, tip) {
   return `<div class="pf-pnl ${c(amount)}" title="${t}">${amount == null ? '—' : fmtMoney(amount, ccy)}</div>` +
     `<div class="pf-pnl" title="${t}">${pctVal == null ? '—' : `<span class="pf-chip ${c(pctVal)}">${fmtPct(pctVal)}</span>`}</div>`;
 }
-// Winst/verlies vandaag: verandering sinds de dagopening (crypto 00:00 UTC, aandelen de opening van de (laatste) sessie).
+// Winst/verlies vandaag: verandering sinds het slot van de vorige dag.
 function dayPnl(it) {
-  const q = it.id && S.quotes[it.id];
-  if (!q || !q.dayOpen || !q.last || it.value == null) return null;
-  return dirOf(it) * Math.abs(it.value) * (q.last - q.dayOpen) / q.last;
+  const r = dayRef(it), q = S.quotes[it.id];
+  if (!r || !q.last || it.value == null) return null;
+  return dirOf(it) * Math.abs(it.value) * (q.last - r) / q.last;
 }
 function fmtNum(x, d) { return x == null || isNaN(x) ? '—' : Number(x).toLocaleString('nl-NL', { maximumFractionDigits: d }); }
 function fmtQty(x) { return x == null ? '' : fmtNum(x, x >= 100 ? 0 : x >= 1 ? 4 : 8); }
@@ -1178,16 +1187,16 @@ function renderPortfolio() {
   let html = '';
   for (const [svc, err] of Object.entries(PF.errors)) html += `<li class="pf-err">${escapeHtml(SVC_LABEL[svc] || svc)}: ${escapeHtml(err)}</li>`;
   if (items.length) html += `<li class="pf-cols"><span></span><span></span><span></span>` +
-    `<button data-sw title="${PF.day ? 'Sinds de dagopening: crypto 00:00 UTC (01:00/02:00 NL), aandelen de opening van de beurs (laatste sessie als hij dicht is)' : 'Sinds aankoop, procent t.o.v. je inleg'} · klik: ${PF.day ? 'totaal' : 'vandaag'}">` +
+    `<button data-sw title="${PF.day ? 'Sinds het slot van de vorige dag: aandelen de vorige handelsdag, crypto 00:00 UTC (01:00/02:00 NL)' : 'Sinds aankoop, procent t.o.v. je inleg'} · klik: ${PF.day ? 'totaal' : 'vandaag'}">` +
     `${PF.day ? 'Vandaag' : 'Totaal'} <i>⇄</i></button></li>`;
-  const sums = new Map(); // per munt: totaal, vandaag, inleg, waarde bij opening
+  const sums = new Map(); // per munt: totaal, vandaag, inleg, waarde bij het vorige slot
   html += items.map(it => {
     const dp = dayPnl(it), q = it.id && S.quotes[it.id];
-    const dtip = dp == null ? 'Geen dagopening bekend' : `Sinds opening ${fmtNum(q.dayOpen, q.dayOpen < 1 ? 6 : 2)} → ${fmtNum(q.last, q.last < 1 ? 6 : 2)}: ${fmtMoney(dp, it.pnlCcy)} (${fmtPct(dayPct(it))})`;
+    const dtip = dp == null ? 'Geen vorig slot bekend' : `Sinds vorig slot ${fmtNum(dayRef(it), dayRef(it) < 1 ? 6 : 2)} → ${fmtNum(q.last, q.last < 1 ? 6 : 2)}: ${fmtMoney(dp, it.pnlCcy)} (${fmtPct(dayPct(it))})`;
     const tp = totalPct(it), ttip = `Sinds aankoop: ${fmtMoney(it.pnl, it.pnlCcy)}` + (tp == null ? '' : ` (${fmtPct(tp)} op een inleg van ${fmtMoney(costOf(it), it.pnlCcy).replace(/^[+−]/, '')})`);
     const g = ccyGroup(it.pnlCcy), sm = sums.get(g) || { ccy: it.pnlCcy, pnl: 0, cost: 0, day: 0, open: 0, dayN: 0 };
     if (it.pnl != null && costOf(it) > 0) { sm.pnl += it.pnl; sm.cost += costOf(it); }
-    if (dp != null) { sm.day += dp; sm.open += Math.abs(it.value) - dirOf(it) * dp; sm.dayN++; } // open = waarde bij de dagopening
+    if (dp != null) { sm.day += dp; sm.open += Math.abs(it.value) - dirOf(it) * dp; sm.dayN++; } // open = waarde bij het vorige slot
     if (g === 'USD') sm.ccy = 'USD';
     sums.set(g, sm);
     const sub = [it.kind !== it.side ? it.kind : '', it.qty != null ? fmtQty(it.qty) + (it.avg ? ' @ ' + fmtNum(it.avg, it.avg < 1 ? 6 : 2) : '') : ''].filter(Boolean).join(' · ');
@@ -1201,7 +1210,7 @@ function renderPortfolio() {
   if (items.length) for (const sm of sums.values()) {
     const tp = sm.cost > 0 ? sm.pnl / sm.cost * 100 : null, dpp = sm.open > 0 && sm.dayN ? sm.day / sm.open * 100 : null;
     html += `<li class="pf-total"><span></span><span></span><div class="wl-name"><b>Totaal ${escapeHtml(CCY_SIGN[sm.ccy] || sm.ccy)}</b><small>inleg ${fmtMoney(sm.cost, sm.ccy).replace(/^[+−]/, '')}</small></div>` +
-      (PF.day ? pfCells(sm.dayN ? sm.day : null, dpp, sm.ccy, 'Alle posities in deze munt samen, sinds de dagopening') : pfCells(sm.pnl, tp, sm.ccy, 'Alle posities in deze munt samen, sinds aankoop')) + '</li>';
+      (PF.day ? pfCells(sm.dayN ? sm.day : null, dpp, sm.ccy, 'Alle posities in deze munt samen, sinds het slot van de vorige dag') : pfCells(sm.pnl, tp, sm.ccy, 'Alle posities in deze munt samen, sinds aankoop')) + '</li>';
   }
   if (!items.length && !Object.keys(PF.errors).length) html += '<li class="pf-empty">Geen open posities</li>';
   $('#pfList').innerHTML = html;

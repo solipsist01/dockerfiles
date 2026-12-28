@@ -406,6 +406,18 @@ def okx_history(inst, iv, before, limit):
     return bars[-limit:], True
 
 
+def okx_day_ref(inst, day):
+    """Slot van de laatste gesloten dagcandle (00:00 UTC). Verandert de hele dag niet meer."""
+    def load():
+        for r in okx("/api/v5/market/candles", {"instId": inst, "bar": "1Dutc", "limit": 3}):  # nieuwste eerst
+            if int(r[0]) < day * 1000:
+                if r[8] != "1":  # vlak na middernacht nog niet afgesloten: straks opnieuw
+                    raise SourceError("dagcandle nog niet gesloten")
+                return float(r[4])
+        return None  # vandaag pas genoteerd
+    return cache.get(("okx-dayref", inst, day), 86400, load, fail_ttl=10)
+
+
 def okx_quotes(insts):
     def load():
         out = {}
@@ -415,13 +427,15 @@ def okx_quotes(insts):
         return out
     allt = cache.get("okx-tickers", 4, load)
     out = {}
+    insts = [i for i in insts if allt.get(i)]
+    day = int(time.time()) // 86400 * 86400
+    refs = dict(zip(insts, OKX_POOL.map(lambda i: _safe(okx_day_ref, i, day), insts)))
     for inst in insts:
-        r = allt.get(inst)
-        if not r:
-            continue
+        r = allt[inst]
         last = float(r["last"])
         out[f"OKX:{inst}"] = {"last": last, "ref": float(r["open24h"]) or None, "open": True,
-                              "dayOpen": float(r.get("sodUtc0") or 0) or None,  # dagopening 00:00 UTC (= TradingView/Binance-dagcandle)
+                              "dayRef": refs[inst], "dayT": day,  # vorige dagslot (dag = 00:00 UTC, als TradingView)
+                              "dayOpen": float(r.get("sodUtc0") or 0) or None,  # terugval als het slot ontbreekt
                               "high": float(r["high24h"]), "low": float(r["low24h"]),
                               "vol": float(r["volCcy24h"]) * (last if inst.endswith("-SWAP") else 1)}
     return out
@@ -679,9 +693,7 @@ def yahoo_quote(sym):
     meta = res["meta"]
     period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     now = time.time()
-    opens = (((res.get("indicators") or {}).get("quote") or [{}])[0].get("open")) or []
     return {
-        "dayOpen": next((x for x in reversed(opens) if x), None),  # opening van de (laatste) sessie
         "last": meta.get("regularMarketPrice"),
         "ref": meta.get("chartPreviousClose") or meta.get("previousClose"),
         "open": bool(period.get("start") and period["start"] <= now < period.get("end", 0)),
@@ -807,6 +819,16 @@ def alpaca_snapshots(syms):
     return cache.get(key, 4, lambda: alpaca("/v2/stocks/snapshots", {"symbols": ",".join(syms), "feed": feed()}))
 
 
+def alpaca_ref(sn):
+    """Slot van de vorige handelsdag. Vóór de opening is dailyBar nog die van de vorige sessie; is er dan al
+    gehandeld, dan is dát slot de referentie en niet dat van een dag eerder."""
+    trade, day, prev = sn.get("latestTrade") or {}, sn.get("dailyBar") or {}, sn.get("prevDailyBar") or {}
+    ny = lambda b: datetime.fromtimestamp(from_iso(b["t"][:19] + "Z"), ZoneInfo("America/New_York")).date()
+    if trade.get("t") and day.get("t") and ny(trade) > ny(day):
+        return day.get("c")
+    return prev.get("c")
+
+
 def alpaca_quotes(syms):
     snaps = alpaca_snapshots(syms)
     try:
@@ -818,9 +840,7 @@ def alpaca_quotes(syms):
         if not sn:
             continue
         last = (sn.get("latestTrade") or {}).get("p") or (sn.get("dailyBar") or {}).get("c")
-        ref = (sn.get("prevDailyBar") or {}).get("c")
-        out[f"STOCK:{sym}"] = {"last": last, "ref": ref, "open": is_open,
-                               "dayOpen": (sn.get("dailyBar") or {}).get("o"),  # opening van de (laatste) sessie
+        out[f"STOCK:{sym}"] = {"last": last, "ref": alpaca_ref(sn), "open": is_open,
                                "high": (sn.get("dailyBar") or {}).get("h"), "low": (sn.get("dailyBar") or {}).get("l")}
     return out
 
@@ -983,6 +1003,13 @@ def _calendar_bucket(raw, iv):
     return [out[k] for k in sorted(out)]
 
 
+def sparcero_ref(d, t):
+    """Slot van de vorige handelsdag; is de dagcandle van vandaag er nog niet, dan is dat de laatste candle."""
+    if d and t and int(t) // 86400 > d[-1][0] // 86400:
+        return d[-1][4]
+    return d[-2][4] if len(d) > 1 else None
+
+
 def sparcero_quotes(syms):
     insts = {}
     for sym in syms:
@@ -1006,9 +1033,10 @@ def sparcero_quotes(syms):
             continue
         q = {"last": float(last), "open": hours_open(sym), "src": "sparcero"}
         if d:
-            q.update(dayOpen=d[-1][1], high=d[-1][2], low=d[-1][3], vol=d[-1][5])
-        if len(d) > 1:
-            q["ref"] = d[-2][4]
+            q.update(high=d[-1][2], low=d[-1][3], vol=d[-1][5])
+        ref = sparcero_ref(d, lp.get("t"))
+        if ref:
+            q["ref"] = ref
         out[f"STOCK:{sym}"] = q
     return out
 

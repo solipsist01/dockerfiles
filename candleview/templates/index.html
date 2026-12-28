@@ -8,7 +8,7 @@
 <script>/* vóór de CSS, zodat er geen verkeerde kleur opflitst */
 try { if (localStorage.getItem('cv-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (_) { /* geen opslag */ }</script>
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=39">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=40">
 </head>
 <body>
 <div id="app">
@@ -183,6 +183,6 @@ try { if (localStorage.getItem('cv-theme') === 'light') document.documentElement
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=39"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=40"></script>
 </body>
 </html>
