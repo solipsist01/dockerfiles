@@ -24,6 +24,20 @@ const INDICATORS = [
   { key: 'sma20', name: 'SMA 20', type: 'sma', len: 20, color: '#22b8e6' },
 ];
 
+// kleuren van de grafiek en tekenlaag; de rest van de pagina volgt de CSS-variabelen
+const THEMES = {
+  dark: { bg: '#0b0e14', text: '#7c8699', grid: 'rgba(42, 50, 66, 0.32)', border: '#1f2633', cross: 'rgba(160, 170, 190, 0.45)', crossBg: '#2a3242',
+    chip: 'rgba(11,14,20,0.82)', onColor: '#0b0e14', entry: '#8a93a6', entryHi: '#c9d1de', tint: {} },
+  light: { bg: '#ffffff', text: '#566074', grid: 'rgba(120, 135, 160, 0.18)', border: '#dfe3ea', cross: 'rgba(70, 82, 105, 0.55)', crossBg: '#3a4458',
+    chip: 'rgba(255,255,255,0.88)', onColor: '#ffffff', entry: '#6b7487', entryHi: '#171c26',
+    // zelfde kleur, maar donker genoeg op wit; opgeslagen tekeningen houden hun eigen kleur
+    tint: { '#f0b429': '#a86c00', '#4c8dff': '#2563d9', '#2ebd85': '#0a8a5e', '#f6465d': '#d42843', '#b37feb': '#8544cf', '#e6e9ef': '#2a3242',
+      '#22b8e6': '#0b7fa6', '#ff9f1a': '#b85f00', '#14b8a6': '#0b8074', '#8a93a6': '#5f6980' } },
+};
+let THEME = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+const T = () => THEMES[THEME];
+const tint = c => T().tint[c] || c;
+
 const mouse = { x: -1, y: -1, in: false };
 const S = {
   info: null, iv: '1h', bars: [], more: true, loadingOlder: false, token: 0,
@@ -100,16 +114,16 @@ function hueOf(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0))
 const chartEl = $('#chart');
 const chart = LWC.createChart(chartEl, {
   autoSize: true,
-  layout: { background: { type: 'solid', color: '#0b0e14' }, textColor: '#7c8699', fontSize: 11.5,
-    fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', attributionLogo: true },
-  grid: { vertLines: { color: 'rgba(42, 50, 66, 0.32)' }, horzLines: { color: 'rgba(42, 50, 66, 0.32)' } },
+  layout: { background: { type: 'solid', color: T().bg }, textColor: T().text, fontSize: 11.5,
+    fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif', attributionLogo: false },
+  grid: { vertLines: { color: T().grid }, horzLines: { color: T().grid } },
   crosshair: {
     mode: LWC.CrosshairMode.Normal,
-    vertLine: { color: 'rgba(160, 170, 190, 0.45)', labelBackgroundColor: '#2a3242', width: 1, style: 3 },
-    horzLine: { color: 'rgba(160, 170, 190, 0.45)', labelBackgroundColor: '#2a3242', width: 1, style: 3 },
+    vertLine: { color: T().cross, labelBackgroundColor: T().crossBg, width: 1, style: 3 },
+    horzLine: { color: T().cross, labelBackgroundColor: T().crossBg, width: 1, style: 3 },
   },
-  rightPriceScale: { borderColor: '#1f2633', scaleMargins: { top: 0.1, bottom: 0.2 } },
-  timeScale: { borderColor: '#1f2633', timeVisible: true, secondsVisible: false, rightOffset: 12, barSpacing: 8,
+  rightPriceScale: { borderColor: T().border, scaleMargins: { top: 0.1, bottom: 0.2 } },
+  timeScale: { borderColor: T().border, timeVisible: true, secondsVisible: false, rightOffset: 12, barSpacing: 8,
     minBarSpacing: 0.15, tickMarkFormatter: tickFmt },
   localization: { locale: 'nl-NL', timeFormatter: fmtTime },
   kineticScroll: { mouse: false, touch: true },
@@ -128,7 +142,7 @@ chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } })
 const lines = {};
 for (const ind of INDICATORS.filter(i => i.type)) {
   lines[ind.key] = chart.addSeries(LWC.LineSeries, {
-    color: ind.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+    color: tint(ind.color), lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
     crosshairMarkerVisible: false, visible: false,
   });
 }
@@ -713,7 +727,7 @@ function renderLegend() {
   const parts = [];
   for (const ind of INDICATORS.filter(x => x.type && S.inds[x.key])) {
     const v = indValues[ind.key] && indValues[ind.key][i];
-    parts.push(`<span style="color:${ind.color}">${ind.name} ${v == null ? '—' : fmtP(v)}</span>`);
+    parts.push(`<span style="color:${tint(ind.color)}">${ind.name} ${v == null ? '—' : fmtP(v)}</span>`);
   }
   $('#lgInds').innerHTML = parts.join('');
 }
@@ -723,13 +737,43 @@ function renderIndMenu() {
   const m = $('#indMenu');
   m.innerHTML = '<h6>Indicatoren</h6>' + INDICATORS.map(ind =>
     `<label><input type="checkbox" data-ind="${ind.key}" ${S.inds[ind.key] ? 'checked' : ''}>` +
-    `<span class="sw" style="background:${ind.color || 'linear-gradient(90deg,' + UP + ',' + DOWN + ')'}"></span>${ind.name}</label>`).join('');
+    `<span class="sw" style="background:${tint(ind.color) || 'linear-gradient(90deg,' + UP + ',' + DOWN + ')'}"></span>${ind.name}</label>`).join('');
 }
 $('#indBtn').addEventListener('click', e => { e.stopPropagation(); const dd = $('#indDrop'); const o = !dd.classList.contains('open'); closeMenus(); dd.classList.toggle('open', o); });
 $('#indMenu').addEventListener('change', e => {
   const k = e.target.dataset.ind; if (!k) return;
   S.inds[k] = e.target.checked; setAllData(); saveSettings({ indicators: S.inds });
 });
+
+// ---------------------------------------------------------------- licht/donker
+
+function showThemeBtn() {
+  const to = THEME === 'light' ? 'Donker' : 'Licht';
+  $$('[data-theme-toggle]').forEach(b => {
+    const s = $('span', b); if (s) s.textContent = to;
+    b.title = `Naar ${to.toLowerCase()} thema`; b.setAttribute('aria-label', b.title);
+  });
+  $('meta[name="theme-color"]').content = T().bg;
+}
+function setTheme(name) {
+  THEME = name === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = THEME;
+  const t = T(), cross = { color: t.cross, labelBackgroundColor: t.crossBg };
+  chart.applyOptions({
+    layout: { background: { type: 'solid', color: t.bg }, textColor: t.text },
+    grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
+    crosshair: { vertLine: cross, horzLine: cross },
+    rightPriceScale: { borderColor: t.border }, timeScale: { borderColor: t.border },
+  });
+  for (const ind of INDICATORS.filter(i => i.type)) lines[ind.key].applyOptions({ color: tint(ind.color) });
+  showThemeBtn(); renderIndMenu(); renderLegend(); renderDrawBar(); needDraw = true;
+}
+$$('[data-theme-toggle]').forEach(b => b.addEventListener('click', () => {
+  setTheme(THEME === 'light' ? 'dark' : 'light');
+  try { localStorage.setItem('cv-theme', THEME); } catch (_) { /* privémodus: geldt dan tot herladen */ }
+}));
+addEventListener('storage', e => { if (e.key === 'cv-theme') setTheme(e.newValue); }); // andere tabbladen gaan mee
+showThemeBtn();
 
 // ---------------------------------------------------------------- zoom
 
@@ -1296,7 +1340,7 @@ function pointAt(x, y, snap = S.magnet) {
   return { t: logicalToTime(l), p: price };
 }
 
-function fibLevels(d) { return FIB_LEVELS.map(([lv, col]) => ({ lv, col, price: d.p[1].p + (d.p[0].p - d.p[1].p) * lv })); }
+function fibLevels(d) { return FIB_LEVELS.map(([lv, col]) => ({ lv, col: tint(col), price: d.p[1].p + (d.p[0].p - d.p[1].p) * lv })); }
 
 function draw() {
   const g = geom();
@@ -1322,7 +1366,7 @@ function lineStyle(color, width = 1.5, dash = []) { ctx.strokeStyle = color; ctx
 function seg(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
 function handle(x, y) {
   ctx.setLineDash([]); ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2);
-  ctx.fillStyle = '#0b0e14'; ctx.fill(); ctx.lineWidth = 1.8; ctx.strokeStyle = ACCENT; ctx.stroke();
+  ctx.fillStyle = T().bg; ctx.fill(); ctx.lineWidth = 1.8; ctx.strokeStyle = tint(ACCENT); ctx.stroke();
 }
 function label(text, x, y, color, align = 'left', bg = null) {
   ctx.font = '11px Inter, ui-sans-serif, system-ui, sans-serif';
@@ -1379,7 +1423,7 @@ function drawPosition(g, d, selected, hovered) {
     ctx.fillRect(xl, Math.min(yE, yC), xNow - xl, Math.abs(yC - yE));
     pnl = (c.long ? cur - c.e : c.e - cur) * c.qty;
   }
-  lineStyle(selected || hovered ? '#c9d1de' : '#8a93a6', 1.2); seg(xl, yE, xl + w, yE);
+  lineStyle(selected || hovered ? T().entryHi : T().entry, 1.2); seg(xl, yE, xl + w, yE);
   lineStyle('rgba(46,189,133,0.9)', 1); seg(xl, yT, xl + w, yT);
   lineStyle('rgba(246,70,93,0.9)', 1); seg(xl, yS, xl + w, yS);
   const xm = xl + w / 2, show = selected || hovered;
@@ -1397,7 +1441,7 @@ function drawPosition(g, d, selected, hovered) {
 }
 
 function drawOne(g, d, selected, hovered) {
-  const c = d.color || ACCENT;
+  const c = tint(d.color || ACCENT);
   if (d.type === 'long' || d.type === 'short') return drawPosition(g, d, selected, hovered);
   const P = pts(g, d);
   const lw = hovered || selected ? 2 : 1.5;
@@ -1410,7 +1454,7 @@ function drawOne(g, d, selected, hovered) {
   } else if (d.type === 'hline' || d.type === 'ray') {
     const y = P[0].y; const x = d.type === 'ray' ? P[0].x : 0;
     lineStyle(c, lw); seg(x, y, g.w, y);
-    label(fmtP(d.p[0].p), g.w - 4, y, '#0b0e14', 'right', c);
+    label(fmtP(d.p[0].p), g.w - 4, y, T().onColor, 'right', c);
     if (selected) handle(d.type === 'ray' ? P[0].x : Math.min(g.w - 90, Math.max(30, g.w / 2)), y);
   } else if (d.type === 'rect') {
     const [a, b] = P;
@@ -1428,15 +1472,15 @@ function drawOne(g, d, selected, hovered) {
     for (const l of lvls) {
       lineStyle(l.col, hovered || selected ? 1.6 : 1.2); seg(xl, l.y, xr, l.y);
       const txt = `${l.lv} (${fmtP(l.price)})`;
-      if (xl > 130) label(txt, xl - 4, l.y, l.col, 'right', 'rgba(11,14,20,0.82)');
-      else label(txt, xl + 4, l.y - 10, l.col, 'left', 'rgba(11,14,20,0.82)');
+      if (xl > 130) label(txt, xl - 4, l.y, l.col, 'right', T().chip);
+      else label(txt, xl + 4, l.y - 10, l.col, 'left', T().chip);
     }
-    lineStyle('rgba(160,170,190,0.55)', 1, [4, 4]); seg(a.x, a.y, b.x, b.y); ctx.setLineDash([]);
+    lineStyle(T().cross, 1, [4, 4]); seg(a.x, a.y, b.x, b.y); ctx.setLineDash([]);
     if (selected) { handle(a.x, a.y); handle(b.x, b.y); }
   } else if (d.type === 'measure') {
     const [a, b] = P;
     const up = d.p[1].p >= d.p[0].p;
-    const col = up ? UP : DOWN;
+    const col = tint(up ? UP : DOWN);
     ctx.fillStyle = hexA(col, 0.16);
     ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
     lineStyle(col, 1.2); seg(a.x, (a.y + b.y) / 2, b.x, (a.y + b.y) / 2); seg((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y);
@@ -1726,7 +1770,7 @@ function renderDrawBar() {
       `<label class="dfield">Risico<input type="number" min="0.01" step="0.1" data-f="risk" value="${d.risk || 1}"><i>%</i></label>` +
       `<span class="dsep"></span><button data-act="side" title="Long ⇄ short">⇅ ${d.type === 'long' ? 'Maak short' : 'Maak long'}</button>` +
       `<button class="order" disabled title="Orders plaatsen via OKX komt later">Order plaatsen</button>`;
-  } else if (d.type !== 'fib') html += COLORS.map(c => `<span class="dot ${d.color === c ? 'active' : ''}" data-color="${c}" style="background:${c}"></span>`).join('') + '<span class="dsep"></span>';
+  } else if (d.type !== 'fib') html += COLORS.map(c => `<span class="dot ${d.color === c ? 'active' : ''}" data-color="${c}" style="background:${tint(c)}"></span>`).join('') + '<span class="dsep"></span>';
   if (d.type === 'fib' || d.type === 'trend') html += `<button data-act="extend" class="${d.extend ? 'active' : ''}" title="Doortrekken naar rechts">Verleng →</button>`;
   if (d.type === 'fib') html += `<button data-act="flip" title="0 en 1 omwisselen">Omkeren ⇅</button>`;
   html += `<button data-act="del" class="del" title="Verwijderen (Del)"><svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg></button>`;

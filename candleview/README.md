@@ -10,6 +10,9 @@ zoomen/scrollen, Fibonacci retracements, trendlijnen, horizontale lijnen/stralen
 
 Grafiek: [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) v5.4 (Apache 2.0), in `static/vendor`.
 
+## Licht en donker
+Knop rechtsboven (op de telefoon ook boven de lijst). De keuze wordt per apparaat onthouden; standaard is donker.
+
 ## Sneltoetsen
 Typ een ticker om te zoeken · Alt+F fib · Alt+T trendlijn · Alt+H horizontale lijn · Alt+J straal · Alt+R rechthoek ·
 Alt+L long-positie · Alt+S short-positie · Alt+M of Shift+klik meten · Del verwijderen · Ctrl+Z ongedaan maken · +/- zoomen · End naar nu · Esc annuleren

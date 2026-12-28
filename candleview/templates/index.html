@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>CandleView</title>
 <meta name="theme-color" content="#0b0e14">
+<script>/* vóór de CSS, zodat er geen verkeerde kleur opflitst */
+try { if (localStorage.getItem('cv-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (_) { /* geen opslag */ }</script>
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=37">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=38">
 </head>
 <body>
 <div id="app">
@@ -35,6 +37,7 @@
       <span class="qh-chg" id="qhChg"></span>
     </div>
     <div class="live" id="liveState" title="Verbinding"><i></i><span>—</span></div>
+    <button class="tb-btn theme-btn" data-theme-toggle><svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span></span></button>
     <button class="tb-btn icon" id="cfgBtn" title="Instellingen">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </button>
@@ -76,6 +79,8 @@
       <button data-zoom="auto" title="Prijsschaal automatisch (aan/uit). Omhoog/omlaag slepen zet hem uit; dubbelklik op de prijsas zet hem terug."><span>A</span></button>
       <button data-zoom="now" title="Naar nu (End)"><svg viewBox="0 0 24 24"><path d="m6 6 6 6-6 6M13 6l6 6-6 6"/></svg></button>
     </div>
+    <!-- naamsvermelding is verplicht (licentie van Lightweight Charts); eigen link, want het ingebouwde logo geeft ons adres mee aan TradingView -->
+    <a id="tvCredit" href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="Grafiek gemaakt met TradingView Lightweight Charts">TradingView</a>
     <div id="chartMsg" class="chart-msg hidden"></div>
   </main>
 
@@ -86,6 +91,7 @@
       <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><rect x="5" y="9" width="6" height="12" rx="1.5" fill="#f6465d"/><path d="M8 5v4M8 21v5" stroke="#f6465d" stroke-width="2" stroke-linecap="round"/><rect x="18" y="7" width="6" height="15" rx="1.5" fill="#2ebd85"/><path d="M21 3v4M21 22v6" stroke="#2ebd85" stroke-width="2" stroke-linecap="round"/></svg>
       <span>Candle<b>View</b></span>
     </div>
+      <button class="tb-btn icon theme-btn" data-theme-toggle><svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><svg class="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>
       <button class="tb-btn icon" id="mSearch" title="Zoeken of toevoegen"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
     </div>
     <div class="wl-head side-head">
@@ -177,6 +183,6 @@
 
 <script>window.CV = { wsBase: {{ ws_base|tojson }} };</script>
 <script src="{{ url_for('static', filename='vendor/lightweight-charts.standalone.production.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=37"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=38"></script>
 </body>
 </html>
