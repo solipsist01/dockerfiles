@@ -671,6 +671,29 @@ function renderHeader() {
   $('#lgEx').textContent = info ? '· ' + (info.exchange || '') + (info.delay ? ` · ${info.delay} min vertraagd · Data by Sparcero` : '') : '';
   renderMarketBadge();
   renderQuoteHead();
+  renderTvLink();
+}
+
+// Link naar hetzelfde symbool bij TradingView. Beurscodes gecontroleerd op tradingview.com (dec 2026).
+const TV_EXCH = { '.DE': 'XETR', '.F': 'FWB', '.PA': 'EURONEXT', '.AS': 'EURONEXT', '.BR': 'EURONEXT', '.LS': 'EURONEXT', '.IR': 'EURONEXT',
+  '.MI': 'MIL', '.OL': 'OSL', '.MC': 'BME', '.L': 'LSE', '.VI': 'VIE', '.CO': 'OMXCOP', '.ST': 'OMXSTO', '.HE': 'OMXHEX', '.SW': 'SIX', '.TO': 'TSX' };
+const TV_US = { NASDAQ: 'NASDAQ', NYSE: 'NYSE', AMEX: 'AMEX', ARCA: 'AMEX' };
+const TV_INDEX = { '^GSPC': 'SPX', '^NDX': 'NASDAQ:NDX', '^DJI': 'DJ:DJI', '^VIX': 'TVC:VIX', '^GDAXI': 'XETR:DAX', '^AEX': 'EURONEXT:AEX' };
+function tvSymbol(info) {
+  if (!info) return null;
+  const s = info.symbol;
+  if (info.source === 'okx') { const [base, quote, perp] = s.split('-'); return `OKX:${base}${quote}${perp ? '.P' : ''}`; }
+  if (s.startsWith('^')) return TV_INDEX[s] || null;
+  const dot = s.lastIndexOf('.'), suf = dot > 0 ? s.slice(dot) : '', ex = TV_EXCH[suf];
+  if (ex) return `${ex}:${s.slice(0, dot).replace('-', ex.startsWith('OMX') ? '_' : '.')}`; // MAERSK-B.CO -> MAERSK_B
+  const us = TV_US[info.exchange];
+  if (us) return `${us}:${s}`;
+  return suf ? null : s; // zonder beurs zoekt TradingView zelf; onbekende beurs: gewoon de voorpagina
+}
+function renderTvLink() {
+  const a = $('#tvCredit'), sym = tvSymbol(S.info);
+  a.href = 'https://www.tradingview.com/' + (sym ? `chart/?symbol=${encodeURIComponent(sym)}` : '');
+  a.title = (sym ? `${S.info.display} openen op TradingView` : 'TradingView') + ' · grafiek gemaakt met Lightweight Charts';
 }
 $('#intervals').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1827,7 +1850,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- render loop
 
-window.__cv = { resync, S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
+window.__cv = { tvSymbol, resync, S, geom, hit, chart, candles, timeAtLogical, loadOlder, setAllData, live };
 
 function frame() {
   flushLive();
