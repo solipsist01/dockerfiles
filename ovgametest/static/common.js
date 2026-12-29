@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.js';
 export { THREE };
 // gedeelde waarden voor alle eigen shaders
-export const U = { uTime: { value: 0 }, uNight: { value: 0 }, uSunDir: { value: new THREE.Vector3(.4, .8, .3) }, uSkyTop: { value: new THREE.Color(.2, .4, .8) }, uSkyHor: { value: new THREE.Color(.7, .8, .9) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uCam: { value: new THREE.Vector3() }, uNear: { value: 130 } };
+export const U = { uTime: { value: 0 }, uNight: { value: 0 }, uSunDir: { value: new THREE.Vector3(.4, .8, .3) }, uSkyTop: { value: new THREE.Color(.2, .4, .8) }, uSkyHor: { value: new THREE.Color(.7, .8, .9) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uCam: { value: new THREE.Vector3() }, uNear: { value: 130 }, uIn: { value: 0 } };
 // via HTTP/2 kan er veel tegelijk; met HTTP/1.1 (zes verbindingen) mogen zware verzoeken de snelle niet ophouden
 export const MANY = /^h[23]/.test(performance.getEntriesByType('navigation')[0]?.nextHopProtocol || '');
 export const NOISE = `

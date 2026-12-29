@@ -34,7 +34,10 @@ function build(buf) {
       const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 4, true)); geo.setAttribute('uv', new THREE.BufferAttribute(T, 2)); geo.setAttribute('aAn', new THREE.BufferAttribute(A, 4)); geo.setIndex(new THREE.BufferAttribute(I, 1));
       out.push({ geo, b: g.b, tex: g.b.t >= 0 ? tex[g.b.t] : null });
     }
-    return { front: c.front, back: c.back, z0: c.z0, z1: c.z1, y: c.y, len: c.front - c.back, groups: out };
+    // vloerhoogte in het gangpad: van boven recht naar beneden kijken
+    const fl = [], zm = (c.front + c.back) / 2; for (const z of [-2, -1.4, -.8, -.2, .4, 1]) { let y = -1; for (const g of out) { if (g.b.k >= 2) continue; const P = g.geo.attributes.position.array, I = g.geo.index.array; for (let i = 0; i < I.length; i += 3) { const a = I[i] * 3, b = I[i + 1] * 3, d = I[i + 2] * 3, az = P[a + 2] - zm - z, bz = P[b + 2] - zm - z, dz = P[d + 2] - zm - z; if ((az > 0) === (bz > 0) && (az > 0) === (dz > 0)) continue; const ax = P[a], bx = P[b], dx = P[d], u = ax * bz - bx * az, v = bx * dz - dx * bz, w = dx * az - ax * dz; if ((u > 0) !== (v > 0) || (u > 0) !== (w > 0)) continue; const s = u + v + w; if (Math.abs(s) < 1e-6) continue; const h = (P[d + 1] * u + P[a + 1] * v + P[b + 1] * w) / s; if (h < 1.6 && h > y) y = h; } } if (y > .2) fl.push(y); }
+    fl.sort((a, b) => a - b); const floor = fl.length ? fl[fl.length >> 1] : .36;
+    return { floor, front: c.front, back: c.back, z0: c.z0, z1: c.z1, y: c.y, len: c.front - c.back, groups: out };
   });
   return { cars };
 }
@@ -48,11 +51,12 @@ const VB = `vT=uv;{ float ty=floor(aAn.x+.02);vec3 nr=normal;
 function material(b, tex) {
   const c = new THREE.Color().setRGB(b.c[0], b.c[1], b.c[2], THREE.SRGBColorSpace), base = { color: c, side: THREE.DoubleSide, alphaTest: b.k === 1 ? .45 : 0 }; if (b.k === 2) Object.assign(base, { transparent: true, opacity: 1, depthWrite: false }); if (b.k === 3) Object.assign(base, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const inn = b.f & 1 ? 1 : 0;
-  return patch(new THREE.MeshLambertMaterial(base), `voertuig${b.k}${inn}${tex ? 1 : 0}_${b.k === 2 ? b.c[3].toFixed(2) : ''}`, { uniforms: { uT: { value: tex } }, vHead: VH, vBody: VB, fHead: 'varying vec2 vT;varying vec3 vWn,vWp;varying float vSt;uniform sampler2D uT;',
+  return patch(new THREE.MeshLambertMaterial(base), `voertuig${b.k}${inn}${tex ? 1 : 0}_${b.k === 2 ? b.c[3].toFixed(2) : ''}`, { uniforms: { uT: { value: tex } }, vHead: VH, vBody: VB, fHead: 'varying vec2 vT;varying vec3 vWn,vWp;varying float vSt;uniform sampler2D uT;uniform float uIn;',
     fColor: (tex ? 'vec4 L=texture2D(uT,vT);diffuseColor*=L;' : '') + (b.k === 2 ? `diffuseColor.a=max(diffuseColor.a*${b.c[3].toFixed(2)},.16);` : b.k === 0 ? 'diffuseColor.a=1.;' : ''),
-    fNormal: 'normal=normalize((viewMatrix*vec4(vWn*(gl_FrontFacing?1.:-1.),0.)).xyz);',
-    fEmis: b.k === 3 ? 'totalEmissiveRadiance+=diffuseColor.rgb*(.4+uNight);' : inn ? 'totalEmissiveRadiance+=diffuseColor.rgb*(.16+.5*uNight);' :
-      `{vec3 V=normalize(uCam-vWp),n=normalize(vWn)*(gl_FrontFacing?1.:-1.);float F=pow(1.-max(dot(n,V),0.),5.);vec3 R=reflect(-V,n);vec3 sk=R.y>0.?skyAt(R):uSkyHor*.35;totalEmissiveRadiance+=sk*${b.k === 2 ? '(.07+.8*F)' : '(.015+.3*F)'};${b.k === 2 ? 'diffuseColor.a=clamp(diffuseColor.a+F*.7,0.,1.);' : ''}}` });
+    // de draairichting van vlakken klopt niet overal in de modellen: de kant naar de kijker telt
+    fNormal: 'normal=normalize((viewMatrix*vec4(vWn*(dot(vWn,uCam-vWp)<0.?-1.:1.),0.)).xyz);',
+    fEmis: b.k === 3 ? 'totalEmissiveRadiance+=diffuseColor.rgb*(.4+uNight);' : inn ? 'totalEmissiveRadiance+=diffuseColor.rgb*(.42+.24*uNight);' :
+      `{vec3 V=normalize(uCam-vWp),n=normalize(vWn);n*=dot(n,V)<0.?-1.:1.;float F=pow(1.-max(dot(n,V),0.),5.);vec3 R=reflect(-V,n);vec3 sk=R.y>0.?skyAt(R):uSkyHor*.35;totalEmissiveRadiance+=sk*${b.k === 2 ? '(.07+.8*F)' : '(.015+.3*F)'};${b.k === 2 ? 'diffuseColor.a=clamp(diffuseColor.a+F*.55,0.,1.);float cl=uIn*(1.-smoothstep(14.,20.,distance(uCam,vWp)));diffuseColor.a=mix(diffuseColor.a,min(diffuseColor.a,.06+.12*F),cl);totalEmissiveRadiance*=1.-.6*cl;' : ''}}` });
 }
 const CAP = 24;
 class Model {
