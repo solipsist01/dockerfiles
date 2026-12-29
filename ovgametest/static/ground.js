@@ -58,11 +58,23 @@ function gridIndex(n) {
   g = { idx: new THREE.BufferAttribute(new Uint16Array(I), 1), rim }; GRIDS.set(n, g); return g;
 }
 const blank = new THREE.DataTexture(new Uint8Array([0, 0]), 1, 1, THREE.RGFormat); blank.needsUpdate = true;
+// 1x1 zwart met rood 0: geen strepen, gemiddelde tint
+const none = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat); none.needsUpdate = true;
+const half = new THREE.DataTexture(new Uint8Array([128]), 1, 1, THREE.RedFormat); half.needsUpdate = true;
+const STREET = [1, 2, 3, 4, 14], PLAIN = [[108, 109, 112], [150, 88, 76], [150, 147, 141], [134, 112, 102], [150, 147, 141]];
+const lin = v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+// antwoord van /api/street: auto's, kleur per soort wegdek, tint, parkeerterreinen en strepen
+function unpack(b) {
+  if (b.byteLength < 8) return null; const v = new DataView(b); if (v.getUint32(0, true) !== 0x31525453) return null; const n = v.getUint32(4, true), cars = []; let o = 8;
+  for (let i = 0; i < n; i++, o += 12) cars.push({ x: v.getUint16(o, true) / 100, z: v.getUint16(o + 2, true) / 100, t: v.getUint16(o + 4, true) / 1e4, l: v.getUint8(o + 6) / 10, c: [lin(v.getUint8(o + 7)), lin(v.getUint8(o + 8)), lin(v.getUint8(o + 9))] });
+  const T = new Uint8Array(b, o, 54); o += 56; const tab = STREET.map((m, i) => { const k = [T[m * 3], T[m * 3 + 1], T[m * 3 + 2]]; return new THREE.Vector3(...(k[0] + k[1] + k[2] ? k : PLAIN[i]).map(lin)); });
+  const tone = new Uint8Array(b, o, 16384); o += 16384; const lot = new Uint8Array(b, o, 32768); o += 32768; return { cars, tab, tone, lot, S: new Uint8Array(b, o, 2048 * 2048) };
+}
 const HSRC = z => z >= 11 ? 11 : z >= 8 ? 8 : 5;
 
 export class Ground {
   constructor(scene, heights, pool) {
-    this.s = scene; this.h = heights; this.pool = pool; this.t = new Map(); this.busy = 0; this.q = []; this.f = 0; this.K = 2.1; this.maxZ = 15; this.range = 32000; this.bgt = new Map(); this.onBgt = null; this.onDrop = null; this.bgtR = 430; this.shown = 0;
+    this.s = scene; this.h = heights; this.pool = pool; this.t = new Map(); this.busy = 0; this.q = []; this.f = 0; this.K = 2.1; this.maxZ = 15; this.range = 32000; this.bgt = new Map(); this.onBgt = null; this.onDrop = null; this.onStreet = null; this.sb = 0; this.bgtR = 430; this.shown = 0;
   }
   tile(z, c, r) {
     const k = `${z}/${c}/${r}`; let t = this.t.get(k);
@@ -98,10 +110,14 @@ export class Ground {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(t.s / 2, (lo + hi) / 2, t.s / 2), Math.hypot(t.s * .72, (hi - lo) / 2 + drop)); geo.boundingBox = new THREE.Box3(new THREE.Vector3(0, lo, 0), new THREE.Vector3(t.s, hi, t.s));
     let tex = null;
     if (bmp) { tex = new THREE.Texture(bmp); tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; tex.onUpdate = () => { bmp.close(); tex.onUpdate = null; }; }
-    t.u = { uPhoto: { value: tex || blank }, uHas: { value: tex ? 1 : 0 }, uSize: { value: t.s }, uMat: { value: blank }, uRect: { value: new THREE.Vector4(0, 0, 0, 0) }, uOff: { value: new THREE.Vector2(((t.x % 2150.4) + 2150.4) % 2150.4, ((t.y % 2150.4) + 2150.4) % 2150.4) } };
+    t.u = { uPhoto: { value: tex || blank }, uHas: { value: tex ? 1 : 0 }, uSize: { value: t.s }, uMat: { value: blank }, uLine: { value: none }, uTone: { value: half }, uTab: { value: STREET.map(() => new THREE.Vector3()) }, uStr: { value: 0 }, uRect: { value: new THREE.Vector4(0, 0, 0, 0) }, uOff: { value: new THREE.Vector2(((t.x % 2150.4) + 2150.4) % 2150.4, ((t.y % 2150.4) + 2150.4) % 2150.4) } };
     const m = patch(new THREE.MeshLambertMaterial(), 'grond', {
       uniforms: t.u, vHead: 'varying vec2 vP;varying vec3 vWp;', vBody: 'vP=position.xz;vWp=(modelMatrix*vec4(position,1.)).xyz;',
-      fHead: `varying vec2 vP;varying vec3 vWp;uniform sampler2D uPhoto;uniform highp sampler2D uMat;uniform float uHas,uSize;uniform vec4 uRect;uniform vec2 uOff;float gLamp,gWater,gGlint;` + MATFN,
+      fHead: `varying vec2 vP;varying vec3 vWp;uniform sampler2D uPhoto;uniform highp sampler2D uMat;uniform sampler2D uLine,uTone;uniform vec3 uTab[5];uniform float uStr;uniform float uHas,uSize;uniform vec4 uRect;uniform vec2 uOff;float gLamp,gWater,gGlint;` + MATFN + `
+bool street(int id){return id>=1&&id<=4||id==14;}
+// wegdek helemaal zelf getekend: kleur uit de foto (zonder auto's en schaduw), niets van de foto zelf
+vec3 own(int id,vec2 p,vec3 pb,float tn,out float gl){return surf(id,p,uStr>.5&&street(id)?uTab[id==14?4:id-1]*tn:pb,gl);}
+`,
       fColor: `
         vec2 uv=vP/uSize;vec3 ph=uHas>.5?texture2D(uPhoto,uv).rgb:vec3(.12,.16,.08);vec3 pb=uHas>.5?textureLod(uPhoto,uv,3.6).rgb:ph;
         float dist=distance(vWp,uCam);vec3 col=ph;gLamp=0.;gWater=0.;gGlint=0.;
@@ -112,12 +128,20 @@ export class Ground {
           vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);ivec4 id=ivec4(vec4(a0.r,a1.r,a2.r,a3.r)*255.+.5);
           gLamp=dot(vec4(a0.g,a1.g,a2.g,a3.g),w);
           vec2 p=vP+uOff;float gl;vec3 c;
-          if(id.x==id.y&&id.x==id.z&&id.x==id.w){c=surf(id.x,p,pb,gl);gWater=id.x==8?1.:0.;}
-          else{c=surf(id.x,p,pb,gl)*w.x+surf(id.y,p,pb,gl)*w.y+surf(id.z,p,pb,gl)*w.z+surf(id.w,p,pb,gl)*w.w;gWater=dot(vec4(equal(id,ivec4(8))),w);}
+          float tn=.8+.4*texture2D(uTone,q/1024.).r;
+          if(id.x==id.y&&id.x==id.z&&id.x==id.w){c=own(id.x,p,pb,tn,gl);gWater=id.x==8?1.:0.;}
+          else{c=own(id.x,p,pb,tn,gl)*w.x+own(id.y,p,pb,tn,gl)*w.y+own(id.z,p,pb,tn,gl)*w.z+own(id.w,p,pb,tn,gl)*w.w;gWater=dot(vec4(equal(id,ivec4(8))),w);}
           float near=1.-smoothstep(70.,260.,dist);
           // de foto houdt zijn vlekken en strepen; de eigen textuur geeft de scherpte dichtbij
           vec3 det=clamp(ph/max(pb,.02),.55,1.7);
           col=mix(ph,c*mix(vec3(1.),det,.55),near*(id.x==0?.35:.86));
+          if(uStr>.5){
+            float sw=dot(vec4(street(id.x),street(id.y),street(id.z),street(id.w)),w);
+            if(sw>0.){
+              float ln=smoothstep(.25,.6,texture2D(uLine,(q+.5)/1024.).r)*(.72+.28*smoothstep(.2,.55,vn(p*7.)*.6+vn(p*31.)*.4));
+              vec3 r=mix(c,vec3(.56,.56,.53),ln);col=mix(col,r,sw*(1.-smoothstep(300.,430.,dist)));
+            }
+          }
           if(gWater>0.){
             vec3 V=normalize(uCam-vWp);float fd=1.-smoothstep(20.,400.,dist);vec2 wp=p*1.1+uTime*vec2(.25,.17);
             float e=.12,h0=fbm(wp),hx=fbm(wp+vec2(e,0)),hy=fbm(wp+vec2(0,e));vec3 n=normalize(vec3((h0-hx)*.55*fd,1.,(h0-hy)*.55*fd));
@@ -136,7 +160,19 @@ export class Ground {
   }
   bind(t) {
     if (t.z < 12 || !t.u) return; const q = t.z - 12, c = t.c >> q, r = t.r >> q, b = this.bgt.get(`${c}/${r}`);
-    if (b?.tex) { t.u.uMat.value = b.tex; t.u.uRect.value.set(t.x - G.x0(12, c), t.y - G.z0(12, r), 1 / G.size(12), 0); } else { t.u.uMat.value = blank; t.u.uRect.value.z = 0; }
+    if (b?.tex) { t.u.uMat.value = b.tex; t.u.uRect.value.set(t.x - G.x0(12, c), t.y - G.z0(12, r), 1 / G.size(12), 0); const s = b.str; t.u.uStr.value = s ? 1 : 0; t.u.uLine.value = s?.line || none; t.u.uTone.value = s?.tone || half; if (s) t.u.uTab.value = s.tab; } else { t.u.uMat.value = blank; t.u.uRect.value.z = 0; t.u.uStr.value = 0; t.u.uLine.value = none; t.u.uTone.value = half; }
+  }
+  rebind(b) { for (const t of this.t.values()) if (t.z >= 12 && t.mesh && (t.c >> t.z - 12) === b.c && (t.r >> t.z - 12) === b.r) this.bind(t); }
+  async street(b) {
+    b.sq = 1; this.sb++;
+    try {
+      const r = await fetch(`/api/street/${b.c}/${b.r}`); if (!r.ok) throw r.status; const s = unpack(await r.arrayBuffer()); if (!s || this.bgt.get(`${b.c}/${b.r}`) !== b) return;
+      const M = b.o.mat; for (let i = 0; i < 262144; i++) if (s.lot[i >> 3] >> 7 - (i & 7) & 1) { const x = (i & 511) * 2, y = (i >> 9) * 2; for (const o of [y * 1024 + x, y * 1024 + x + 1, y * 1024 + x + 1024, y * 1024 + x + 1025]) { const m = M[o * 2]; if (m === 0 || m === 16 || m === 14) M[o * 2] = 1; } }
+      b.tex.needsUpdate = true;
+      const T = (d, n, mip) => { const x = new THREE.DataTexture(d, n, n, THREE.RedFormat); x.magFilter = THREE.LinearFilter; x.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; x.generateMipmaps = mip; x.anisotropy = mip ? 8 : 1; x.needsUpdate = true; return x; };
+      const line = T(s.S.slice(), 2048, true); line.onUpdate = () => { line.image.data = null; line.onUpdate = null; };
+      b.str = { tab: s.tab, line, tone: T(s.tone.slice(), 128, false) }; b.cars = s.cars; this.rebind(b); this.onStreet?.(b);
+    } catch (e) { console.warn('straat', b.c, b.r, e); setTimeout(() => b.sq = 0, 15000); } finally { this.sb--; }
   }
   drop(t) { if (t.mesh) { this.s.remove(t.mesh); t.mesh.geometry.index = null; t.mesh.geometry.dispose(); t.mesh.material.dispose(); if (t.u.uPhoto.value !== blank) t.u.uPhoto.value.dispose(); } this.t.delete(t.k); }
   update(cam) {
@@ -170,11 +206,12 @@ export class Ground {
             if (!o || this.bgt.get(k) !== b) return;
             await this.h.load(11, c >> 1, r >> 1).p;
             const x = new THREE.DataTexture(o.mat, 1024, 1024, THREE.RGFormat); x.magFilter = x.minFilter = THREE.NearestFilter; x.needsUpdate = true; b.tex = x; b.o = o;
-            for (const t of this.t.values()) if (t.z >= 12 && t.mesh && (t.c >> t.z - 12) === c && (t.r >> t.z - 12) === r) this.bind(t);
-            this.onBgt?.(b);
+            this.rebind(b); this.onBgt?.(b);
           }).catch(e => { console.warn('bgt', k, e); setTimeout(() => this.bgt.delete(k), 6000); }); }
       }
-      for (const [k, b] of this.bgt) if (!keep.has(k) && (hi || Math.hypot(G.x0(12, b.c) + 107 - cx, G.z0(12, b.r) + 107 - cz) > B + 330)) { this.bgt.delete(k); this.onDrop?.(b); if (b.tex) { for (const t of this.t.values()) if (t.z >= 12 && (t.c >> t.z - 12) === b.c && (t.r >> t.z - 12) === b.r) this.bind(t); b.tex.dispose(); } }
+      for (const [k, b] of this.bgt) if (!keep.has(k) && (hi || Math.hypot(G.x0(12, b.c) + 107 - cx, G.z0(12, b.r) + 107 - cz) > B + 330)) { this.bgt.delete(k); this.onDrop?.(b); if (b.tex) { this.rebind(b); b.tex.dispose(); b.str?.line.dispose(); b.str?.tone.dispose(); } }
+      // auto's en strepen: dichtstbijzijnde vak eerst, drie tegelijk, zodat de rest van de wereld voorgaat
+      if (this.sb < 3 && this.q.length < 30) { let n = null, nd = 1e9; for (const b of this.bgt.values()) if (b.tex && !b.sq) { const d = Math.hypot(G.x0(12, b.c) + 107 - cx, G.z0(12, b.r) + 107 - cz); if (d < nd) { nd = d; n = b; } } if (n) this.street(n); }
     }
   }
 }

@@ -4,7 +4,7 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from flask import Flask, Response, abort, request, send_from_directory
 from pyproj import Transformer
-import geo, vehicles
+import geo, street, vehicles
 
 DATA = os.environ.get("OVTEST_DATA", "/data")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -106,6 +106,19 @@ def heavy_job(c, r):
     return gzip.compress(len(d).to_bytes(4, "little") + d + t, 6)
 
 
+class NoLots(Exception):
+    pass
+
+
+def near(lots, c, r):
+    x0, y0, x1, y1 = geo.cell(12, c, r)
+    return [q for q in lots if min(p[0] for p in q) < x1 and max(p[0] for p in q) > x0 and min(p[1] for p in q) < y1 and max(p[1] for p in q) > y0]
+
+
+def street_job(c, r, lots):
+    return gzip.compress(street.street(c, r, lots), 6)
+
+
 def create_app():
     app = Flask(__name__, static_folder=None)
     os.makedirs(CACHE, exist_ok=True)
@@ -161,6 +174,27 @@ def create_app():
     def objects(c, r):
         if c >= 2048 or r >= 2048: abort(404)
         return reply(cached(f"o/{c}_{r}.gz", lambda: obj(c, r)), True)
+
+    osm = [0.0]                            # na een storing van OpenStreetMap vijf minuten niet proberen
+
+    @app.get("/api/street/<int:c>/<int:r>")
+    def street_(c, r):
+        """Geparkeerde auto's, strepen en wegkleur uit de luchtfoto, een keer per vak uitgerekend."""
+        if c >= 4096 or r >= 4096: abort(404)
+
+        def make():
+            q = c >> 4, r >> 4
+            if time.time() < osm[0]: raise NoLots()
+            try:
+                lots = json.loads(cached(f"p/{q[0]}_{q[1]}.json", lambda: street.lots(*q)))
+            except Exception as e:
+                osm[0] = time.time() + 300; print("parkeerterreinen niet opgehaald:", repr(e), flush=True)
+                raise NoLots() from e
+            return jobs.submit(street_job, c, r, near(lots, c, r)).result(timeout=110)
+        try:
+            return reply(cached(f"s/{c}_{r}.gz", make), True)
+        except NoLots:                     # OpenStreetMap even niet bereikbaar: wel strepen en vakken, maar niet bewaren
+            return reply(jobs.submit(street_job, c, r, []).result(timeout=110), True, cache="no-store")
 
     @app.get("/api/rails/<int:c>/<int:r>")
     def rails(c, r):
