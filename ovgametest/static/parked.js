@@ -86,11 +86,11 @@ export class Parked {
     for (const k in by) {
       const A = by[k], T = TYPES[k], a = new THREE.InstancedMesh(geo(k, 0), mat, A.length), f = new THREE.InstancedMesh(geo(k, 1), mat, A.length);
       A.forEach(([c, h], i) => {
-        const s = h * 97 % 1 < .5 ? 1 : -1, dx = Math.cos(c.t) * s, dz = Math.sin(c.t) * s, H = (u, v) => this.h.at(X + c.x + dx * u - dz * v, Z + c.z + dz * u + dx * v), F = H(1.3, 0), B = H(-1.3, 0), L = H(0, .8), R = H(0, -.8), lim = v => Math.max(-.16, Math.min(.16, v));
+        const dx = Math.cos(c.t), dz = Math.sin(c.t), H = (u, v) => this.h.at(X + c.x + dx * u - dz * v, Z + c.z + dz * u + dx * v), F = H(1.3, 0), B = H(-1.3, 0), L = H(0, .8), R = H(0, -.8), lim = v => Math.max(-.16, Math.min(.16, v));
         z.set(dx, lim((F - B) / 2.6), dz).normalize(); x.set(-dz, lim((L - R) / 1.6), dx); y.crossVectors(z, x).normalize(); if (y.y < 0) y.negate(); x.crossVectors(y, z).normalize();
         M.makeBasis(x, y, z).setPosition(c.x, (F + B) / 2, c.z);
         // de foto is wat fletser dan lak: verzadiging iets op, grijzen echt grijs
-        const m = (c.c[0] + c.c[1] + c.c[2]) / 3, q = Math.max(...c.c) - Math.min(...c.c), sat = q / (m + .02) < .35 ? .35 : 1.35, br = m > .4 ? 1.15 : m < .05 ? .6 : .9; co.setRGB(...c.c.map(v => Math.min(.6, Math.max(.006, (m + (v - m) * sat) * br))));
+        const m = (c.c[0] + c.c[1] + c.c[2]) / 3, q = Math.max(...c.c) - Math.min(...c.c), sat = q / (m + .02) < .35 ? .35 : 1.35 + Math.min(.6, q * 1.6), br = m > .4 ? 1.15 : m < .05 ? .6 : .9; co.setRGB(...c.c.map(v => Math.min(.6, Math.max(.006, (m + (v - m) * sat) * br))));
         a.setMatrixAt(i, M); f.setMatrixAt(i, M); a.setColorAt(i, co); f.setColorAt(i, co);
       });
       for (const q of [a, f]) { q.castShadow = q.receiveShadow = true; q.computeBoundingSphere(); g.add(q); } b.pk.near.push(a); b.pk.far.push(f);

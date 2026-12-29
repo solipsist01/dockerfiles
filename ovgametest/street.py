@@ -1,5 +1,6 @@
 """Straat uit de luchtfoto: geparkeerde auto's, witte strepen en de echte kleur van het wegdek, per BGT-tegel (215 m)."""
-import io, math, struct
+import io, math, struct, threading
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import fft, ndimage
@@ -37,8 +38,7 @@ def kernels(shape):
         side = (abs(u) <= 1.9) & (abs(v) > 1.0) & (abs(v) <= 1.3)
         ends = (abs(v) <= .75) & (abs(u) > 2.3) & (abs(u) <= 2.7)
         k = body / body.sum() - .62 * side / side.sum() - .38 * ends / ends.sum()
-        q = body / body.sum()
-        out.append((a, fft.rfft2(k[::-1, ::-1], shape), fft.rfft2(q[::-1, ::-1], shape)))
+        out.append(fft.rfft2(k[::-1, ::-1].astype(np.float32), shape))
     return out
 
 
@@ -72,6 +72,111 @@ def markings(lab, n, mat):
     return keep
 
 
+def place(every, edge, dev, small, B, bgsat, bay, lot, side, road):
+    """Zet gevonden auto's neer zoals men parkeert: in een vak haaks of langs (naar de vorm van het vak), op een terrein in
+    rijen, langs de stoep evenwijdig met de stoep rechts. Raster 0,21 m."""
+    h = len(bay); M = .21; p2 = bay | lot
+    gauss = lambda a, m: ndimage.zoom(ndimage.gaussian_filter(a.reshape(h // 4, 4, h // 4, 4).mean((1, 3)), m / M / 4), 4, order=1)
+    # richting dwars op de lange kant van het vak; de kant van de rijbaan telt zwaarder
+    gy, gx = np.gradient(ndimage.gaussian_filter(p2.astype(np.float32), 1.5))
+    w = 1 + 2.5 * np.clip(ndimage.uniform_filter(road.astype(np.float32), 9) * 3, 0, 1)
+    phi = .5 * np.arctan2(gauss(2 * gx * gy * w, 3.2), gauss((gx * gx - gy * gy) * w, 3.2))
+    depth = 2 * M * ndimage.maximum_filter(ndimage.distance_transform_edt(p2).astype(np.float32), 17)
+    wide = lot | (bay & (depth > 7.5))
+    # stemmen: welke richting hebben de duidelijke auto's in de buurt
+    first = every.max(0); best = every.argmax(0)
+    yy, xx = np.nonzero((first == ndimage.maximum_filter(first, 9)) & (first > 14) & p2)
+    vote = lambda v, m: gauss(np.bincount(yy * h + xx, v, h * h).reshape(h, h).astype(np.float32), m)
+    t, sc = best[yy, xx] * math.pi / 18, first[yy, xx] - 8
+    tot = vote(sc, 6) + 1e-6; c2, s2 = vote(sc * np.cos(2 * t), 6), vote(sc * np.sin(2 * t), 6)
+    row = np.arctan2(vote(sc * np.sin(4 * t), 8) + 1e-4 * np.sin(4 * phi), vote(sc * np.cos(4 * t), 8) + 1e-4 * np.cos(4 * phi)) / 4
+    at = lambda a: np.take_along_axis(every, (np.round(a / math.pi * 18).astype(int) % 18)[None], 0)[0]
+    r0, r1 = at(row), at(row + math.pi / 2)
+    peak = lambda a: gauss(np.where((a == ndimage.maximum_filter(a, 9)) & (a > 11), a - 8, 0), 3.5)
+    want = np.where(peak(r1) > peak(r0), row + math.pi / 2, row)
+    skew = .5 * np.arctan2(s2, c2); off = np.abs((skew - phi + math.pi / 2) % math.pi - math.pi / 2)
+    slant = (np.hypot(c2, s2) / tot > .8) & (off > .4) & (off < 1.05)                      # schuine vakken
+    want = np.where(wide, want, np.where(depth < 3.5, phi + math.pi / 2, np.where(slant, skew, phi)))
+    ky, kx = np.gradient(edge); want = np.where(side, np.arctan2(ky, kx) + math.pi / 2, want)
+    score = at(want); g = np.hypot(kx, ky)
+    score[side & (g < .3)] = -99
+    y, x = np.nonzero((score == ndimage.maximum_filter(score, 5)) & (score > np.where(side, 13, 9.5)))
+    o = np.argsort(-score[y, x])[:3000]
+    ix = lambda v: np.clip(np.round(v / M).astype(int), 0, h - 1)
+
+    def grid(hu, hv, du, dv):
+        u, v = np.meshgrid(np.linspace(-hu, hu, int(2 * hu / du) + 1), np.linspace(-hv, hv, int(2 * hv / dv) + 1)); return u.ravel(), v.ravel()
+    U, V = grid(2.1, .75, .3, .25); foot = {l: grid(l / 2 + .12, 1.05, .2, .2) for l in (4.4, 5.3)}
+    mid = np.abs(U) > .55; E = {sg: (np.array([sg * d for d in (2.45, 2.75) for _ in range(3)]), np.array([-.5, 0, .5] * 2)) for sg in (-1, 1)}
+    ring = (np.concatenate([np.linspace(-2, 2, 14)] * 2), np.repeat([-1.35, 1.35], 14))
+    taken, cars = np.zeros((h, h), bool), []
+    for q in o:
+        cy, cx = int(y[q]), int(x[q]); t = float(want[cy, cx]); ca, sa = math.cos(t), math.sin(t); X, Y = cx * M, cy * M
+        if taken[cy, cx]: continue
+        spot = lambda u, v: (ix(Y + u * sa + v * ca), ix(X + u * ca - v * sa))
+        k = spot(U, V); inside = dev[k]
+        if (inside > 6).mean() < .55: continue
+        c = small[k]; lum = c @ np.array([.3, .59, .11], np.float32)
+        # egaal donker vlak = schaduw, egaal in de kleur van gras of struik = groen
+        if lum.std() < 9 and lum.mean() < B[cy, cx]: continue
+        if ((c[:, 1] > c[:, 0] + 6) & (c[:, 1] > c[:, 2] + 6)).mean() > .5: continue
+        kerb = side[cy, cx]
+        if kerb:
+            # niet in een bocht of op de hoek van een kruising
+            a = [(ix(Y + m * sa), ix(X + m * ca)) for m in (-3.4, 3.4)]
+            if min((kx[p] * kx[cy, cx] + ky[p] * ky[cy, cx]) / (g[p] * g[cy, cx] + 1e-6) for p in a) < .9: continue
+            # een strook zon of schaduw langs de stoep loopt door; een auto heeft een begin, een eind en ramen
+            tone = lambda u, v: small[spot(u, v)].mean(0)
+            me = c.mean(0); w5 = np.linspace(-.6, .6, 5)
+            gap = [np.abs(tone(np.repeat([m, m + sg * .25], 5), np.tile(w5, 2)) - me).max() for sg, m in ((1, 2.55), (-1, -2.55))]
+            prof = lum.reshape(-1, len(np.unique(U))).mean(0)
+            if max(gap) < 16 or min(gap) < 7 or prof.std() < 9: continue
+            # buiten de vakken: boomschaduw lijkt op een donkere auto, dus er moet echt iets lichts of kleurigs aan zitten
+            if lum.std() < 9: continue
+            if np.percentile(lum, 88) - B[cy, cx] < 14 and np.median(c.max(1) - c.min(1)) - bgsat < 22:
+                if score[cy, cx] < 19 or (inside > 10).mean() < .8 or (dev[spot(*ring)] < 12).mean() < .5: continue
+        l = 5.3 if any((dev[spot(*e)] > 12).mean() > .8 for e in E.values()) else 4.4
+        body = c[mid]; r = np.argsort(body.sum(1)); col = body[r[int(len(r) * (.6 if lum.mean() > 105 else .5))]]
+        h1 = (cx * 7919 + cy * 104729) % 1000 / 1000; h2 = (cx * 31337 + cy * 6007) % 1000 / 1000
+        # netjes zetten: midden in het vak, of met de wielen vlak langs de stoep
+        f = float(phi[cy, cx]); nx, ny = math.cos(f), math.sin(f); away = None
+        if kerb:
+            nx, ny = kx[cy, cx] / g[cy, cx], ky[cy, cx] / g[cy, cx]; m = 1.12 - edge[cy, cx] * M; X += nx * m; Y += ny * m; away = -1; sx, sy = ca, sa
+        elif not wide[cy, cx]:
+            z = np.arange(0, 7.6, M); run = [z[np.argmin(np.append(p2[ix(Y + s * ny * z), ix(X + s * nx * z)], False)[:len(z)]) or 0] for s in (1, -1)]
+            if 1.5 < sum(run) < 8: X += nx * (run[0] - run[1]) / 2; Y += ny * (run[0] - run[1]) / 2
+            z = np.arange(sum(run) / 2 + .4, sum(run) / 2 + 3, .4); a = [road[ix(Y + s * ny * z), ix(X + s * nx * z)].mean() for s in (1, -1)]
+            if a[0] != a[1]: away = -1 if a[0] > a[1] else 1            # stoepkant
+            sx, sy = -ny, nx
+        else: sx, sy = -sa, ca
+        for d in (0, .25, -.25, .5, -.5, .8, -.8, 1.1, -1.1):           # past het niet, dan een stukje opschuiven in de rij
+            k = (ix(Y + sy * d + foot[l][0] * sa + foot[l][1] * ca), ix(X + sx * d + foot[l][0] * ca - foot[l][1] * sa))
+            if taken[k].mean() < .02 and (kerb or p2[k].mean() > (.5 if depth[cy, cx] < 3.5 else .74)): break
+        else: continue
+        taken[k] = True; X += sx * d; Y += sy * d
+        # neus: in een vak meestal naar binnen, langs de weg met de stoep rechts
+        if away is not None:
+            if abs(ca * nx + sa * ny) > .5: flip = (ca * nx + sa * ny) * away < 0; flip ^= h1 > .78
+            else: flip = (-sa * nx + ca * ny) * away < 0; flip ^= h1 > .92
+        else: flip = h1 > .5
+        cars.append([X + M / 2, Y + M / 2, t + math.pi * flip + (h2 - .5) * .035, l, col, bool(wide[cy, cx]), float(score[cy, cx])])
+    # op een terrein: buren in dezelfde rij op een lijn
+    for _ in range(3):
+        W = [c for c in cars if c[5]]; move = []
+        for a in W:
+            ca, sa = math.cos(a[2]), math.sin(a[2]); n = []
+            for b in W:
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                if a is b or abs(dx) + abs(dy) > 5: continue
+                u, v = dx * ca + dy * sa, -dx * sa + dy * ca
+                if 1.7 < abs(v) < 3.6 and abs(u) < 1.4 and abs(math.sin(a[2] - b[2])) < .15: n.append(u)
+            move.append((ca, sa, sum(n) / (len(n) + 1)) if n else (0, 0, 0))
+        for a, (ca, sa, u) in zip(W, move): a[0] += ca * u; a[1] += sa * u
+    lim = h * M - .02
+    for c in cars: c[0], c[1], c[2] = min(lim, max(0, c[0])), min(lim, max(0, c[1])), c[2] % (2 * math.pi)
+    return cars, taken
+
+
 def analyse(rgb, mat, park, lane, other, lot):
     """rgb N x N x 3; mat: materiaal; park: parkeervlak; lane: rijbaan waar langs geparkeerd wordt; other: gebouw, groen, water; lot: parkeerterrein uit OSM"""
     a = rgb.astype(np.float32)
@@ -102,76 +207,21 @@ def analyse(rgb, mat, park, lane, other, lot):
     dev[oth2] = 0
     pad = (fft.next_fast_len(h + 49), fft.next_fast_len(h + 49, real=True))
     if pad not in _K: _K[pad] = kernels(pad)
-    F = fft.rfft2(dev, pad)
-    ok = p2 | lane2
-    ride = s2 & ~ok                    # gewone rijbaan: auto's daar rijden, die worden alleen uit de strepen gehouden
-    edge = ndimage.gaussian_filter(ndimage.distance_transform_edt(s2 | p2).astype(np.float32), 2)      # afstand tot de rand van de straat (cellen)
-    gy, gx = np.gradient(edge)
-    D = fft.rfft2(ok.astype(np.float32), pad); D2 = fft.rfft2(ride.astype(np.float32), pad)
-    every, rs, ra = [], np.full((h, h), -99, np.float32), np.zeros((h, h), np.int16)
-    for i, (_, ke, bo) in enumerate(_K[pad]):
-        s = fft.irfft2(F * ke, pad)[24:24 + h, 24:24 + h]
-        on = fft.irfft2(D * bo, pad)[24:24 + h, 24:24 + h]
-        every.append(np.where(on > .72, s, -99).astype(np.float32))
-        m = (s > rs) & (fft.irfft2(D2 * bo, pad)[24:24 + h, 24:24 + h] > .6)
-        rs[m], ra[m] = s[m], i
-    every = np.stack(every)
-    # op een parkeerterrein staan auto's netjes in rijen: haaks of evenwijdig aan hun buren
-    first = every.max(0); w9 = np.zeros((9, h // 8, h // 8), np.float32)
-    yy, xx = np.nonzero((first == ndimage.maximum_filter(first, 9)) & (first > 16) & p2)
-    np.add.at(w9, (every[:, yy, xx].argmax(0) % 9, yy // 8, xx // 8), first[yy, xx] - 10)
-    w9 = np.stack([ndimage.gaussian_filter(v, 6) for v in w9])
-    w9 = w9 + .6 * (np.roll(w9, 1, 0) + np.roll(w9, -1, 0)); w9 /= w9.max(0) + 1e-4
-    for i in range(18):
-        fit = np.repeat(np.repeat(w9[i % 9], 8, 0), 8, 1)
-        every[i] = np.where(p2 & (every[i] > 0), every[i] * (.62 + .38 * fit), every[i])
-    ang = every.argmax(0); score = every.max(0)
-    cand = (score == ndimage.maximum_filter(score, 5)) & (score > 9.5)
-    y, x = np.nonzero(cand)
-    order = np.argsort(-score[y, x])[:6000]
-    cars, taken, moving = [], np.zeros((h, h), bool), np.zeros((h, h), bool)
-    for q in order:
-        cy, cx = int(y[q]), int(x[q]); t = math.pi * ang[cy, cx] / 18
-        ca, sa = math.cos(t), math.sin(t)
-        u, v = np.meshgrid(np.arange(-2.1, 2.11, .3), np.arange(-.75, .76, .25))
-        px = np.clip(np.round(cx + (u * ca - v * sa) / .21).astype(int), 0, h - 1)
-        py = np.clip(np.round(cy + (u * sa + v * ca) / .21).astype(int), 0, h - 1)
-        if taken[py, px].mean() > .04: continue
-        inside = dev[py, px]
-        if (inside > 6).mean() < .55: continue
-        c = small[py, px].reshape(-1, 3); lum = c @ np.array([.3, .59, .11])
-        # egaal donker vlak = schaduw, egaal in de kleur van gras of struik = groen
-        if lum.std() < 9 and lum.mean() < B[cy, cx]: continue
-        if ((c[:, 1] > c[:, 0] + 6) & (c[:, 1] > c[:, 2] + 6)).mean() > .5: continue
-        sc = float(score[cy, cx]); parked = p2[py, px].mean() > .45
-        bright = np.percentile(lum, 88) - B[cy, cx]; colour = np.median(c.max(1) - c.min(1)) - bgsat
-        if not parked:
-            # buiten de vakken: boomschaduw lijkt op een donkere auto, dus er moet echt iets lichts of kleurigs aan zitten
-            if sc < 13 or (bright < 14 and colour < 22) or lum.std() < 14: continue
-        if not parked:
-            g = math.hypot(gx[cy, cx], gy[cy, cx])
-            if edge[cy, cx] * .21 > 2.3 or g < .3 or abs(gx[cy, cx] * ca + gy[cy, cx] * sa) / g > .3: continue
-        u2, v2 = np.meshgrid(np.arange(-2.4, 2.41, .2), np.arange(-1.05, 1.06, .2))
-        qx = np.clip(np.round(cx + (u2 * ca - v2 * sa) / .21).astype(int), 0, h - 1); qy = np.clip(np.round(cy + (u2 * sa + v2 * ca) / .21).astype(int), 0, h - 1)
-        taken[qy, qx] = True
-        # langer dan een gewone auto (bestelbus): afwijking loopt door voorbij de bumpers
-        far = 0
-        for sg in (-1, 1):
-            e = np.array([(sg * d, z) for d in (2.45, 2.75) for z in (-.5, 0, .5)])
-            ex = np.clip(np.round(cx + (e[:, 0] * ca - e[:, 1] * sa) / .21).astype(int), 0, h - 1); ey = np.clip(np.round(cy + (e[:, 0] * sa + e[:, 1] * ca) / .21).astype(int), 0, h - 1)
-            far += (dev[ey, ex] > 12).mean() > .8
-        body = c[np.abs(u).ravel() > .55]; o = np.argsort(body.sum(1)); col = body[o[int(len(o) * (.6 if lum.mean() > 105 else .5))]]
-        cars.append((cx * .21 + .105, cy * .21 + .105, t, 5.3 if far else 4.4, col, int(parked), sc))
-    # rijdende auto's op de rijbaan: niet neerzetten, wel uit de strepen houden
-    y, x = np.nonzero((rs == ndimage.maximum_filter(rs, 9)) & (rs > 14))
-    for cy, cx in zip(y, x):
-        t = math.pi * ra[cy, cx] / 18; ca, sa = math.cos(t), math.sin(t)
-        at = lambda a, b: (np.clip(np.round(cy + (a * sa + b * ca) / .21).astype(int), 0, h - 1), np.clip(np.round(cx + (a * ca - b * sa) / .21).astype(int), 0, h - 1))
-        if (dev[at(*np.meshgrid(np.arange(-2, 2.1, .25), np.arange(-.7, .71, .2)))] > 9).mean() > .78:          # een zebra of pijl vult het vlak maar half
-            moving[at(*np.meshgrid(np.arange(-2.8, 2.81, .2), np.arange(-1.4, 1.41, .2)))] = True
+    F = fft.rfft2(dev.astype(np.float32), pad)
+    # afstand tot de stoeprand (cellen, op de stoep negatief): rijbaan en vakken tellen als binnen
+    way = p2 | lane2 | np.isin(mat[::2, ::2], (ROAD, KLINKER))
+    din, dout = ndimage.distance_transform_edt(way).astype(np.float32), ndimage.distance_transform_edt(~way).astype(np.float32)
+    edge = ndimage.gaussian_filter(din - dout, 2)
+    broad = ndimage.maximum_filter(din, 25) * 2 * .21 > 4.2          # in een smal pad staat niemand langs de kant
+    near = ndimage.binary_dilation(lane2, iterations=5) & s2         # half op de stoep mag ook
+    kant = near & ~p2 & broad & (edge > -4) & (edge < 11.4)
+    ok = p2 | kant
+    every = np.stack([fft.irfft2(F * ke, pad)[24:24 + h, 24:24 + h] for ke in _K[pad]])
+    every[:, ~ok] = -99
+    cars, taken = place(every, edge, dev, small, B, bgsat, park[::2, ::2], y2 & ~park[::2, ::2], kant, way & ~p2)
     # --- strepen: dun, licht en kleurloos op het wegdek; niet onder een auto ---
     B2 = np.repeat(np.repeat(B, 2, 0), 2, 1)
-    clean = ndimage.zoom(ndimage.binary_dilation(taken | moving, iterations=1).astype(np.uint8), 2, order=0) > 0
+    clean = ndimage.zoom(ndimage.binary_dilation(taken, iterations=1).astype(np.uint8), 2, order=0) > 0
     thin = L - ndimage.grey_opening(ndimage.uniform_filter(L, 2), size=(9, 9))
     ref = np.maximum(B2, 28)          # ten opzichte van het wegdek, zodat strepen in de schaduw ook meetellen
     S = np.clip((np.minimum(thin * 1.25, L - B2) / ref - .17) / .3, 0, 1) * ((a.max(2) - a.min(2)) < 46)
@@ -193,14 +243,22 @@ def analyse(rgb, mat, park, lane, other, lot):
     return cars, (S * 255).astype(np.uint8), table, lot[::4, ::4], np.round((tone[::2, ::2] - .8) / .4 * 255).astype(np.uint8)
 
 
-def load(c, r, lots=()):
+_few = threading.Semaphore(4)       # hoogtes gaan voor: niet alle verbindingen met PDOK bezet houden
+
+
+def source(c, r):
+    """Foto en kaartvlakken ophalen (alleen wachten, dus buiten de rekenprocessen)."""
+    with _few, ThreadPoolExecutor(2) as e:
+        a, b = e.submit(geo.fetch, WMS.format(*geo.cell(12, c, r), N, N)), e.submit(geo.fetch, geo.BGT.format(r=r, c=c)); return a.result(), b.result()
+
+
+def load(c, r, lots, b, tiles):
     x0, y0, x1, y1 = geo.cell(12, c, r)
-    b = geo.fetch(WMS.format(x0, y0, x1, y1, N, N))
     if b[:2] != b"\xff\xd8": return None
     rgb = np.asarray(Image.open(io.BytesIO(b)).convert("RGB"))
     im = {k: Image.new("L", (N, N)) for k in ("mat", "park", "lane", "other", "lot", "house")}; d = {k: ImageDraw.Draw(v) for k, v in im.items()}
     k = N / 4096
-    tile = geo.mvt(geo.fetch(geo.BGT.format(r=r, c=c)), LAYERS)
+    tile = geo.mvt(tiles, LAYERS)
     for name in ("onbegroeidterreindeel", "begroeidterreindeel", "waterdeel", "ondersteunendwegdeel", "wegdeel", "pand"):
         for p, t, g in tile.get(name, []):
             if t != 3 or geo.level(p) < 0 or (geo.level(p) > 0 and name == "pand"): continue
@@ -214,7 +272,7 @@ def load(c, r, lots=()):
                 d["other"].polygon(q, fill=0 if m else 1)
                 d["park"].polygon(q, fill=1 if "parkeervlak" in f else 0)
                 # langs de stoep parkeren: klinkerstraten, inritten en verharde terreinen
-                d["lane"].polygon(q, fill=1 if (m == KLINKER and ("lokale weg" in f or "inrit" in f)) or (name == "onbegroeidterreindeel" and m) else 0)
+                d["lane"].polygon(q, fill=1 if (m in (KLINKER, ROAD) and ("lokale weg" in f or "inrit" in f)) or (name == "onbegroeidterreindeel" and m) else 0)
             if name == "pand":
                 for ring in g: d["house"].polygon([(x * k, y * k) for x, y in ring], fill=1)
     for q in lots:
@@ -249,8 +307,8 @@ def lots(c, r):
     raise err
 
 
-def street(c, r, lots=()):
-    s = load(c, r, lots)
+def street(c, r, lots, photo, tiles):
+    s = load(c, r, lots, photo, tiles)
     if s is None: return b""
     cars, S, table, lot, tone = analyse(*s)
     out = [struct.pack("<II", 0x31525453, len(cars))]

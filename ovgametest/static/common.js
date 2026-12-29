@@ -2,6 +2,8 @@ import * as THREE from './vendor/three.module.js';
 export { THREE };
 // gedeelde waarden voor alle eigen shaders
 export const U = { uTime: { value: 0 }, uNight: { value: 0 }, uSunDir: { value: new THREE.Vector3(.4, .8, .3) }, uSkyTop: { value: new THREE.Color(.2, .4, .8) }, uSkyHor: { value: new THREE.Color(.7, .8, .9) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uCam: { value: new THREE.Vector3() }, uNear: { value: 130 } };
+// via HTTP/2 kan er veel tegelijk; met HTTP/1.1 (zes verbindingen) mogen zware verzoeken de snelle niet ophouden
+export const MANY = /^h[23]/.test(performance.getEntriesByType('navigation')[0]?.nextHopProtocol || '');
 export const NOISE = `
 float h11(float n){return fract(sin(n*127.1)*43758.5453);}
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}

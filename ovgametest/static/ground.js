@@ -1,4 +1,4 @@
-import { THREE, U, patch } from './common.js';
+import { THREE, U, patch, MANY } from './common.js';
 import * as G from './grid.js';
 
 // ---- hoogtes ----
@@ -87,7 +87,7 @@ export class Ground {
     try {
       const hz = HSRC(t.z), sh = t.z - hz;
       let e = this.h.load(hz, t.c >> sh, t.r >> sh);
-      const im = fetch(G.photoUrl(t.z, t.c, t.r)).then(r => r.ok ? r.blob() : null).then(b => b && createImageBitmap(b)).catch(() => null);
+      const im = fetch(G.photoUrl(t.z, t.c, t.r), { priority: t.p < 1000 ? 'high' : 'low' }).then(r => r.ok ? r.blob() : null).then(b => b && createImageBitmap(b)).catch(() => null);
       let d = await e.p, src = [hz, t.c >> sh, t.r >> sh];
       if (!d) { const l = hz === 11 ? 8 : 5, q = t.z - l; d = await this.h.load(l, t.c >> q, t.r >> q).p; src = [l, t.c >> q, t.r >> q]; }
       const bmp = await im;
@@ -179,13 +179,16 @@ vec3 own(int id,vec2 p,vec3 pb,float tn,out float gl){return surf(id,p,uStr>.5&&
     this.f++; const cx = cam.position.x, cz = cam.position.z, cy = cam.position.y;
     const near = this.h.load(11, G.col(11, cx), G.row(11, cz)); near.t = performance.now(); this.h.load(8, G.col(8, cx), G.row(8, cz));
     const gy = this.h.at(cx, cz), draw = [];
+    // beeldvak, iets ruimer dan het scherm: wat erbuiten ligt hoeft nog niet scherp te zijn (PDOK geeft maar zes verbindingen)
+    const F = this.fr ||= new THREE.Frustum(), pm = this.pc ||= new THREE.PerspectiveCamera(), bx = this.bx ||= new THREE.Box3(); pm.fov = Math.min(150, cam.fov * 1.25); pm.aspect = cam.aspect; pm.near = .1; pm.far = 60000; pm.updateProjectionMatrix(); F.setFromProjectionMatrix((this.pm ||= new THREE.Matrix4()).multiplyMatrices(pm.projectionMatrix, cam.matrixWorldInverse));
+    const see = t => { bx.min.set(t.x, t.mesh ? t.lo : gy - 60 - t.s * .02, t.y); bx.max.set(t.x + t.s, t.mesh ? t.hi : gy + 60 + t.s * .02, t.y + t.s); return F.intersectsBox(bx); };
     const visit = t => {
       const dx = Math.max(t.x - cx, 0, cx - t.x - t.s), dz = Math.max(t.y - cz, 0, cz - t.y - t.s), d = Math.hypot(dx, dz, Math.max(0, cy - gy - 2) * .9);
-      this.want(t, d / t.s + (t.z < 9 ? -5 : 0));
-      if (t.z < this.maxZ && d < t.s * this.K) {
+      const v = t.v = d < 30 || see(t); this.want(t, d / t.s + (t.z < 9 ? -5 : 0) + (v ? 0 : 1000));
+      if (t.z < this.maxZ && d < t.s * (t.z >= 13 ? this.K : this.K * .8)) {
         const k = [0, 1, 2, 3].map(i => this.tile(t.z + 1, t.c * 2 + (i & 1), t.r * 2 + (i >> 1)));
         const l = draw.length; for (const q of k) visit(q);
-        if (k.every(q => q.ok)) { t.ok = true; return; }
+        if (k.every(q => q.ok || !q.v)) { t.ok = true; return; }
         draw.length = l;
       }
       t.ok = t.st === 2; if (t.ok) draw.push(t);
@@ -194,7 +197,8 @@ vec3 own(int id,vec2 p,vec3 pb,float tn,out float gl){return surf(id,p,uStr>.5&&
     for (let c = G.col(z, cx - R); c <= G.col(z, cx + R); c++) for (let r = G.row(z, cz - R); r <= G.row(z, cz + R); r++) visit(this.tile(z, c, r));
     for (const t of this.on || []) if (t.mesh) t.mesh.visible = false;
     for (const t of draw) t.mesh.visible = true; this.on = draw; this.shown = draw.length;
-    if (this.q.length) { this.q.sort((a, b) => b.p - a.p); while (this.busy < 14 && this.q.length) { const t = this.q.pop(); if (t.f < this.f - 60) { t.st = 0; continue; } this.load(t); } }
+    if (this.q.length) { this.q.sort((a, b) => b.p - a.p); while (this.q.length) { const t = this.q[this.q.length - 1]; if (this.busy >= (t.p < 1000 ? 14 : 4)) break; this.q.pop(); if (t.f < this.f - 60) { t.st = 0; continue; } this.load(t); } }
+    this.todo = 0; for (const t of this.q) if (t.p < 1000) this.todo++;
     if (this.f % 90 === 0) { for (const t of [...this.t.values()]) if (t.f < this.f - 600 && t.st !== 1) this.drop(t); this.h.trim(); }
     // materiaalkaart en straatmeubilair rond de camera
     if (this.f % 12 === 1) {
@@ -210,8 +214,8 @@ vec3 own(int id,vec2 p,vec3 pb,float tn,out float gl){return surf(id,p,uStr>.5&&
           }).catch(e => { console.warn('bgt', k, e); setTimeout(() => this.bgt.delete(k), 6000); }); }
       }
       for (const [k, b] of this.bgt) if (!keep.has(k) && (hi || Math.hypot(G.x0(12, b.c) + 107 - cx, G.z0(12, b.r) + 107 - cz) > B + 330)) { this.bgt.delete(k); this.onDrop?.(b); if (b.tex) { this.rebind(b); b.tex.dispose(); b.str?.line.dispose(); b.str?.tone.dispose(); } }
-      // auto's en strepen: dichtstbijzijnde vak eerst, drie tegelijk, zodat de rest van de wereld voorgaat
-      if (this.sb < 3 && this.q.length < 30) { let n = null, nd = 1e9; for (const b of this.bgt.values()) if (b.tex && !b.sq) { const d = Math.hypot(G.x0(12, b.c) + 107 - cx, G.z0(12, b.r) + 107 - cz); if (d < nd) { nd = d; n = b; } } if (n) this.street(n); }
+      // auto's en strepen: dichtstbijzijnde vak eerst; wat achter je ligt later
+      if (this.sb < (MANY ? 8 : this.todo > 60 ? 2 : 3)) { let n = null, nd = 1e9; for (const b of this.bgt.values()) if (b.tex && !b.sq) { const s = G.size(12), x = G.x0(12, b.c), z = G.z0(12, b.r); bx.min.set(x, gy - 20, z); bx.max.set(x + s, gy + 20, z + s); const d = Math.hypot(x + 107 - cx, z + 107 - cz) + (F.intersectsBox(bx) ? 0 : 300); if (d < nd) { nd = d; n = b; } } if (n) this.street(n); }
     }
   }
 }

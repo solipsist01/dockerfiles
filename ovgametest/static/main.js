@@ -19,7 +19,7 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.Shade
    if(uNight>.4){vec2 g=v.xz/(v.y+.3)*150.;c+=step(.9965,h21(floor(g)))*smoothstep(.4,1.,uNight)*(1.-a)*.6*smoothstep(.5,.1,length(fract(g)-.5));}}
   gl_FragColor=vec4(c,1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}` })); dome.frustumCulled = false; dome.renderOrder = -10; scene.add(dome);
 
-const pool = new Pool(Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))), H = new Heights(), ground = new Ground(scene, H, pool), bld = new Buildings(scene, pool), trees = new Trees(scene, H, gl), props = new Props(scene, H), tracks = new Tracks(scene, H), veh = new Vehicles(scene, H, props), parked = new Parked(scene, H);
+const pool = new Pool(Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))), H = new Heights(), ground = new Ground(scene, H, pool), bld = new Buildings(scene, pool), trees = new Trees(scene, H, gl), props = new Props(scene, H), tracks = new Tracks(scene, H), veh = new Vehicles(scene, H, props), parked = new Parked(scene, H);
 ground.onBgt = b => { props.add(b); }; ground.onStreet = b => parked.add(b); ground.onDrop = b => { parked.drop(b); tracks.drop(b); props.drop(b); };
 
 // ---- kwaliteit ----
@@ -91,10 +91,10 @@ function frame(now) {
     const g2 = H.at(cam.position.x, cam.position.z); if (walk) { const y = props.roadY(cam.position.x, cam.position.z, cam.position.y - 1.7) + 1.7; cam.position.y += (y - cam.position.y) * Math.min(1, dt * 9); } else if (cam.position.y < g2 + 1.2) cam.position.y = g2 + 1.2;
   }
   cam.updateMatrixWorld(); U.uCam.value.copy(cam.position); const alt = Math.max(1, cam.position.y - H.at(cam.position.x, cam.position.z)); const nr = Math.min(6, Math.max(.12, ride && view !== 'buiten' ? .08 : alt * .05)); if (Math.abs(cam.near - nr) > nr * .2) { cam.near = nr; cam.updateProjectionMatrix(); } scene.fog.density = .00011 / (1 + alt / 900);
-  ground.update(cam); trees.calm = ground.q.length < 40; bld.update(cam); trees.update(cam); props.update(cam); parked.update(cam); tracks.update(cam, ground.bgt); shadows(); gl.render(scene, cam);
+  ground.update(cam); trees.calm = ground.todo < 200; bld.update(cam); trees.update(cam); props.update(cam); parked.update(cam); tracks.update(cam, ground.bgt); shadows(); gl.render(scene, cam);
   fr++; if (now - tp > 500) { tp = now; const f = Math.round(fr / Math.max(.001, (now - ft) / 1000)); fr = 0; ft = now; $('fps').textContent = `${f} b/s`; $('clk').textContent = hm(c.s); if (document.activeElement !== $('tod')) $('tod').value = c.s / 60 | 0; panel(c.s);
     if (ride) { const n = veh.next(ride); $('rt').textContent = `${ride.kind} ${ride.num} naar ${ride.dest}`; $('rs').textContent = n ? `${ride.st.at && n.dep ? 'Vertrek' : 'Volgende halte'}: ${n.n}${n.spoor > 0 ? ', spoor ' + n.spoor : ''} om ${hm(n.t)} · ${Math.round(ride.st.v * 3.6)} km/u` : 'Eindpunt'; }
     if (!shown) { const a = ground.shown > 8 ? 1 : ground.shown / 8, b = bld.idx ? (bld.on ? 1 : .3) : 0, p = (a + b) / 2; $('lb').style.width = p * 100 + '%'; $('lt').textContent = a < 1 ? 'Luchtfoto en hoogte laden…' : 'Gebouwen laden…'; if (p >= 1 || now - t0 > 25000) { shown = true; $('load').classList.add('off'); } } }
 }
 requestAnimationFrame(frame);
-window.OV = { parked, cam, veh, ground, bld, trees, props, tracks, H, gl, scene, U, go, board, setView, get ride() { return ride; }, stats: () => ({ tris: gl.info.render.triangles, calls: gl.info.render.calls, ground: ground.shown, bld: bld.on, need: bld.need, trees: trees.count, bgt: [...ground.bgt.values()].filter(b => b.tex).length, q: ground.q.length + ground.busy, str: [...ground.bgt.values()].filter(b => b.str).length, cars: parked.count, act: veh.act?.length, near: veh.nearN, prog: gl.info.programs.length }) };
+window.OV = { parked, cam, veh, ground, bld, trees, props, tracks, H, gl, scene, U, go, board, setView, get ride() { return ride; }, stats: () => ({ tris: gl.info.render.triangles, calls: gl.info.render.calls, ground: ground.shown, bld: bld.on, need: bld.need, trees: trees.count, bgt: [...ground.bgt.values()].filter(b => b.tex).length, q: ground.todo + ground.busy, rest: ground.q.length, str: [...ground.bgt.values()].filter(b => b.str).length, cars: parked.count, act: veh.act?.length, near: veh.nearN, prog: gl.info.programs.length }) };

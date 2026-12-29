@@ -115,8 +115,8 @@ def near(lots, c, r):
     return [q for q in lots if min(p[0] for p in q) < x1 and max(p[0] for p in q) > x0 and min(p[1] for p in q) < y1 and max(p[1] for p in q) > y0]
 
 
-def street_job(c, r, lots):
-    return gzip.compress(street.street(c, r, lots), 6)
+def street_job(*a):
+    return gzip.compress(street.street(*a), 4)
 
 
 def create_app():
@@ -165,7 +165,7 @@ def create_app():
         return reply(cached(f"h/{z}/{c}_{r}.gz", lambda: gzip.compress(geo.height(z, c, r), 6)), True)
 
     # bomen en bruggen zijn rekenwerk: eigen processen met lage prioriteit, zodat hoogtes meteen antwoord krijgen
-    jobs = ProcessPoolExecutor(int(os.environ.get("OVTEST_PROCS", "4")), mp_context=multiprocessing.get_context("spawn"), initializer=os.nice, initargs=(10,))
+    jobs = ProcessPoolExecutor(int(os.environ.get("OVTEST_PROCS", "8")), mp_context=multiprocessing.get_context("spawn"), initializer=os.nice, initargs=(10,))
 
     def obj(c, r):
         return jobs.submit(heavy_job, c, r).result(timeout=110)
@@ -190,11 +190,11 @@ def create_app():
             except Exception as e:
                 osm[0] = time.time() + 300; print("parkeerterreinen niet opgehaald:", repr(e), flush=True)
                 raise NoLots() from e
-            return jobs.submit(street_job, c, r, near(lots, c, r)).result(timeout=110)
+            return jobs.submit(street_job, c, r, near(lots, c, r), *street.source(c, r)).result(timeout=110)
         try:
-            return reply(cached(f"s/{c}_{r}.gz", make), True)
+            return reply(cached(f"s2/{c}_{r}.gz", make), True)
         except NoLots:                     # OpenStreetMap even niet bereikbaar: wel strepen en vakken, maar niet bewaren
-            return reply(jobs.submit(street_job, c, r, []).result(timeout=110), True, cache="no-store")
+            return reply(jobs.submit(street_job, c, r, [], *street.source(c, r)).result(timeout=110), True, cache="no-store")
 
     @app.get("/api/rails/<int:c>/<int:r>")
     def rails(c, r):

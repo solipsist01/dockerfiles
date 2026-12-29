@@ -1,4 +1,4 @@
-import { THREE, U, patch } from './common.js';
+import { THREE, U, patch, MANY } from './common.js';
 import * as G from './grid.js';
 // Bomen: gemeten plek, hoogte en kroon. Dichtbij echte 3D-bomen, verder weg een vooraf getekend plaatje (kleur + normaal)
 // van dezelfde boom, uit acht richtingen en twee kijkhoogtes.
@@ -112,7 +112,7 @@ export class Trees {
     const { x, y, z } = cam.position; this.f++; U.uNear.value = this.NEAR;
     if (this.f % 10 === 0) {
       const L = [], R = y - this.h.at(x, z) > 2500 ? 0 : this.R; for (let c = G.col(11, x - R); c <= G.col(11, x + R); c++) for (let r = G.row(11, z - R); r <= G.row(11, z + R); r++) { const d = Math.hypot(G.x0(11, c) + 215 - x, G.z0(11, r) + 215 - z); if (d < R + 250) L.push([d, c, r]); }
-      L.sort((a, b) => a[0] - b[0]); for (const [, c, r] of L) { const k = `${c}/${r}`; if (!this.cells.has(k) && this.busy < (this.calm ? 6 : 2)) this.load(k, c, r); }
+      L.sort((a, b) => a[0] - b[0]); for (const [, c, r] of L) { const k = `${c}/${r}`; if (!this.cells.has(k) && this.busy < (MANY ? 8 : this.calm ? 3 : 2)) this.load(k, c, r); }
       this.count = 0; for (const [k, e] of this.cells) { if (Math.hypot(G.x0(11, e.c) + 215 - x, G.z0(11, e.r) + 215 - z) > this.R + 900) { this.cells.delete(k); if (e.m) { this.s.remove(e.m); e.m.geometry.index = null; e.m.geometry.dispose(); } } else this.count += e.n; }
     }
     if (this.last.distanceToSquared(cam.position) > 16) this.fill(cam);

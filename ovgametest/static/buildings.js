@@ -96,7 +96,9 @@ export class Buildings {
     const { x, z } = cam.position, near = [];
     for (const t of this.idx) { const d = Math.hypot(Math.max(t.x0 - x, 0, x - t.x1), Math.max(t.z0 - z, 0, z - t.z1)); t.d = d; if (d < this.R) near.push(t); }
     near.sort((a, b) => a.d - b.d); near.length = Math.min(near.length, this.max); const keep = new Set(near);
-    for (const t of near) if (!this.t.has(t) && this.busy < 3) { this.busy++; const e = { g: null }; this.t.set(t, e);
+    // wat in beeld is eerst
+    const f = cam.getWorldDirection(new THREE.Vector3()), beh = t => t.d > 0 && ((t.x0 + t.x1) / 2 - x) * f.x + ((t.z0 + t.z1) / 2 - z) * f.z < 0 ? 600 : 0;
+    for (const t of [...near].sort((a, b) => a.d + beh(a) - b.d - beh(b))) if (!this.t.has(t) && this.busy < 4) { this.busy++; const e = { g: null }; this.t.set(t, e);
       this.pool.run('bag', { url: this.base + t.u, e0: t.e0, c0: t.c0, J: t.J, box: t.box }, t.d / 1000).then(o => { if (o && this.t.get(t) === e) this.add(e, o); else o?.photo.close(); }).catch(err => { console.warn('3dbag', t.u, err); setTimeout(() => this.t.delete(t), 8000); }).finally(() => this.busy--); }
     for (const [t, e] of this.t) if (!keep.has(t) && t.d > this.R + 500) { this.t.delete(t); if (e.g) { this.s.remove(e.g); e.geo.dispose(); e.m.dispose(); e.px.dispose(); } }
     this.on = [...this.t.values()].filter(e => e.g).length; this.need = near.filter(t => !this.t.get(t)?.g).length;

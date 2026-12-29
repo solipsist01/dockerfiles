@@ -20,7 +20,7 @@ van OV Game op hun dienstregeling.
 | `/ovgame/data/world/timetable.bin`, `world.bin` | treinen en spoor (ro) |
 | `/ovgame/src/game/traffic.cpp` | welke series maar een keer per uur rijden (ro) |
 
-`OVTEST_PROCS` (4): processen voor bomen, bruggen en straten. `tools/make_brabant.py` maakt `routes_brabant.txt` opnieuw.
+`OVTEST_PROCS` (8): processen voor bomen, bruggen en straten. `tools/make_brabant.py` maakt `routes_brabant.txt` opnieuw.
 
 Bronnen: 3DBAG door tudelft3d en 3DGI (CC BY 4.0), Beeldmateriaal.nl/PDOK (CC BY 4.0), BGT van het Kadaster, AHN,
 OpenStreetMap-bijdragers (ODbL), OVapi. Werkwijze geinspireerd door OVNL (ovnl.app), met eigen code.
