@@ -1,6 +1,10 @@
 name: wings
 
 on:
+  push:
+    paths:
+      - "wings/**"
+      - ".github/workflows/wings.yml"
   schedule:
     - cron: "00 00 1 * *"
   workflow_dispatch:

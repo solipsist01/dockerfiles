@@ -1,8 +1,8 @@
 diff --git a/router/router.go b/router/router.go
-index 52806a1..553d8cc 100644
+index bd427e1..2da8feb 100644
 --- a/router/router.go
 +++ b/router/router.go
-@@ -88,6 +88,7 @@ func Configure(m *wserver.Manager, client remote.Client) *gin.Engine {
+@@ -146,6 +146,7 @@ func Configure(m *wserver.Manager, client remote.Client) *gin.Engine {
  		files := server.Group("/files")
  		{
  			files.GET("/contents", getServerFileContents)
@@ -11,29 +11,28 @@ index 52806a1..553d8cc 100644
  			files.PUT("/rename", putServerRenameFiles)
  			files.POST("/copy", postServerCopyFile)
 diff --git a/router/router_server_files.go b/router/router_server_files.go
-index 09ad8cd..ccb0e8c 100644
+index d33e0f5..127d182 100644
 --- a/router/router_server_files.go
 +++ b/router/router_server_files.go
-@@ -2,7 +2,10 @@ package router
+@@ -2,6 +2,9 @@ package router
  
  import (
  	"bufio"
 +	"bytes"
- 	"context"
 +	"crypto/sha512"
 +	"encoding/hex"
  	"io"
- 	"mime/multipart"
+ 	"log/slog"
  	"net/http"
-@@ -12,6 +15,7 @@ import (
+@@ -11,6 +14,7 @@ import (
  	"path/filepath"
  	"strconv"
  	"strings"
 +	"sync"
+ 	"time"
  
- 	"emperror.dev/errors"
- 	"github.com/apex/log"
-@@ -74,6 +78,70 @@ func getServerFileContents(c *gin.Context) {
+ 	"errors"
+@@ -77,6 +81,70 @@ func getServerFileContents(c *gin.Context) {
  	}
  }
  
